@@ -269,7 +269,7 @@ fn import_keeps_every_value() {
 
 #[test]
 fn import_never_copies_a_secret() {
-    let yaml = "db:\n  password: hunter2x\n  url: postgres://app:hunter3x@db.example/x\nenv:\n  - name: API_TOKEN\n    value: hunter4x\nmix:\n  - [1]\n  - {secret: hunter5x}\nmax_tokens: 5\nkeys:\n  api_keys: [hunter6x, hunter7x]\npem: |\n  -----BEGIN PRIVATE KEY-----\n  hunter8x\nsecret: 0987654321\ntoken: 0x1f2e3d\n";
+    let yaml = "db:\n  password: hunter2x\n  url: postgres://app:hunter3x@db.example/x\nenv:\n  - name: API_TOKEN\n    value: hunter4x\nmix:\n  - [1]\n  - {secret: hunter5x}\nmax_tokens: 5\nkeys:\n  api_keys: [hunter6x, hunter7x]\npem: |\n  -----BEGIN PRIVATE KEY-----\n  hunter8x\nodd: '-----BEGIN  PRIVATE KEY\\----- hunter9x'\nsecret: 0987654321\ntoken: 0x1f2e3d\n";
     let (data, out) = imported(yaml, Format::Yaml);
     assert!(!out.document.contains("hunter"), "{}", out.document);
     let guesses = format!("{:?}", out.guesses);

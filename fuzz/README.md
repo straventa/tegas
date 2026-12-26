@@ -34,10 +34,10 @@ cargo run --release --manifest-path fuzz/Cargo.toml --example smoke -- fuzz/seed
 
 ## A crash
 
-A failed job names the target and the commit. It prints no input and keeps none, because this repository is public and the input may show a fault that is not fixed. Find the crash again on your own computer: check out that commit and run the target as above, with `-max_len` as in `.github/workflows/fuzz.yml`:
+A failed job names the target and the commit. It says what kind of failure it was, but prints no input and keeps none, because this repository is public and the input may show a fault that is not fixed. Find the crash again on your own computer: check out that commit and run the target as above, with `-max_len` as in `.github/workflows/fuzz.yml`:
 
 ```sh
-cargo +nightly fuzz run sealed fuzz/corpus/sealed fuzz/seeds/sealed -- -max_len=131072 -timeout=30 -rss_limit_mb=2048
+cargo +nightly fuzz run sealed fuzz/corpus/sealed fuzz/seeds/sealed -- -max_len=131072 -timeout=120 -rss_limit_mb=2048
 ```
 
 It can take longer than on GitHub, which starts from what earlier runs found. cargo-fuzz writes the input to `fuzz/artifacts/sealed/`. Run it again with:

@@ -676,10 +676,10 @@ fn text_of(data: &Data) -> Option<String> {
     }
 }
 
-/// Whether a text holds a password or a `NAME=value` secret (section 12.5,
-/// point 3).
+/// Whether a text holds a password, a `NAME=value` secret or a private key
+/// (section 12.5, points 3 and 4).
 pub fn holds_secret(text: &str) -> bool {
-    holds_password(text) || holds_assignment(text)
+    holds_password(text) || holds_assignment(text) || crate::check::holds_private_key(text)
 }
 
 fn holds_password(text: &str) -> bool {
@@ -1132,7 +1132,12 @@ pub(crate) fn read(
         maps[i] = builder.section(s, base, has_child[i]);
     }
     let Builder { tree, sink, .. } = builder;
-    tree.secrets(sink);
+    // Once at one position, but beside a private key there (SPEC 12.5).
+    let mut secrets = Sink::default();
+    tree.secrets(&mut secrets);
+    secrets.list.sort_by_key(|d| d.pos);
+    secrets.list.dedup_by_key(|d| d.pos);
+    sink.list.append(&mut secrets.list);
 
     let records = records(model);
     let mut out = Vec::new();

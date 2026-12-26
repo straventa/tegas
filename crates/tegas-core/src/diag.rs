@@ -209,9 +209,8 @@ impl Sink {
     /// position.
     pub fn finish(mut self) -> Vec<Diagnostic> {
         self.list.sort_by_key(|d| (d.pos, d.code));
-        self.list.dedup_by(|a, b| {
-            a.pos == b.pos && a.code == b.code && matches!(a.code, 1504 | 1807 | 1907)
-        });
+        self.list
+            .dedup_by(|a, b| a.pos == b.pos && a.code == b.code && matches!(a.code, 1807 | 1907));
         self.list
     }
 }

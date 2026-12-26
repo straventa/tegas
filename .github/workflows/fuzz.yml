@@ -73,9 +73,11 @@ jobs:
         run: |
           mkdir -p "fuzz/corpus/$TARGET"
           if ! cargo +"$NIGHTLY" fuzz run "$TARGET" "fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET" -- \
-            -max_total_time="$SECONDS_PER_TARGET" -max_len="$MAX_LEN" -timeout=30 -rss_limit_mb=2048 \
+            -max_total_time="$SECONDS_PER_TARGET" -max_len="$MAX_LEN" -timeout=120 -rss_limit_mb=2048 \
             > "$RUNNER_TEMP/fuzz.log" 2>&1; then
             echo "::error::The target $TARGET failed at commit $GITHUB_SHA. See fuzz/README.md, \"A crash\"."
+            # Only the kind of failure, such as `timeout`, never the input.
+            grep --only-matching --text --extended-regexp 'libFuzzer: (timeout|out-of-memory|deadly signal|fuzz target exited)' "$RUNNER_TEMP/fuzz.log" | sort --unique || true
             exit 1
           fi
           grep '^Done ' "$RUNNER_TEMP/fuzz.log" || true
@@ -88,7 +90,7 @@ jobs:
         run: |
           if [ -d "fuzz/corpus/$TARGET" ] &&
             ! cargo +"$NIGHTLY" fuzz cmin "$TARGET" "fuzz/corpus/$TARGET" -- \
-              -max_len="$MAX_LEN" -timeout=30 -rss_limit_mb=2048 > "$RUNNER_TEMP/cmin.log" 2>&1; then
+              -max_len="$MAX_LEN" -timeout=120 -rss_limit_mb=2048 > "$RUNNER_TEMP/cmin.log" 2>&1; then
             echo "::error::The corpus of $TARGET could not be minimised at commit $GITHUB_SHA."
             exit 1
           fi

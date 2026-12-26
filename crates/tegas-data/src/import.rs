@@ -62,10 +62,6 @@ fn references(value: &Placed, used: &mut HashSet<String>) {
     }
 }
 
-fn private_key(text: &str) -> bool {
-    text.contains("-----BEGIN ") && text.contains("PRIVATE KEY-----")
-}
-
 fn variable(path: &str) -> String {
     let name: String = path
         .chars()
@@ -155,7 +151,7 @@ impl Prepare<'_> {
                                 (a, b) => a.or(b),
                             };
                             let path = join(path, key);
-                            if private_key(key) || holds_secret(key) {
+                            if holds_secret(key) {
                                 self.guess(v.key_at, "", "A key holds a secret.");
                             }
                             (key.clone(), self.node(v, &path, under))
@@ -188,7 +184,7 @@ impl Prepare<'_> {
                     }
                 }
                 if let Json::String(s) = value {
-                    if holds_secret(s) || private_key(s) {
+                    if holds_secret(s) {
                         return self.secret(from.at, path);
                     }
                     if self.dates.contains(&from.at) {

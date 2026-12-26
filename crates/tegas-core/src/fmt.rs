@@ -105,6 +105,15 @@ fn typed_text(raw: &str, ty: &str, code: bool, spot: Spot) -> String {
     let fits = !(raw.is_empty() || raw.contains('`') || raw.starts_with(' ') || raw.ends_with(' '));
     if ty == "math" && code && fits {
         code_span(raw, spot == Spot::Cell)
+    } else if ty == "math" && !code {
+        // Code would make a wrong formula right.
+        let ctx = Ctx {
+            table: spot == Spot::Cell,
+            next: None,
+        };
+        let mut plain = String::new();
+        escape(raw, ctx, &mut plain);
+        plain
     } else {
         value_text(raw, spot)
     }
@@ -291,7 +300,9 @@ fn cell(c: &Cell, row: RowKind, ty: &str) -> String {
         CellContent::Value { raw, code, .. } => typed_text(raw, ty, *code, Spot::Cell),
         CellContent::List(items) => items
             .iter()
-            .map(|item| {
+            .enumerate()
+            .map(|(n, item)| {
+                let last = n + 1 == items.len();
                 let raw = &item.raw;
                 if raw.is_empty() {
                     String::new()
@@ -306,6 +317,11 @@ fn cell(c: &Cell, row: RowKind, ty: &str) -> String {
                         },
                         &mut out,
                     );
+                    // But for one that would end the item.
+                    let mut out = out.replace(", ", "\\, ");
+                    if last && out.ends_with(',') {
+                        out.insert(out.len() - 1, '\\');
+                    }
                     out
                 } else if raw.contains(',') {
                     let edges = raw.starts_with(' ') || raw.ends_with(' ');

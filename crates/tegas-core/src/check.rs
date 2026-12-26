@@ -1027,23 +1027,56 @@ pub(crate) fn names(facts: &Facts, blocks: &[Block], attachments: &[String], sin
     }
 }
 
-/// A line that starts a private key (SPEC 12.5, point 4).
-pub(crate) fn private_keys(lines: &[crate::source::Line], sink: &mut Sink) {
-    for (n, line) in lines.iter().enumerate() {
-        let text: String = line.chars.iter().collect();
-        let mut from = 0;
-        while let Some(found) = text[from..].find("-----BEGIN ") {
-            let start = from + found;
-            let rest = &text[start + 11..];
-            let words = rest
-                .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == ' '))
-                .unwrap_or(rest.len());
-            if rest[..words].ends_with("PRIVATE KEY") && rest[words..].starts_with("-----") {
-                let column = text[..start].chars().count() + 1;
-                sink.add(1504, pos(n + 1, column), "The file holds a private key");
-                break;
-            }
-            from = start + 1;
+/// What counts in the search for private keys (SPEC 12.5, point 4): `fmt` drops
+/// backslashes, and joins spaces and the lines of a bullet.
+fn counted<P>(chars: impl Iterator<Item = (char, P)>) -> impl Iterator<Item = (char, P)> {
+    let mut space = false;
+    chars.filter(move |(c, _)| {
+        let again = *c == '\\' || (*c == ' ' && space);
+        space = *c == ' ' || (space && again);
+        !again
+    })
+}
+
+/// Where private keys start in a counted text, in characters.
+fn key_starts(text: &str) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let (mut from, mut chars) = (0, 0);
+    while let Some(found) = text[from..].find("-----BEGIN ") {
+        let start = from + found;
+        chars += text[from..start].chars().count();
+        let rest = &text[start + 11..];
+        let words = rest
+            .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == ' '))
+            .unwrap_or(rest.len());
+        if rest[..words].ends_with("PRIVATE KEY") && rest[words..].starts_with("-----") {
+            starts.push(chars);
         }
+        from = start + 1;
+        chars += 1;
+    }
+    starts
+}
+
+/// True for a text that would be T1504 for a private key.
+pub(crate) fn holds_private_key(text: &str) -> bool {
+    let chars = text.chars().map(|c| (if c == '\n' { ' ' } else { c }, ()));
+    !key_starts(&counted(chars).map(|(c, ())| c).collect::<String>()).is_empty()
+}
+
+pub(crate) fn private_keys(lines: &[crate::source::Line], sink: &mut Sink) {
+    let chars = || {
+        counted(lines.iter().enumerate().flat_map(|(n, line)| {
+            let chars = line.chars.iter().chain(&[' ']).enumerate();
+            chars.map(move |(i, &c)| (c, pos(n + 1, i + 1)))
+        }))
+    };
+    let text: String = chars().map(|(c, _)| c).collect();
+    let (mut places, mut next) = (chars(), 0);
+    for start in key_starts(&text) {
+        if let Some((_, at)) = places.nth(start - next) {
+            sink.add(1504, at, "The file holds a private key");
+        }
+        next = start + 1;
     }
 }

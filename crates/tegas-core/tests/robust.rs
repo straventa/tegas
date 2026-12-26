@@ -209,6 +209,73 @@ proptest! {
     }
 }
 
+/// A body with `<` for five hyphens, so that no secret scanner takes this file for a key.
+fn hyphens(body: &str) -> String {
+    body.replace('<', "-----")
+}
+
+/// Inputs that `fmt` once changed.
+#[test]
+fn fmt_keeps_these() {
+    for body in [
+        "[\\*]{math}\n",
+        "[a  b]{math}\n",
+        "| a {math} |\n|---|\n| a  b |\n",
+        "|a {text list}|\n|-|\n|,\\,|\n",
+        "|a {text list}|\n|-|\n|a\\, b,c|\n",
+        "|a {text list}|\n|-|\n|a,b\\, c, d|\n",
+        "<BEGIN PRIVATE KEY\\-----\n",
+        "<BEGIN  RSA PRIVATE  KEY-----\n",
+        "## a {values:text}\n- <BEGIN\n  PRIVATE KEY-----\n",
+        "## a {values:text}\n- <BEGIN PRIVATE KEY-----\n  <BEGIN PRIVATE KEY-----\n",
+        "## a {data}\n|key|type|value|\n|-|-|-|\n|token|text|`<BEGIN PRIVATE KEY-----`|\n",
+    ] {
+        let body = hyphens(body);
+        exercise(format!("{FRONT}{body}").as_bytes()).unwrap_or_else(|e| panic!("{body}: {e}"));
+    }
+}
+
+#[test]
+fn a_private_key_is_found_in_every_spelling() {
+    for (body, line, column) in [
+        ("é <BEGIN PRIVATE KEY-----\n", 0, 3),
+        ("\\<BEGIN  EC PRIVATE KEY\\-----\n", 0, 2),
+        ("a\n<BEGIN\nPRIVATE KEY-----\n", 1, 1),
+        ("a \\ é\\  b\\<BEGIN PRIVATE KEY-----\n", 0, 11),
+    ] {
+        let body = hyphens(body);
+        let report = check(format!("{FRONT}{body}").as_bytes());
+        let found: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == 1504)
+            .collect();
+        assert_eq!(found.len(), 1, "{body}");
+        let first = FRONT.lines().count() + 1;
+        assert_eq!(
+            (found[0].pos.line, found[0].pos.column),
+            (first + line, column),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn what_only_looks_like_a_private_key() {
+    for body in [
+        "<BEGIN PUBLIC KEY-----\n",
+        "<BEGIN private KEY-----\n",
+        "<BEGIN PRIVATE KEY----\n",
+        "<BEGIN PRIVATE KEY\n\nand then -----\n",
+        "<BEGIN CERTIFICATE-----\nPRIVATE KEY-----\n",
+    ] {
+        let body = hyphens(body);
+        let report = check(format!("{FRONT}{body}").as_bytes());
+        assert!(report.diagnostics.iter().all(|d| d.code != 1504), "{body}");
+        assert!(!tegas_core::data::holds_secret(&body), "{body}");
+    }
+}
+
 /// Runs a hostile input, which must end in good time.
 fn hostile(name: &str, body: &str) -> tegas_core::Report {
     let input = format!("{FRONT}{body}");

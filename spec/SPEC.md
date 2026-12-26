@@ -346,7 +346,7 @@ argument = 1*(alnum / "_" / "-")
 1. **Plain**: text with the escapes of section 6.1. Runs of spaces are kept, so that no value changes. Spaces at the ends do not count.
 2. **Code**: one inline code span and nothing else. Its content is the value.
 
-The standard form uses plain if the value needs no escape and has no double spaces. Otherwise it uses code. A `math` value is always code (7.9), and stays code. If code cannot hold it (a backtick, or in a table cell a backslash right before `|`), it uses plain with escapes, and double spaces stay. So you may write either one, and `fmt` picks:
+The standard form uses plain if the value needs no escape and has no double spaces. Otherwise it uses code. A `math` value is always code (7.9), and stays code. If code cannot hold it (a backtick, or in a table cell a backslash right before `|`), it uses plain with escapes, and double spaces stay. A `math` value that is not code is T1502, and stays plain with escapes. So you may write either one, and `fmt` picks:
 
 ```text
 [2026-12-31]{date}
@@ -625,7 +625,7 @@ A column without a type holds **rich text**: any inline content. Its cells may b
   - Each item is a value text of its own, plain or code. So `` `a{1,3}`, x `` holds the two items `a{1,3}` and `x`.
   - Any other comma is T1502, at the start of its item. `--opts=a,b` is therefore an error, and never silently two items. Write `` `--opts=a,b` `` for one item, and `--opts=a, b` for two.
   - A wrong or empty item is T1502, at the start of that item. An empty item starts at the comma that ends it, or right after the last character of the cell.
-  - The standard form has `, ` between items. An item that holds a comma is written as code. If code cannot hold it, it is plain with `\,`. An item with a T1502 for its comma stays plain, and keeps that comma without a backslash.
+  - The standard form has `, ` between items. An item that holds a comma is written as code. If code cannot hold it, it is plain with `\,`. An item with a T1502 for its comma stays plain, and keeps that comma without a backslash. Only a comma before a space or at the end of the cell gets one there, so that it does not end the item.
 - `optional`: the cell may be blank. Without it, a blank cell in a typed column is T1607. A blank cell means "not given". It never means zero.
 - `sum`: the column is added up.
 
@@ -716,7 +716,7 @@ The rules:
 10. **Table**: each line is `|`, then for each cell a space, the content, spaces up to the width of the column, a space, and `|`. The width is the largest number of characters in that column's header and cells, and at least 1. In the divider, each cell is as many `-` as the width plus 2, with no spaces. **Wide tables**: if such a line would be longer than 1000 characters, the table is not lined up. Every column then has the width 1: a cell longer than that is followed by one space, a blank cell is three spaces, and each divider cell is `---`.
 11. **Header cell**: the name, and if there is a spec, one space and `{type:argument list sum optional #key}` in that order. A header cell with T1601 or T1503 stays as written.
 12. **Inline**: no needless escapes and all needed ones (6.1). One space between words, but not inside value texts. Code, links and emphasis as written.
-13. **Value text**: plain or code as section 6.5 says, but a `math` value stays code. In a `list` cell, each item by itself, as 8.1 says.
+13. **Value text**: plain or code as section 6.5 says, but a `math` value stays code, or plain if it was not code. In a `list` cell, each item by itself, as 8.1 says.
 
 In the table of a tagged data or model section, all columns except `note` hold value texts, also when the header has no type. In `{list}` tables, columns without a type are rich text. In `{values}` lists, each item is a value text.
 
@@ -848,9 +848,9 @@ A file holds a reference to a secret, never the secret (T1504, an error, meaning
    - a text with `://`, a user name or nothing, `:`, a password and `@`, where the password does not start with `$`. No `/` or space may be in the user name and password, and no `?`, `#`, `:` or `@` in the user name.
 
    For `{string}` only the second one is checked, on the whole text.
-4. **By content.** Anywhere in a document, a line with `-----BEGIN `, then any words of upper-case letters and digits, then `PRIVATE KEY-----`. It is at the first `-`.
+4. **By content.** Anywhere in a document, a text with `-----BEGIN `, then any words of upper-case letters and digits, then `PRIVATE KEY-----`. It is at the first `-`. Backslashes are left out, and spaces and line ends in a row count as one space, so that the standard form has the same findings.
 
-The position for points 1 to 3 is the value cell, or for point 3 the list item or bullet; the heading for `string`, and for `values` in point 1; and the fence for `json`. T1504 is reported once at one position. A value that is already T1502 is not looked at again.
+The position for points 1 to 3 is the value cell, or for point 3 the list item or bullet; the heading for `string`, and for `values` in point 1; and the fence for `json`. Points 1 to 3 report T1504 once at one position, and point 4 reports each key by itself. A value that is already T1502 is not looked at again.
 
 A map under a secret key is not itself a fault, and points 1 and 2 look at its members by their own keys. So `db: x` in a map under `secrets` passes the check, because such maps often hold names and paths, as in a Kubernetes volume `secret: {secretName: web}`. Import is stricter and copies no value below a secret key (TARGETS 12).
 
