@@ -42,6 +42,12 @@ curl -fsSL https://raw.githubusercontent.com/straventa/tegas/main/install.sh | s
 
 The [script](install.sh) downloads the latest release, checks its SHA-256 sum and puts `tegas` in `~/.local/bin`, without `sudo`. `TEGAS_VERSION=v0.2.0` before `sh` picks a release, and `TEGAS_BIN=DIR` another folder.
 
+Or with [Homebrew](https://brew.sh):
+
+```sh
+brew install straventa/tap/tegas
+```
+
 On Windows, in PowerShell:
 
 ```powershell
