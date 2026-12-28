@@ -79,7 +79,7 @@ In GitHub Actions, this checks every `.tegas` file of a repository and marks the
     files: "**/*.tegas" # the default
 ```
 
-For [Python](bindings/python/README.md), run `pip install tegas`. For [Node](bindings/node/README.md), run `npm install @straventa/tegas`.
+For [Python](bindings/python/README.md), run `pip install tegas`. For [Node](bindings/node/README.md), run `npm install @straventa/tegas`. For VS Code, install [Tegas](https://marketplace.visualstudio.com/items?itemName=straventa.tegas) from the Marketplace.
 
 ### Check where a file came from
 

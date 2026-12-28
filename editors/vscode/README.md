@@ -17,10 +17,10 @@ A file that a document names, such as a picture, is looked for in the folder of 
 
 ## Install
 
-The extension is one `.vsix` file. In VS Code, run `Extensions: Install from VSIX...` and choose the file. Or in a terminal:
+In VS Code, open Extensions and search for `Tegas` by Straventa. Or in a terminal:
 
 ```sh
-code --install-extension tegas-0.2.0.vsix
+code --install-extension straventa.tegas
 ```
 
 ## Limits
