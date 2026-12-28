@@ -96,10 +96,10 @@ pub const RULES: &[(u16, &str, &str)] = &[
     (1007, "final-newline", "End the file with exactly one line feed."),
     (1008, "tab", "Use spaces instead of the tab."),
     (1009, "too-big", "Make it smaller. See the limits in the spec."),
-    (1101, "front-matter-missing", "Start the file with front matter between two `---` lines."),
-    (1102, "front-matter-syntax", "Write each line as `key: value`, with `format` first and `---` at the end."),
+    (1101, "front-matter-missing", "Start the file with these lines, each on its own line: `---`, `format: 1`, `profile: uat@1.0`, `title: My report`, `---`."),
+    (1102, "front-matter-syntax", "Write each line as `key: value`, with `format` first and `---` at the end, such as `---`, `format: 1`, `profile: uat@1.0`, `title: My report`, `---`, each on its own line."),
     (1103, "front-matter-repeated", "Keep one line for each key."),
-    (1104, "front-matter-required", "Add `format`, `profile` and `title`."),
+    (1104, "front-matter-required", "Add `format`, `profile` and `title`, such as `format: 1`, `profile: uat@1.0` and `title: My report`."),
     (1105, "format-unsupported", "This program knows only `format: 1`."),
     (1201, "spacing", "Run `tegas fmt`."),
     (1301, "block-not-allowed", "Quotes, horizontal lines and indented code are not in Tegas. Use a paragraph or a code block."),
@@ -144,7 +144,7 @@ pub const RULES: &[(u16, &str, &str)] = &[
     (1905, "route-parameters", "Make the names in the path and the `path` parameters the same."),
     (1906, "oneof", "A oneof group needs two or more optional single fields."),
     (1907, "number-changed", "This breaks old programs. Keep the old shape, or reserve the number."),
-    (2001, "profile-unknown", "Use a profile this program has, or give its folder."),
+    (2001, "profile-unknown", "Check the name and version. On the command line, `tegas profiles` lists the known profiles and `--profile-dir` adds your own."),
     (2002, "profile-invalid", "Fix the profile file."),
     (2003, "field-required", "Add the front matter line."),
     (2004, "section-required", "Add the section, or give a heading that id."),
@@ -158,7 +158,12 @@ pub const RULES: &[(u16, &str, &str)] = &[
     (2012, "unknown-field", "Check the spelling of the key."),
     (2013, "total-not-equal", "Make the total and the front matter value the same."),
     (2014, "section-empty", "Write the content of the section under its heading."),
+    (2015, "product-unchecked", "If it is another kind of table, give one of these columns another key."),
 ];
+
+fn advice(code: u16) -> &'static str {
+    RULES.iter().find(|r| r.0 == code).map_or("", |r| r.2)
+}
 
 /// The collector used while checking.
 #[derive(Default)]
@@ -176,18 +181,37 @@ impl Sink {
         if code == 1703 {
             severity = Severity::Warning;
         }
-        self.push(code, severity, fix, at, detail.as_ref());
+        self.push(code, severity, fix, at, detail.as_ref(), advice(code));
+    }
+
+    /// An error whose detail says all, without the advice of the rule.
+    pub fn add_bare(&mut self, code: u16, at: Pos, detail: impl AsRef<str>) {
+        let fix = Fix::Meaning;
+        self.push(code, Severity::Error, fix, at, detail.as_ref(), "");
     }
 
     pub fn warn(&mut self, code: u16, at: Pos, detail: impl AsRef<str>) {
-        self.push(code, Severity::Warning, Fix::Meaning, at, detail.as_ref());
+        let (severity, fix) = (Severity::Warning, Fix::Meaning);
+        self.push(code, severity, fix, at, detail.as_ref(), advice(code));
     }
 
-    fn push(&mut self, code: u16, severity: Severity, fix: Fix, at: Pos, detail: &str) {
-        let advice = RULES.iter().find(|r| r.0 == code).map_or("", |r| r.2);
+    fn push(
+        &mut self,
+        code: u16,
+        severity: Severity,
+        fix: Fix,
+        at: Pos,
+        detail: &str,
+        advice: &str,
+    ) {
         let mut message = String::from(detail);
         if !message.is_empty() {
-            message.push_str(". ");
+            if !message.ends_with('.') {
+                message.push('.');
+            }
+            if !advice.is_empty() {
+                message.push(' ');
+            }
         }
         message.push_str(advice);
         self.list.push(Diagnostic {

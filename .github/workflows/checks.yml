@@ -185,6 +185,11 @@ jobs:
           cp "target/debug/tegas$exe" "files/$FILE"
           python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path("files",sys.argv[1]); pathlib.Path("files/SHA256SUMS").write_bytes(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n".encode())' "$FILE"
           echo "Hello." > bad/wrong.tegas
+          # A document type of its own, in a folder with a space.
+          mkdir -p "own type/profiles"
+          echo '{"profile-format":1,"rule-set":1,"name":"visit-note","version":"1.0","title":"Visit note","untagged-total":"error","fields":{"client":"text"},"rules":[{"kind":"required","field":"client"}]}' > "own type/profiles/visit-note@1.0.json"
+          printf '%s\n' --- "format: 1" "profile: visit-note@1.0" "title: A visit" "lang: en" "client: Example Harbour Hotels" --- "" Hello. > "own type/right.tegas"
+          sed '/^client:/d' "own type/right.tegas" > "own type/broken.tegas"
           if [ "$RUNNER_OS" = Windows ]; then url="file:///$(cygpath -m "$PWD/files")"; else url="file://$PWD/files"; fi
           echo "TEGAS_DOWNLOAD_URL=$url" >> "$GITHUB_ENV"
       # The lines of the README, with the download taken from a folder.
@@ -250,10 +255,38 @@ jobs:
         uses: ./
         with:
           files: nothing/*.tegas
+      - name: a document of its own type passes with its profiles
+        uses: ./
+        with:
+          files: own type/right.tegas
+          profile-dir: own type/profiles
+      - name: it fails without them
+        id: unknown
+        continue-on-error: true
+        uses: ./
+        with:
+          files: own type/right.tegas
+      - name: a broken rule of its profile fails
+        id: broken
+        continue-on-error: true
+        uses: ./
+        with:
+          files: own type/broken.tegas
+          profile-dir: own type/profiles
+      - name: a profile folder that is not there fails
+        id: folder
+        continue-on-error: true
+        uses: ./
+        with:
+          files: own type/right.tegas
+          profile-dir: own type/none
       - env:
           WRONG: ${{ steps.wrong.outcome }}
           NONE: ${{ steps.none.outcome }}
-        run: test "$WRONG $NONE" = "failure failure"
+          UNKNOWN: ${{ steps.unknown.outcome }}
+          BROKEN: ${{ steps.broken.outcome }}
+          FOLDER: ${{ steps.folder.outcome }}
+        run: test "$WRONG $NONE $UNKNOWN $BROKEN $FOLDER" = "failure failure failure failure failure"
 
   outputs:
     name: PDF bytes (${{ matrix.name }})

@@ -100,7 +100,7 @@ test("the editor checks, fixes, previews and exports", async ({ page }, info) =>
   await expect(page.locator(".beside")).toBeHidden();
 
   await source(page).fill((await source(page).inputValue()).replace("---\n\n", "---\n\n\n"));
-  await expect(page.getByRole("status")).toContainText("1 warnings");
+  await expect(page.getByRole("status")).toContainText("warnings: 1");
   await expect(page.locator(".gutter .warning")).toHaveCount(1);
   await expect(page.getByRole("tab", { name: "Problems" })).toHaveText("Problems 1");
   await expect(page.locator(".beside")).not.toHaveAttribute("hidden");
@@ -209,7 +209,7 @@ test("the focus outline of a problem is not cut off by its list", async ({ page 
   await source(page).fill("---\nformat: 1\n---\n\n## A\n\n[x]{count}\n");
   await page.getByRole("tab", { name: "Problems" }).click();
   // The list is drawn again when the check of the new text is done.
-  await expect(page.getByRole("status")).toContainText("3 errors");
+  await expect(page.getByRole("status")).toContainText("Errors: 3");
   const jump = page.locator(".problems .jump").first();
   await jump.focus();
   await page.keyboard.press("Shift+Tab");

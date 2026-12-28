@@ -25,6 +25,7 @@ export const PAGES = [
   { url: "docs/quickstart/", title: "Quickstart", group: "Start", about: "The first commands, with example files.", parts: ["docs/quickstart.md"] },
   { url: "docs/export/", title: "Check, export, import", group: "Start", about: "One source, many files.", parts: [["README.md", "Check and export", "Import"]] },
   { url: "docs/sign/", title: "Sign", group: "Start", about: "Signatures are previews.", lead: "Signatures are previews.", parts: [["README.md", "Sign", "Keys and settings"]] },
+  { url: "docs/guides/first-document/", title: "Write your first document", group: "Guides", about: "From an empty folder to a PDF.", parts: ["docs/guides/first-document.md"] },
   { url: "docs/guides/contract-signatures/", title: "Sign a contract", group: "Guides", about: "From a sample to a verified PDF, with two signers.", parts: ["docs/guides/contract-signatures.md"] },
   { url: "docs/guides/host-signing-page/", title: "Host the signing page", group: "Guides", about: "Your own page, with your own login.", parts: ["docs/guides/host-signing-page.md"] },
   { url: "docs/guides/invoice-to-pdf-and-excel/", title: "Invoice to PDF and Excel", group: "Guides", about: "Check, fix, export and import back.", parts: ["docs/guides/invoice-to-pdf-and-excel.md"] },

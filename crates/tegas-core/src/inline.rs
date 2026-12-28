@@ -436,6 +436,17 @@ pub(crate) fn parse(chars: &[Ch], table: bool) -> Result<Vec<Inline>, Error> {
     parse_in(chars, table, false)
 }
 
+/// Not a code of a rule: T1401 in a typed cell whose marks are closed.
+pub(crate) const MARKS_IN_VALUE: u16 = 0;
+
+/// [`value_text`] for a cell of a typed column, which takes no marks.
+pub(crate) fn cell_value(chars: &[Ch]) -> Result<ValueText, Error> {
+    value_text(chars, true).map_err(|(code, at)| {
+        let closed = code == 1401 && parse(chars, true).is_ok();
+        (if closed { MARKS_IN_VALUE } else { code }, at)
+    })
+}
+
 /// The whole text is one `[label]{total}` or `[label]{subtotal}`.
 pub(crate) fn marker(chars: &[Ch]) -> Option<InlineValue> {
     if at(chars, 0) != Some('[') {

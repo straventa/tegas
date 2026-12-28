@@ -299,3 +299,150 @@ fn a_wide_formula_is_said_at_latex_export() {
         assert_eq!(err.contains("warning: "), said, "{err}");
     }
 }
+
+/// `new` writes the first sample that `samples.json` lists for a type and a
+/// language, and each starter checks clean once the files it names are there.
+#[test]
+fn new_writes_the_samples() {
+    let dir = folder("new");
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/samples");
+    let list = fs::read_to_string(samples.join("samples.json")).unwrap();
+    let Json::Array(list) = json::parse(&list, 8).expect("JSON") else {
+        panic!("no list");
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in &list {
+        let text = |key| entry.get(key).and_then(Json::as_str).expect("text");
+        let (id, lang) = (text("profile"), text("language"));
+        if !seen.insert((id, lang)) {
+            continue;
+        }
+        let o = tegas(&["new", id, "--lang", lang], &dir);
+        assert_eq!(status(&o), 0, "{id} {lang}");
+        let sample = fs::read_to_string(samples.join(text("file"))).unwrap();
+        assert_eq!(out(&o), sample, "{id} {lang}");
+
+        fs::write(dir.join("a.tegas"), &sample).unwrap();
+        if let Some(Json::Array(names)) = entry.get("attachments") {
+            let warned = String::from_utf8_lossy(&o.stderr).into_owned();
+            for name in names.iter().filter_map(Json::as_str) {
+                assert!(warned.contains(name), "{id} {lang}: {warned}");
+                let path = dir.join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, b"x").unwrap();
+            }
+        } else {
+            assert!(o.stderr.is_empty(), "{id} {lang}");
+        }
+        let checked = tegas(&["check", "a.tegas"], &dir);
+        assert_eq!(status(&checked), 0, "{id} {lang}: {}", out(&checked));
+    }
+    for (id, _) in tegas_core::BUILTIN_PROFILES {
+        assert!(seen.iter().any(|s| s.0 == *id), "no sample for {id}");
+    }
+}
+
+#[test]
+fn new_files_and_refusals() {
+    let dir = folder("new-file");
+    let made = tegas(&["new", "invoice", "-o", "a.tegas"], &dir);
+    assert_eq!(status(&made), 0);
+    assert!(made.stdout.is_empty() && made.stderr.is_empty());
+    let text = fs::read_to_string(dir.join("a.tegas")).unwrap();
+    assert!(text.contains("profile: invoice@1.0\n") && text.contains("lang: en\n"));
+
+    let again = tegas(&["new", "quotation", "-o", "a.tegas"], &dir);
+    assert_eq!(status(&again), 2);
+    assert!(String::from_utf8_lossy(&again.stderr).contains("already there"));
+    assert_eq!(fs::read_to_string(dir.join("a.tegas")).unwrap(), text);
+
+    // The only language of a type is the one that is written.
+    let only = tegas(&["new", "expense-claim"], &dir);
+    assert!(out(&only).contains("lang: id\n"));
+    let other = tegas(&["new", "expense-claim", "--lang", "en"], &dir);
+    assert_eq!(status(&other), 2);
+    assert!(String::from_utf8_lossy(&other.stderr).contains("only `id`"));
+
+    for name in ["memo", "invoice@9.0"] {
+        let unknown = tegas(&["new", name], &dir);
+        assert_eq!(status(&unknown), 2);
+        let told = String::from_utf8_lossy(&unknown.stderr).into_owned();
+        assert!(told.contains("The types are: api, "), "{told}");
+    }
+}
+
+#[test]
+fn profiles_shows_one() {
+    let dir = folder("show");
+    let o = tegas(&["profiles", "invoice"], &dir);
+    assert_eq!(status(&o), 0);
+    for line in [
+        "invoice@1.0: Commercial invoice (released)",
+        "  number             required; text",
+        "  bank-account       required when payment-method is transfer; text",
+        "  items (required, table rows: at least 1)",
+        "    id                 required when kind is item, no value twice; id",
+        "Signer roles: issued-by, approved-by",
+        "  The total of `amount` in `items` is the same as `total`.",
+    ] {
+        assert!(out(&o).lines().any(|l| l == line), "{line}\n{}", out(&o));
+    }
+
+    let o = tegas(&["profiles", "uat@1.0", "--format", "json"], &dir);
+    let value = json::parse(&out(&o), 16).expect("JSON");
+    assert_eq!(value.get("name"), Some(&Json::str("uat@1.0")));
+    let Some(Json::Array(fields)) = value.get("fields") else {
+        panic!("no fields");
+    };
+    assert_eq!(fields[1].get("type"), Some(&Json::str("name@version")));
+    let Some(Json::Array(sections)) = value.get("sections") else {
+        panic!("no sections");
+    };
+    assert_eq!(sections[1].get("key"), Some(&Json::str("results")));
+
+    // The newest version of your own profile, with nothing unsafe printed.
+    fs::create_dir(dir.join("mine")).unwrap();
+    for version in ["2.0", "10.0"] {
+        let own = format!(
+            r#"{{"profile-format":1,"rule-set":1,"name":"note","version":"{version}",
+            "title":"Note\u001b","untagged-total":"error","rules":[]}}"#
+        );
+        fs::write(dir.join(format!("mine/note@{version}.json")), own).unwrap();
+    }
+    let o = tegas(&["--profile-dir", "mine", "profiles", "note"], &dir);
+    assert!(
+        out(&o).starts_with("note@10.0: Note\\u{1b} (custom)\n"),
+        "{}",
+        out(&o)
+    );
+    assert_eq!(status(&tegas(&["profiles", "note"], &dir)), 2);
+    let o = tegas(&["--profile-dir", "mine", "new", "note"], &dir);
+    assert_eq!(status(&o), 2);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("no starter for note@10.0"));
+
+    // The hint of the plain list is not part of its output.
+    let all = tegas(&["profiles"], &dir);
+    assert!(!out(&all).contains("tegas profiles"));
+    assert!(String::from_utf8_lossy(&all.stderr).contains("tegas profiles NAME"));
+}
+
+#[test]
+fn one_error_and_the_excel_option() {
+    let dir = folder("words");
+    fs::write(dir.join("a.tegas"), GOOD.replace("2026-12-24", "x")).unwrap();
+    let o = tegas(&["check", "a.tegas"], &dir);
+    assert!(
+        out(&o).ends_with("a.tegas: 1 error. 0 warnings.\n"),
+        "{}",
+        out(&o)
+    );
+
+    fs::write(dir.join("b.tegas"), GOOD).unwrap();
+    let o = tegas(&["export", "xlsx", "b.tegas", "-o", "b.xlsx"], &dir);
+    assert_eq!(status(&o), 2);
+    let told = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(
+        told.contains("Ask for tables only with --tables-only,"),
+        "{told}"
+    );
+}

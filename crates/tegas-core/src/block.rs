@@ -700,7 +700,7 @@ impl<'a> Parser<'a> {
                     if list {
                         CellContent::List(list_items(&chars)?)
                     } else if value_text {
-                        let value = inline::value_text(&chars, true)?;
+                        let value = inline::cell_value(&chars)?;
                         CellContent::Value {
                             raw: value.raw,
                             value: None,
@@ -755,7 +755,7 @@ fn list_items(chars: &[Ch]) -> Result<Vec<ListItem>, Error> {
                 bad_comma: false,
             });
         } else {
-            let value = inline::value_text(part, true)?;
+            let value = inline::cell_value(part)?;
             items.push(ListItem {
                 raw: value.raw,
                 value: None,
@@ -1022,7 +1022,12 @@ pub(crate) fn parse(lines: &[Line], body: usize, sink: &mut Sink) -> Vec<Block> 
         match result {
             Ok(block) => blocks.push(block),
             Err((code, at)) => {
-                sink.add(code, at, "This block could not be read");
+                if code == inline::MARKS_IN_VALUE {
+                    let detail = "A typed cell takes plain text or code, without marks";
+                    sink.add_bare(1401, at, detail);
+                } else {
+                    sink.add(code, at, "This block could not be read");
+                }
                 let mut end = next.min(count) - 1;
                 while end > i && lines[end].is_blank() {
                     end -= 1;

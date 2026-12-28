@@ -106,20 +106,27 @@ def export(
     embed_source=False,
 ):
     """Writes `to` (as `tegas export`). `output` is bytes, or None on errors."""
-    answer = _call(
-        "export",
-        document=_encode(document),
-        to=to,
-        attachments=_files(attachments),
-        baseline=_encode(baseline),
-        profiles=_files(profiles),
-        themes=_files(themes),
-        section=section,
-        record=record,
-        allow=allow,
-        tables_only=tables_only,
-        embed_source=embed_source,
-    )
+    try:
+        answer = _call(
+            "export",
+            document=_encode(document),
+            to=to,
+            attachments=_files(attachments),
+            baseline=_encode(baseline),
+            profiles=_files(profiles),
+            themes=_files(themes),
+            section=section,
+            record=record,
+            allow=allow,
+            tables_only=tables_only,
+            embed_source=embed_source,
+        )
+    except TegasError as error:
+        # The engine does not know the name of the option here.
+        message = str(error).replace(
+            "Ask for tables only,", "Ask for tables only with tables_only=True,"
+        )
+        raise TegasError(message) from None
     if answer["output"] is not None:
         answer["output"] = base64.b64decode(answer["output"])
     # `latex`: the pictures that must be beside the file.

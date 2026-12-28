@@ -51,6 +51,12 @@ pub fn exists(base: &Path, name: &str) -> bool {
     at.is_file()
 }
 
+/// `1 error`, `2 errors`, `0 warnings`.
+fn counted(n: usize, word: &str) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!("{n} {word}{s}")
+}
+
 /// Checks one document. Only the files that it names are looked for.
 pub fn check_file(args: &Args, global: &Global, path: &Path) -> Result<Report, String> {
     let bytes = context::read_file(path)?;
@@ -173,11 +179,12 @@ pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
                 let summary = if errors == 0 {
                     NOTE.to_string()
                 } else {
-                    format!("{errors} errors.")
+                    format!("{}.", counted(errors, "error"))
                 };
                 out.push_str(&format!(
-                    "{}: {summary} {warnings} warnings.\n",
-                    path.display()
+                    "{}: {summary} {}.\n",
+                    path.display(),
+                    counted(warnings, "warning")
                 ));
                 context::print(&out)?;
             }

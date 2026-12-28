@@ -90,8 +90,8 @@ tegas check note.tegas
 ```
 
 ```text
-note.tegas:3:10: error T2001: The profile `delivery-note@1.0` is not known. Use a profile this program has, or give its folder.
-note.tegas: 1 errors. 0 warnings.
+note.tegas:3:10: error T2001: The profile `delivery-note@1.0` is not known. Check the name and version. On the command line, `tegas profiles` lists the known profiles and `--profile-dir` adds your own.
+note.tegas: 1 error. 0 warnings.
 ```
 
 ## 4. See a rule fail
@@ -106,7 +106,7 @@ tegas check damaged.tegas --profile-dir profiles
 ```text
 damaged.tegas:15:54: error T2006: `note` is needed. Fill the cell.
 damaged.tegas: custom profile
-damaged.tegas: 1 errors. 0 warnings.
+damaged.tegas: 1 error. 0 warnings.
 ```
 
 Line 15, column 54 is the empty cell. Write the note:
@@ -129,4 +129,27 @@ The other commands take the same folder:
 tegas export pdf noted.tegas --profile-dir profiles -o note.pdf
 ```
 
-Open `note.pdf`. When you change the rules later, give the file a new version number, so that older documents keep their rules. The web pages do not load your own profiles; this works only with the command.
+Open `note.pdf`.
+
+To check every pull request on GitHub, commit the folder `profiles` and your documents to your repository. Leave out `damaged.tegas`, which is wrong on purpose. Save this as `.github/workflows/tegas.yml`:
+
+```yaml
+name: Check documents
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  tegas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: straventa/tegas@v0.3.0
+        with:
+          profile-dir: profiles
+```
+
+`profile-dir` is the folder of your profiles, from the root of your repository. It needs release v0.3.0 or newer. [Check documents on every pull request](check-in-github.md) says more about the action.
+
+When you change the rules later, give the file a new version number, so that older documents keep their rules. The web pages do not load your own profiles; this works only with the command.

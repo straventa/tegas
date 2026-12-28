@@ -5,6 +5,9 @@ inputs:
   files:
     description: Git patterns of the documents, one on each line. Run actions/checkout first.
     default: "**/*.tegas"
+  profile-dir:
+    description: Folder of your own profile files, `name@version.json`. Empty for released profiles only.
+    default: ""
 
 runs:
   using: composite
@@ -13,7 +16,7 @@ runs:
       shell: bash
       env:
         # The version of this action. A test holds it equal to Cargo.toml.
-        TEGAS_VERSION: v0.2.1
+        TEGAS_VERSION: v0.3.0
         TEGAS_BIN: ${{ runner.temp }}/tegas-bin
       run: sh "$GITHUB_ACTION_PATH/install.sh"
     - name: tegas check
@@ -21,5 +24,6 @@ runs:
       # Inputs reach the script as data only, never as part of it.
       env:
         FILES: ${{ inputs.files }}
+        PROFILE_DIR: ${{ inputs.profile-dir }}
         TEGAS_BIN: ${{ runner.temp }}/tegas-bin
       run: bash "$GITHUB_ACTION_PATH/scripts/action-check.sh"
