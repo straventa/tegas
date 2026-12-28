@@ -103,6 +103,7 @@ cargo install --path crates/tegas-cli
 
 ## Guides
 
+- [Write your first document](docs/guides/first-document.md)
 - [Sign a contract with several people](docs/guides/contract-signatures.md)
 - [Host the signing page for your company](docs/guides/host-signing-page.md)
 - [Make an invoice as PDF and Excel](docs/guides/invoice-to-pdf-and-excel.md)
@@ -119,6 +120,8 @@ For editors and AI tools:
 The file names stand for your own documents. `conformance/samples` has examples.
 
 ```sh
+tegas new invoice -o invoice.tegas      # a starter document; --lang id for Indonesian
+tegas profiles invoice                  # the keys, sections and rules of one type
 tegas check report.tegas
 tegas fmt report.tegas
 tegas export pdf report.tegas -o report.pdf
