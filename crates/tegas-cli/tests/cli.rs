@@ -299,3 +299,24 @@ fn a_wide_formula_is_said_at_latex_export() {
         assert_eq!(err.contains("warning: "), said, "{err}");
     }
 }
+
+#[test]
+fn one_error_and_the_excel_option() {
+    let dir = folder("words");
+    fs::write(dir.join("a.tegas"), GOOD.replace("2026-12-24", "x")).unwrap();
+    let o = tegas(&["check", "a.tegas"], &dir);
+    assert!(
+        out(&o).ends_with("a.tegas: 1 error. 0 warnings.\n"),
+        "{}",
+        out(&o)
+    );
+
+    fs::write(dir.join("b.tegas"), GOOD).unwrap();
+    let o = tegas(&["export", "xlsx", "b.tegas", "-o", "b.xlsx"], &dir);
+    assert_eq!(status(&o), 2);
+    let told = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(
+        told.contains("Ask for tables only with --tables-only,"),
+        "{told}"
+    );
+}

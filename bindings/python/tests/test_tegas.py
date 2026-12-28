@@ -212,6 +212,11 @@ class Other(unittest.TestCase):
         self.assertEqual(ours["diagnostics"], [])
         self.assertTrue(ours["schema-diagnostics"])
 
+    def test_the_excel_refusal_names_the_option(self):
+        document = b"---\nformat: 1\nprofile: record@1.0\ntitle: T\ndate: 2026-12-24\nowner: A\nstatus: proposed\n---\n\n## Context\n\nWhy.\n\n## Decision\n\nWhat.\n\n## Consequences\n\nSo.\n"
+        with self.assertRaisesRegex(tegas.TegasError, "Ask for tables only with tables_only=True,"):
+            tegas.export(document, "xlsx")
+
     def test_cannot_run(self):
         with self.assertRaises(tegas.TegasError):
             tegas.export(self.sample.read_bytes(), "exe")
