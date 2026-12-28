@@ -33,6 +33,14 @@ By default it checks `**/*.tegas`, which is every `.tegas` file. To check fewer 
           files: "docs/**/*.tegas"
 ```
 
+If a document uses [your own document type](own-document-type.md), give `profile-dir`: the folder of your profile files, from the root of your repository. Without it, the check says T2001. A folder that does not exist fails the job. The released profiles still work. v0.2.1 does not have `profile-dir`: it needs a release after v0.2.1.
+
+```yaml
+      - uses: straventa/tegas@v0.2.1
+        with:
+          profile-dir: profiles
+```
+
 Commit the file and open a pull request. The job `tegas` shows in its list of checks.
 
 ## 2. Read an error

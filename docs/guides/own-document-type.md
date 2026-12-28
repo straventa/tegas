@@ -129,4 +129,27 @@ The other commands take the same folder:
 tegas export pdf noted.tegas --profile-dir profiles -o note.pdf
 ```
 
-Open `note.pdf`. When you change the rules later, give the file a new version number, so that older documents keep their rules. The web pages do not load your own profiles; this works only with the command.
+Open `note.pdf`.
+
+To check every pull request on GitHub, commit the folder `profiles` and your documents to your repository. Leave out `damaged.tegas`, which is wrong on purpose. Save this as `.github/workflows/tegas.yml`:
+
+```yaml
+name: Check documents
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  tegas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: straventa/tegas@v0.2.1
+        with:
+          profile-dir: profiles
+```
+
+`profile-dir` is the folder of your profiles, from the root of your repository. v0.2.1 does not have `profile-dir`: it needs a release after v0.2.1. [Check documents on every pull request](check-in-github.md) says more about the action.
+
+When you change the rules later, give the file a new version number, so that older documents keep their rules. The web pages do not load your own profiles; this works only with the command.
