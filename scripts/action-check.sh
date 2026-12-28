@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs `tegas check` for action.yml on the files that match the patterns of
-# FILES, and shows each problem on its line of the pull request.
+# FILES, and shows each problem on its line of the pull request. PROFILE_DIR,
+# if not empty, is the folder of your own profiles.
 set -euo pipefail
 tegas=${TEGAS_BIN:?}/tegas
 
@@ -17,6 +18,13 @@ fail() {
 
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
   fail 2 "this folder is not a git checkout. Run actions/checkout before this action"
+
+check=("$tegas" check)
+if [ -n "${PROFILE_DIR:-}" ]; then
+  # The program takes a folder that is not there as one without profiles.
+  [ -d "$PROFILE_DIR" ] || fail 2 "profile-dir is not a folder: $PROFILE_DIR"
+  check+=("--profile-dir=$PROFILE_DIR")
+fi
 
 files=()
 found=$(mktemp)
@@ -47,10 +55,10 @@ for ((at = 0; at < ${#files[@]}; at += 50)); do
   group=("${files[@]:at:50}")
   code=0
   if command -v jq >/dev/null; then
-    report=$("$tegas" check --format json -- "${group[@]}") || code=$?
+    report=$("${check[@]}" --format json -- "${group[@]}") || code=$?
     if [ "$code" -le 1 ]; then jq -r "$annotate" <<<"$report" | tr -d '\r'; fi
   else
-    "$tegas" check -- "${group[@]}" || code=$?
+    "${check[@]}" -- "${group[@]}" || code=$?
   fi
   if [ "$code" -gt "$status" ]; then status=$code; fi
 done
