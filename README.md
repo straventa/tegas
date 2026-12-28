@@ -40,7 +40,7 @@ On macOS and Linux:
 curl -fsSL https://raw.githubusercontent.com/straventa/tegas/main/install.sh | sh
 ```
 
-The [script](install.sh) downloads the latest release, checks its SHA-256 sum and puts `tegas` in `~/.local/bin`, without `sudo`. `TEGAS_VERSION=v0.2.0` before `sh` picks a release, and `TEGAS_BIN=DIR` another folder.
+The [script](install.sh) downloads the latest release, checks its SHA-256 sum and puts `tegas` in `~/.local/bin`, without `sudo`. `TEGAS_VERSION=v0.2.1` before `sh` picks a release, and `TEGAS_BIN=DIR` another folder.
 
 Or with [Homebrew](https://brew.sh):
 
@@ -74,12 +74,12 @@ In GitHub Actions, this checks every `.tegas` file of a repository and marks the
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: straventa/tegas@v0.2.0
+- uses: straventa/tegas@v0.2.1
   with:
     files: "**/*.tegas" # the default
 ```
 
-For [Python](bindings/python/README.md), run `pip install tegas`. For [Node](bindings/node/README.md), the release holds an npm package file.
+For [Python](bindings/python/README.md), run `pip install tegas`. For [Node](bindings/node/README.md), run `npm install @straventa/tegas`.
 
 ### Check where a file came from
 
@@ -244,6 +244,10 @@ Tegas itself uses the network only in `seal`, `sign`, `reject`, `trust add` and 
 - e-Meterai stamping is not tested with a real provider, and Tegas has no adapter for one.
 
 ## Release notes
+
+0.2.1:
+
+- The Node package is now named `@straventa/tegas`, as npm refuses the name `tegas`. In your code, write `require("@straventa/tegas")`. Nothing else changes. The engine is still 0.2.0, so files sealed with version 0.2.0 stay valid.
 
 0.2.0:
 

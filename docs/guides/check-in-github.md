@@ -20,15 +20,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: straventa/tegas@v0.2.0
+      - uses: straventa/tegas@v0.2.1
 ```
 
-The action downloads the released program of its own version, checks its SHA-256 and runs `tegas check`. It marks each problem with its file and line in the pull request. It needs release v0.2.0 of Tegas.
+The action downloads the released program of its own version, checks its SHA-256 and runs `tegas check`. It marks each problem with its file and line in the pull request. It needs release v0.2.1 of Tegas.
 
 By default it checks `**/*.tegas`, which is every `.tegas` file. To check fewer files, give `files`: Git patterns, one on each line. The job fails if no file matches.
 
 ```yaml
-      - uses: straventa/tegas@v0.2.0
+      - uses: straventa/tegas@v0.2.1
         with:
           files: "docs/**/*.tegas"
 ```

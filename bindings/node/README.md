@@ -5,9 +5,12 @@ The `tegas` command's engine, as WebAssembly, for Node 18 or newer: `check`,
 for every system, with no native add-on and no npm packages. Signing is not here.
 **Signatures are previews. Do not use them for real sign-offs.**
 
-Each [release](https://github.com/straventa/tegas/releases) holds the package as
-a `.tgz` file (`npm install ./tegas-VERSION.tgz`). From npm, once it is published
-there: `npm install tegas`. To build it from the repository (Node and Rust):
+```sh
+npm install @straventa/tegas
+```
+
+Each [release](https://github.com/straventa/tegas/releases) holds the same package
+as a `.tgz` file. To build it from the repository (Node and Rust):
 
 ```sh
 cd bindings/node
@@ -15,7 +18,7 @@ npm run build
 ```
 
 ```js
-const tegas = require("tegas");
+const tegas = require("@straventa/tegas");
 const fs = require("node:fs");
 
 const answer = tegas.check(fs.readFileSync("report.tegas"));

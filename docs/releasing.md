@@ -18,18 +18,18 @@ Check: `gh api repos/straventa/tegas/environments` shows both environments, and 
 
 **PyPI.** Sign in with two-factor login. Under your account, Publishing, add a [pending publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/): project `tegas`, owner `straventa`, repository `tegas`, workflow `publish.yml`, environment `pypi`. It does not reserve the name, so release soon.
 
-**npm.** A [trusted publisher](https://docs.npmjs.com/trusted-publishers) is set in the settings of a package, so the package must exist first. Publish an empty one by hand, with two-factor login:
+**npm.** A [trusted publisher](https://docs.npmjs.com/trusted-publishers) is set in the settings of a package, so the package must exist first. npm refuses the name `tegas` as too similar to others, so the package is in the npm organization `straventa`. Publish an empty one by hand, with two-factor login:
 
 ```sh
 mkdir tegas-placeholder && cd tegas-placeholder
-printf '{"name":"tegas","version":"0.0.0","description":"Placeholder. Use 0.2.0 or newer.","license":"Apache-2.0"}\n' > package.json
+printf '{"name":"@straventa/tegas","version":"0.0.0","description":"Placeholder. Use 0.2.1 or newer.","license":"Apache-2.0"}\n' > package.json
 npm login
 npm publish --access public
 ```
 
-Then, in the settings of `tegas` on npmjs.com, add a trusted publisher: GitHub Actions, organization `straventa`, repository `tegas`, workflow `publish.yml`, environment `npm`, and **allow `npm publish`** (new ones allow only staged publishing). npm drops a publisher that has not published within 2 days, so do this just before the release.
+Then, in the settings of `@straventa/tegas` on npmjs.com, add a trusted publisher: GitHub Actions, organization `straventa`, repository `tegas`, workflow `publish.yml`, environment `npm`, and **allow `npm publish`** (new ones allow only staged publishing). npm drops a publisher that has not published within 2 days, so do this just before the release.
 
-After the first real publish: under Publishing access choose "Require two-factor authentication and disallow tokens", and run `npm deprecate tegas@0.0.0 "placeholder"`.
+After the first real publish: under Publishing access choose "Require two-factor authentication and disallow tokens", and run `npm deprecate @straventa/tegas@0.0.0 "placeholder"`.
 
 ## Cut a release
 
