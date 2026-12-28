@@ -36,6 +36,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Write a starter document of one type
+    New(commands::new::Args),
     /// Check documents and list what is wrong
     Check(commands::check::Args),
     /// Write documents in their standard form
@@ -72,8 +74,8 @@ enum Command {
     Keys(commands::keys::Command),
     /// List the rules and their codes
     Rules,
-    /// List the profiles that can be used
-    Profiles,
+    /// List the profiles that can be used, or show what one needs
+    Profiles(commands::profiles::Args),
     /// List the themes, the styles that a document can name
     Themes,
 }
@@ -82,6 +84,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let global = &cli.global;
     let result = match &cli.command {
+        Command::New(args) => commands::new::run(args),
         Command::Check(args) => commands::check::run(args, global),
         Command::Fmt(args) => commands::fmt::run(args, global),
         Command::Tree(args) => commands::tree::run(args, global),
@@ -98,7 +101,7 @@ fn main() -> ExitCode {
         Command::Trust(command) => commands::trust::run(command, global),
         Command::Keys(command) => commands::keys::run(command, global),
         Command::Rules => commands::rules::run(global),
-        Command::Profiles => commands::profiles::run(global),
+        Command::Profiles(args) => commands::profiles::run(args, global),
         Command::Themes => commands::themes::run(global),
     };
     match result {
