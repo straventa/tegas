@@ -514,7 +514,8 @@ pub(crate) fn check(
             Rule::RequiredColumn(section, column, condition) => {
                 for p in part(section) {
                     if p.tables.is_empty() && condition.is_none() {
-                        sink.add(2005, p.at, format!("`{section}` needs a table"));
+                        let detail = format!("`{section}` needs a table with the column `{column}`");
+                        sink.add(2005, p.at, detail);
                     }
                     for (at, table) in &p.tables {
                         required_column(*at, table, column, condition.as_ref(), sink);
@@ -541,17 +542,20 @@ pub(crate) fn check(
                 for p in part(section) {
                     let rows: usize = p.tables.iter().map(|t| data_rows(t.1).count()).sum();
                     if rows < *min {
-                        sink.add(2008, p.at, format!("`{section}` needs {min} rows"));
+                        let rows = if *min == 1 { "row" } else { "rows" };
+                        sink.add(2008, p.at, format!("`{section}` needs {min} {rows}"));
                     }
                 }
             }
             Rule::MinType(ty, min) => {
                 if facts.values.get(ty).copied().unwrap_or(0) < *min {
-                    sink.add(
-                        2008,
-                        name_at,
-                        format!("{min} values of type {} are needed", ty.name()),
-                    );
+                    let (values, are) = if *min == 1 {
+                        ("value", "is")
+                    } else {
+                        ("values", "are")
+                    };
+                    let detail = format!("{min} {values} of type {} {are} needed", ty.name());
+                    sink.add(2008, name_at, detail);
                 }
             }
             Rule::MinTags(tags, min) => {
@@ -563,11 +567,13 @@ pub(crate) fn check(
                     })
                     .count();
                 if found < *min {
-                    sink.add(
-                        2008,
-                        name_at,
-                        format!("{min} headings tagged {} are needed", tags.join(" or ")),
-                    );
+                    let tags = tags.join(" or ");
+                    let detail = if *min == 1 {
+                        format!("1 heading tagged {tags} is needed")
+                    } else {
+                        format!("{min} headings tagged {tags} are needed")
+                    };
+                    sink.add(2008, name_at, detail);
                 }
             }
             Rule::TotalRequired(section, column) => {

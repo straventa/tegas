@@ -63,3 +63,93 @@ fn sums_and_products_are_right_spellings() {
         report.diagnostics
     );
 }
+
+/// The messages for a `deliverable@1.0` document with this text.
+fn deliverable(body: &str) -> String {
+    let input = format!("---\nformat: 1\nprofile: deliverable@1.0\ntitle: T\n---\n\n{body}");
+    tegas_core::check(input.as_bytes(), &Options::default())
+        .diagnostics
+        .iter()
+        .map(|d| format!("{} {} {}\n", d.code_name(), d.severity.name(), d.message))
+        .collect()
+}
+
+#[test]
+fn a_wrong_shape_of_a_profile_or_theme_name_shows_the_right_one() {
+    for (line, right) in [
+        ("profile: uat", "version, such as uat@1.0"),
+        ("profile: Deliverable@1.0", "version, such as uat@1.0"),
+        (
+            "profile: uat@1.0\ntheme: plain",
+            "version, such as straventa@1.0",
+        ),
+    ] {
+        let input = format!("---\nformat: 1\n{line}\ntitle: T\n---\n");
+        let report = tegas_core::check(input.as_bytes(), &Options::default());
+        let found = report.diagnostics.iter().find(|d| d.code == 1502).unwrap();
+        assert!(found.message.contains(right), "{line}: {found:?}");
+        assert!(!found.message.contains(". ."), "{line}: {found:?}");
+    }
+}
+
+#[test]
+fn a_missing_table_names_each_column() {
+    let found = deliverable("## Signers\n\nNone.\n");
+    for column in ["name", "organisation", "email"] {
+        let wanted = format!("`signers` needs a table with the column `{column}`.");
+        assert!(found.contains(&wanted), "{found}");
+    }
+}
+
+#[test]
+fn closed_marks_in_a_typed_cell_are_not_called_open() {
+    for cell in ["**3**", "*3*", "3, **4**"] {
+        let ty = if cell.contains(',') {
+            "count list"
+        } else {
+            "count"
+        };
+        let found = messages(&format!("| A {{{ty}}} |\n|---|\n| {cell} |\n"));
+        assert_eq!(
+            found, "T1401 A typed cell takes plain text or code, without marks.\n",
+            "{cell}"
+        );
+    }
+    for body in ["| A {count} |\n|---|\n| **3 |\n", "**open\n"] {
+        let found = messages(body);
+        assert!(found.contains("Close the mark"), "{body}: {found}");
+    }
+}
+
+#[test]
+fn a_count_of_one_is_singular() {
+    let found = deliverable("## Deliverables\n\n| ID | Name | Status |\n|---|---|---|\n");
+    assert!(found.contains("`deliverables` needs 1 row."), "{found}");
+}
+
+#[test]
+fn an_unknown_profile_says_how_to_list_the_known_ones() {
+    let input = b"---\nformat: 1\nprofile: uat@9.9\ntitle: T\n---\n";
+    let report = tegas_core::check(input, &Options::default());
+    let found = &report.diagnostics[0];
+    assert!(found.message.contains("`tegas profiles`"), "{found:?}");
+}
+
+#[test]
+fn front_matter_faults_show_a_right_front_matter() {
+    for input in [
+        "hello\n",
+        "---\nformat: 1\n",
+        "---\nformat: 1\ntitle: T\n---\n",
+    ] {
+        let report = tegas_core::check(input.as_bytes(), &Options::default());
+        let found = &report.diagnostics[0].message;
+        assert!(found.contains("`profile: uat@1.0`"), "{input}: {found}");
+    }
+}
+
+#[test]
+fn a_right_spelling_is_shown_instead_of_the_general_advice() {
+    let found = messages("[31/12/2026]{date}\n");
+    assert!(found.ends_with("2026-12-31.\n"), "{found}");
+}

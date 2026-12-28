@@ -524,7 +524,7 @@ impl Names<'_> {
                             "The default does not fit the type. {}",
                             hint.unwrap_or_default()
                         );
-                        sink.add(1502, row.at("default"), detail);
+                        sink.add_bare(1502, row.at("default"), detail);
                     }
                     Some(value) => match limits.check(&value, &mut self.patterns.borrow_mut()) {
                         Some(true) => {}
@@ -636,6 +636,20 @@ fn key_values(
     Some(out)
 }
 
+/// A wrong word of an operation or of `{api}`. Where the key holds a value of a
+/// type, the message shows a right one.
+fn wrong_word(sink: &mut Sink, at: Pos, key: &str, text: &str) {
+    let detail = format!("`{text}` is not a right `{key}`");
+    let ty = match key {
+        "path" => TypeName::Route,
+        "version" => TypeName::Version,
+        "server" => TypeName::Url,
+        _ => return sink.add(1502, at, detail),
+    };
+    let hint = value::hint(ty, text, None);
+    sink.add_bare(1502, at, format!("{detail}. {hint}"));
+}
+
 fn name_of(s: &Section, sink: &mut Sink) -> String {
     let name = plain_text(&s.heading.content);
     if !value::is_name(&name) {
@@ -658,7 +672,8 @@ fn number(row: &Row, table_has: bool, low: i64, high: i64, sink: &mut Sink) -> O
     let text = row.need("number", sink)?;
     let at = row.at("number");
     if value::check(TypeName::Count, &text, None).is_none() {
-        sink.add(1502, at, format!("`{text}` is not a whole number"));
+        let hint = value::hint(TypeName::Count, &text, None);
+        sink.add_bare(1502, at, format!("`{text}` is not a whole number. {hint}"));
         return None;
     }
     match text.parse::<i64>() {
@@ -1082,7 +1097,7 @@ fn operation(
         let mut word = |key: &str, fits: &dyn Fn(&str) -> bool, sink: &mut Sink| {
             let (text, at) = values.remove(key)?;
             if !text.is_empty() && !fits(&text) {
-                sink.add(1502, at, format!("`{text}` is not a right `{key}`"));
+                wrong_word(sink, at, key, &text);
                 return None;
             }
             (!text.is_empty()).then_some((text, at))
@@ -1314,7 +1329,7 @@ fn api(s: &Section, sink: &mut Sink) -> Api {
     let mut word = |key: &str, fits: &dyn Fn(&str) -> bool| {
         let (text, at) = values.remove(key)?;
         if !text.is_empty() && !fits(&text) {
-            sink.add(1502, at, format!("`{text}` is not a right `{key}`"));
+            wrong_word(sink, at, key, &text);
             return None;
         }
         (!text.is_empty()).then_some(text)

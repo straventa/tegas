@@ -103,7 +103,7 @@ impl<'a> Resolved<'a> {
         let values = self.list.map(|l| l.values.as_slice());
         let hint = value::hint(self.ty, raw, values);
         let name = self.ty.name();
-        sink.add(
+        sink.add_bare(
             1502,
             at,
             format!("`{raw}` is not a right spelling of `{name}`. {hint}"),
@@ -291,7 +291,8 @@ impl Walk<'_, '_> {
     /// Reports a wrong formula at the wrong character. `at` is the backtick.
     fn right_formula(&mut self, raw: &str, code: bool, block: bool, at: Pos) -> bool {
         if !code {
-            self.sink.add(1502, at, "Write a formula as inline code");
+            self.sink
+                .add_bare(1502, at, "Write a formula as inline code, such as `x^2`");
             return false;
         }
         let Err(error) = math::parse(raw, block) else {
@@ -304,7 +305,7 @@ impl Walk<'_, '_> {
             0
         };
         let at = pos(at.line, at.column + 1 + error.at + bars);
-        self.sink.add(1502, at, error.message);
+        self.sink.add_bare(1502, at, error.message);
         false
     }
 
@@ -446,7 +447,7 @@ impl Walk<'_, '_> {
             CellContent::List(items) if list => {
                 for item in items {
                     if item.bad_comma {
-                        self.sink.add(
+                        self.sink.add_bare(
                             1502,
                             item.pos,
                             "A comma inside an item needs inline code around the item",
@@ -939,14 +940,22 @@ pub(crate) fn front(front: &mut Front, enums: &Enums, sink: &mut Sink) {
         if let Some(kind) = known {
             if value.is_none() {
                 let words = list.map(|l| l.values.as_slice());
-                let hint = TypeName::from_name(kind).map(|ty| value::hint(ty, &raw, words));
-                sink.add(
+                let hint = match (kind, field.key.as_str()) {
+                    ("name@version", "theme") => "Write the theme name in lower case, `@` and \
+                        its version, such as straventa@1.0"
+                        .into(),
+                    ("name@version", _) => "Write the profile name in lower case, `@` and its \
+                        version, such as uat@1.0"
+                        .into(),
+                    ("1", _) => "This program knows only `format: 1`".into(),
+                    _ => TypeName::from_name(kind)
+                        .map(|ty| value::hint(ty, &raw, words))
+                        .unwrap_or_default(),
+                };
+                sink.add_bare(
                     1502,
                     value_at,
-                    format!(
-                        "`{raw}` is not a right `{kind}`. {}",
-                        hint.unwrap_or_default()
-                    ),
+                    format!("`{raw}` is not a right `{kind}`. {hint}"),
                 );
             }
         }
