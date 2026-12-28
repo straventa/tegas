@@ -20,23 +20,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: straventa/tegas@v0.2.1
+      - uses: straventa/tegas@v0.3.0
 ```
 
-The action downloads the released program of its own version, checks its SHA-256 and runs `tegas check`. It marks each problem with its file and line in the pull request. It needs release v0.2.1 of Tegas.
+The action downloads the released program of its own version, checks its SHA-256 and runs `tegas check`. It marks each problem with its file and line in the pull request. It needs release v0.3.0 of Tegas.
 
 By default it checks `**/*.tegas`, which is every `.tegas` file. To check fewer files, give `files`: Git patterns, one on each line. The job fails if no file matches.
 
 ```yaml
-      - uses: straventa/tegas@v0.2.1
+      - uses: straventa/tegas@v0.3.0
         with:
           files: "docs/**/*.tegas"
 ```
 
-If a document uses [your own document type](own-document-type.md), give `profile-dir`: the folder of your profile files, from the root of your repository. Without it, the check says T2001. A folder that does not exist fails the job. The released profiles still work. v0.2.1 does not have `profile-dir`: it needs a release after v0.2.1.
+If a document uses [your own document type](own-document-type.md), give `profile-dir`: the folder of your profile files, from the root of your repository. Without it, the check says T2001. A folder that does not exist fails the job. The released profiles still work. It needs release v0.3.0 or newer.
 
 ```yaml
-      - uses: straventa/tegas@v0.2.1
+      - uses: straventa/tegas@v0.3.0
         with:
           profile-dir: profiles
 ```

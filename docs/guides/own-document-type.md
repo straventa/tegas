@@ -145,11 +145,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: straventa/tegas@v0.2.1
+      - uses: straventa/tegas@v0.3.0
         with:
           profile-dir: profiles
 ```
 
-`profile-dir` is the folder of your profiles, from the root of your repository. v0.2.1 does not have `profile-dir`: it needs a release after v0.2.1. [Check documents on every pull request](check-in-github.md) says more about the action.
+`profile-dir` is the folder of your profiles, from the root of your repository. It needs release v0.3.0 or newer. [Check documents on every pull request](check-in-github.md) says more about the action.
 
 When you change the rules later, give the file a new version number, so that older documents keep their rules. The web pages do not load your own profiles; this works only with the command.

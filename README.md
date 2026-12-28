@@ -40,7 +40,7 @@ On macOS and Linux:
 curl -fsSL https://raw.githubusercontent.com/straventa/tegas/main/install.sh | sh
 ```
 
-The [script](install.sh) downloads the latest release, checks its SHA-256 sum and puts `tegas` in `~/.local/bin`, without `sudo`. `TEGAS_VERSION=v0.2.1` before `sh` picks a release, and `TEGAS_BIN=DIR` another folder.
+The [script](install.sh) downloads the latest release, checks its SHA-256 sum and puts `tegas` in `~/.local/bin`, without `sudo`. `TEGAS_VERSION=v0.3.0` before `sh` picks a release, and `TEGAS_BIN=DIR` another folder.
 
 Or with [Homebrew](https://brew.sh):
 
@@ -74,7 +74,7 @@ In GitHub Actions, this checks every `.tegas` file of a repository and marks the
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: straventa/tegas@v0.2.1
+- uses: straventa/tegas@v0.3.0
   with:
     files: "**/*.tegas" # the default
 ```
@@ -247,6 +247,15 @@ Tegas itself uses the network only in `seal`, `sign`, `reject`, `trust add` and 
 - e-Meterai stamping is not tested with a real provider, and Tegas has no adapter for one.
 
 ## Release notes
+
+0.3.0:
+
+- `tegas new TYPE` writes a starter document, and `tegas profiles NAME` shows what a type needs. A new guide goes [from an empty folder to a PDF](docs/guides/first-document.md).
+- The GitHub Action has a new input `profile-dir`: the folder of your own profiles.
+- New warning T2015: a table looks like one whose products the profile checks, but it is outside that section, so nothing checks them.
+- Many messages of `tegas check` now say more clearly what to write. The summary line says `1 error` and `1 warning`. A script that looks for `1 errors` must change.
+- The refusal of an Excel export names `--tables-only`.
+- The engine is still 0.2.0, so files sealed with version 0.2.0 or 0.2.1 stay valid.
 
 0.2.1:
 
