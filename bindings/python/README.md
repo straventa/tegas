@@ -4,12 +4,15 @@ The `tegas` command's engine as a Python module: `check`, `check_against`,
 `fmt`, `tree`, `export`, `import_file` and `verify`. Signing is not here.
 **Signatures are previews. Do not use them for real sign-offs.**
 
-Python 3.9 or newer. Each
-[release](https://github.com/straventa/tegas/releases) holds one wheel for Linux
-(x86_64 and arm64), macOS (arm64 and x86_64) and Windows (x86_64); install the
-one for your system with `pip install ./FILE.whl`. From PyPI, once it is
-published there: `pip install tegas`. To build it from the repository, in a
-virtual environment:
+Python 3.9 or newer, on Linux (x86_64 and arm64), macOS (arm64 and x86_64) or
+Windows (x86_64):
+
+```sh
+pip install tegas
+```
+
+Each [release](https://github.com/straventa/tegas/releases) holds the same
+wheels. To build it from the repository, in a virtual environment:
 
 ```sh
 pip install maturin

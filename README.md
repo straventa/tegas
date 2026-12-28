@@ -79,7 +79,7 @@ In GitHub Actions, this checks every `.tegas` file of a repository and marks the
     files: "**/*.tegas" # the default
 ```
 
-For [Python](bindings/python/README.md) and [Node](bindings/node/README.md), the release also holds wheels and an npm package file.
+For [Python](bindings/python/README.md), run `pip install tegas`. For [Node](bindings/node/README.md), the release holds an npm package file.
 
 ### Check where a file came from
 
