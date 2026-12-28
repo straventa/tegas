@@ -84,7 +84,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let global = &cli.global;
     let result = match &cli.command {
-        Command::New(args) => commands::new::run(args),
+        Command::New(args) => commands::new::run(args, global),
         Command::Check(args) => commands::check::run(args, global),
         Command::Fmt(args) => commands::fmt::run(args, global),
         Command::Tree(args) => commands::tree::run(args, global),

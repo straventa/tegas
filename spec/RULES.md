@@ -1368,7 +1368,7 @@ Bad:
 
 ### T2015 product-unchecked
 
-A table has the columns that a `product` rule of the profile multiplies, but it is not in the section of that rule, so nothing checks its products. Give the section the id that the message names. Columns are found by their column key: a renamed column is not found. SPEC 14.3 says exactly when.
+A table has the columns that a `product` rule of the profile multiplies, but it is not in the section of that rule, so nothing checks its products. Give the section the id that the message names, or move the rows into that section if the document has it. Columns are found by their column key: a column that is renamed or has no type is not found. SPEC 14.3 says exactly when.
 
 Severity: warning. Repair: meaning change.
 

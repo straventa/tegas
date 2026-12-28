@@ -90,8 +90,8 @@ tegas check note.tegas
 ```
 
 ```text
-note.tegas:3:10: error T2001: The profile `delivery-note@1.0` is not known. Use a profile this program has, or give its folder.
-note.tegas: 1 errors. 0 warnings.
+note.tegas:3:10: error T2001: The profile `delivery-note@1.0` is not known. Check the name and version. On the command line, `tegas profiles` lists the known profiles and `--profile-dir` adds your own.
+note.tegas: 1 error. 0 warnings.
 ```
 
 ## 4. See a rule fail
@@ -106,7 +106,7 @@ tegas check damaged.tegas --profile-dir profiles
 ```text
 damaged.tegas:15:54: error T2006: `note` is needed. Fill the cell.
 damaged.tegas: custom profile
-damaged.tegas: 1 errors. 0 warnings.
+damaged.tegas: 1 error. 0 warnings.
 ```
 
 Line 15, column 54 is the empty cell. Write the note:

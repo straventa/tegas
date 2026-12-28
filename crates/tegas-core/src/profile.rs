@@ -447,7 +447,7 @@ fn unchecked_products(
             BlockKind::Table(t) if !tagged && !checked.contains(&block.span.start) => t,
             _ => continue,
         };
-        let mut ids: Vec<String> = Vec::new();
+        let mut ways: Vec<String> = Vec::new();
         for &(section, factors, result) in &rules {
             let Some(found) = product_columns(table, factors, result) else {
                 continue;
@@ -459,15 +459,20 @@ fn unchecked_products(
                     .and_then(|c| c.get(&column.key))
                     .is_none_or(|(ty, list)| declared(column, ty, *list))
             });
-            let id = format!("`{section}`");
-            if same && product_type(table, found).is_some() && !ids.contains(&id) {
-                ids.push(id);
+            // An id can be used once, so a section that is there gets the rows.
+            let way = if parts.contains_key(section.as_str()) {
+                format!("move the rows into the section `{section}`")
+            } else {
+                format!("give the section the id `{section}`")
+            };
+            if same && product_type(table, found).is_some() && !ways.contains(&way) {
+                ways.push(way);
             }
         }
-        if !ids.is_empty() {
+        if !ways.is_empty() {
             let detail = format!(
-                "The products in this table are not checked. Give the section the id {}",
-                ids.join(" or ")
+                "The products in this table are not checked. To check them, {}",
+                ways.join(", or ")
             );
             sink.warn(2015, block.span.start, detail);
         }

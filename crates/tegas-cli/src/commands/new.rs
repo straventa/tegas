@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::ValueEnum;
 use tegas_core::Options;
 
-use crate::context::{self, Outcome};
+use crate::context::{self, Global, Outcome};
 use crate::state;
 
 macro_rules! samples {
@@ -99,8 +99,8 @@ fn starter(id: &str, lang: Option<Lang>) -> Result<&'static str, String> {
     })
 }
 
-pub fn run(args: &Args) -> Result<Outcome, String> {
-    let id = super::profiles::find(&args.kind, None)?;
+pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
+    let id = super::profiles::find(&args.kind, global.profile_dir.as_deref())?;
     let text = starter(&id, args.lang)?;
     match &args.output {
         Some(path) => {

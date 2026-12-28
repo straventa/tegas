@@ -45,7 +45,7 @@ annotate='
   def text: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
   def property: text | gsub(":"; "%3A") | gsub(","; "%2C");
   .files[] | .file as $file
-  | "checked \($file | text): \(.errors) errors, \(.warnings) warnings",
+  | "checked \($file | text): errors: \(.errors), warnings: \(.warnings)",
     (.diagnostics[]
      | "::\(if .severity == "error" then "error" else "warning" end) file=\($file | property),line=\(.line),col=\(.column),title=\(.code | property)::\(.message | text)")'
 

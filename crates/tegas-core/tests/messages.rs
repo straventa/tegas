@@ -158,11 +158,15 @@ fn a_right_spelling_is_shown_instead_of_the_general_advice() {
 fn a_product_table_in_another_section_is_a_warning_that_names_the_section() {
     let table = "| Item | Qty {count} | Unit price {money} | Amount {money} |\n|---|---|---|---|\n| a | 9 | IDR 750000 | IDR 3000000 |\n";
     let wanted =
-        "T2015 warning The products in this table are not checked. Give the section the id `cost`.";
+        "T2015 warning The products in this table are not checked. To check them, give the section the id `cost`.";
     for body in [format!("## Price\n\n{table}"), table.to_string()] {
         let found = deliverable(&body);
         assert!(found.contains(wanted), "{body}: {found}");
     }
+    // A second section cannot have the id of the first one (T1701).
+    let twice = deliverable(&format!("## Cost\n\n{table}\n## Extra\n\n{table}"));
+    let wanted = "To check them, move the rows into the section `cost`.";
+    assert!(twice.contains(wanted), "{twice}");
     for body in [
         format!("## Price {{#cost}}\n\n{table}"),
         format!("## Cost\n\n### Extra\n\n{table}"),

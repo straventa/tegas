@@ -391,6 +391,10 @@ fn profiles_shows_one() {
     let o = tegas(&["profiles", "uat@1.0", "--format", "json"], &dir);
     let value = json::parse(&out(&o), 16).expect("JSON");
     assert_eq!(value.get("name"), Some(&Json::str("uat@1.0")));
+    let Some(Json::Array(fields)) = value.get("fields") else {
+        panic!("no fields");
+    };
+    assert_eq!(fields[1].get("type"), Some(&Json::str("name@version")));
     let Some(Json::Array(sections)) = value.get("sections") else {
         panic!("no sections");
     };
@@ -412,6 +416,9 @@ fn profiles_shows_one() {
         out(&o)
     );
     assert_eq!(status(&tegas(&["profiles", "note"], &dir)), 2);
+    let o = tegas(&["--profile-dir", "mine", "new", "note"], &dir);
+    assert_eq!(status(&o), 2);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("no starter for note@10.0"));
 
     // The hint of the plain list is not part of its output.
     let all = tegas(&["profiles"], &dir);

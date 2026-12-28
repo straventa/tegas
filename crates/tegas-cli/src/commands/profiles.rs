@@ -71,7 +71,7 @@ pub fn find(name: &str, dir: Option<&Path>) -> Result<String, String> {
     let types: BTreeSet<String> = ids.iter().map(|id| kind(id)).collect();
     let types: Vec<String> = types.into_iter().collect();
     Err(format!(
-        "`{name}` is not a document type. The types are: {}",
+        "`{name}` is not a known document type or version. The types are: {}",
         types.join(", ")
     ))
 }
@@ -134,7 +134,8 @@ pub fn list(
 #[derive(Default)]
 struct Item<'a> {
     key: String,
-    /// The type name, or `None` if any type will do.
+    /// The type name, the shape of `format`, `profile` and `theme` (SPEC 4), or
+    /// `None` if any type will do.
     ty: Option<&'a str>,
     values: Option<&'a [String]>,
     list: bool,
@@ -290,12 +291,16 @@ fn show(global: &Global, name: &str) -> Result<Outcome, String> {
     let json = json::parse(&String::from_utf8_lossy(&bytes), 32).map_err(fail)?;
 
     let mut fields: Vec<Item> = Vec::new();
-    for (key, ty) in [("format", None), ("profile", None), ("title", Some("text"))] {
+    for (key, ty) in [
+        ("format", "1"),
+        ("profile", "name@version"),
+        ("title", "text"),
+    ] {
         let item = entry(&mut fields, key);
-        (item.ty, item.required) = (ty, true);
+        (item.ty, item.required) = (Some(ty), true);
     }
     entry(&mut fields, "lang").ty = Some("language");
-    entry(&mut fields, "theme").ty = None;
+    entry(&mut fields, "theme").ty = Some("name@version");
     for key in keys(json.get("fields")) {
         if let Some((ty, argument)) = profile.fields.get(key) {
             let item = entry(&mut fields, key);
@@ -391,15 +396,8 @@ fn show(global: &Global, name: &str) -> Result<Outcome, String> {
         String::new(),
         "Front matter keys".into(),
     ];
-    let row = |indent: &str, i: &Item| {
-        // `format`, `profile` and `theme` have their own shapes (SPEC 4).
-        let ty = match i.key.as_str() {
-            "format" => "1".to_string(),
-            "profile" | "theme" => "name@version".to_string(),
-            _ => type_text(i),
-        };
-        format!("{indent}{:<18} {}; {ty}", i.key, need(i))
-    };
+    let row =
+        |indent: &str, i: &Item| format!("{indent}{:<18} {}; {}", i.key, need(i), type_text(i));
     lines.extend(fields.iter().map(|f| row("  ", f)));
     if !sections.is_empty() {
         lines.push(String::new());
