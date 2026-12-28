@@ -1,5 +1,5 @@
 ---
-source-hash: c5320e6cf9a8197e
+source-hash: a20f51fa64d1a6b7
 title: Tegas: format dokumen yang diperiksa dan bisa ditandatangani
 description: Tegas adalah format dokumen bertipe yang ketat dan terbaca seperti Markdown. Diperiksa sekali, diekspor ke banyak format, dan ditandatangani dengan login Anda sendiri.
 headline: Satu sumber yang diperiksa untuk semua keluaran, dan bisa ditandatangani.
@@ -99,7 +99,15 @@ Di macOS dan Linux, perintah ini memasang program dari rilis terbaru dan memerik
 curl -fsSL https://raw.githubusercontent.com/straventa/tegas/main/install.sh | sh
 ```
 
-Panduan berisi cara untuk Windows, GitHub Actions, paket Python dan Node, serta cara membangun dari kode sumber.
+Atau pasang dengan cara lain:
+
+| Untuk | Caranya |
+|---|---|
+| Homebrew (macOS, Linux) | `brew install straventa/tap/tegas` |
+| Python | `pip install tegas` |
+| Node | `npm install @straventa/tegas` |
+| VS Code | [Tegas di Marketplace](https://marketplace.visualstudio.com/items?itemName=straventa.tegas) |
+| Windows, GitHub Actions, kode sumber | [panduan pemasangan](../../README.md#install) |
 
 [Pasang dan pakai](../../README.md#install)
 

@@ -97,7 +97,15 @@ On macOS and Linux, this installs the program of the latest release and checks i
 curl -fsSL https://raw.githubusercontent.com/straventa/tegas/main/install.sh | sh
 ```
 
-The guide has Windows, GitHub Actions, the Python and Node packages, and how to build from source.
+Or install it another way:
+
+| For | How |
+|---|---|
+| Homebrew (macOS, Linux) | `brew install straventa/tap/tegas` |
+| Python | `pip install tegas` |
+| Node | `npm install @straventa/tegas` |
+| VS Code | [Tegas in the Marketplace](https://marketplace.visualstudio.com/items?itemName=straventa.tegas) |
+| Windows, GitHub Actions, source | [the install guide](../../README.md#install) |
 
 [Install and use it](../../README.md#install)
 
