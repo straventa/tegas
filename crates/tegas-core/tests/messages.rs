@@ -153,3 +153,28 @@ fn a_right_spelling_is_shown_instead_of_the_general_advice() {
     let found = messages("[31/12/2026]{date}\n");
     assert!(found.ends_with("2026-12-31.\n"), "{found}");
 }
+
+#[test]
+fn a_product_table_in_another_section_is_a_warning_that_names_the_section() {
+    let table = "| Item | Qty {count} | Unit price {money} | Amount {money} |\n|---|---|---|---|\n| a | 9 | IDR 750000 | IDR 3000000 |\n";
+    let wanted =
+        "T2015 warning The products in this table are not checked. Give the section the id `cost`.";
+    for body in [format!("## Price\n\n{table}"), table.to_string()] {
+        let found = deliverable(&body);
+        assert!(found.contains(wanted), "{body}: {found}");
+    }
+    for body in [
+        format!("## Price {{#cost}}\n\n{table}"),
+        format!("## Cost\n\n### Extra\n\n{table}"),
+        // A renamed column, another type or no result is another table.
+        format!("## Price\n\n{}", table.replace("Qty", "Number")),
+        format!("## Price\n\n{}", table.replace("Amount {money}", "Amount")),
+        format!(
+            "## Price\n\n{}",
+            table.replace("{money}", "{number}").replace("IDR ", "")
+        ),
+    ] {
+        let found = deliverable(&body);
+        assert!(!found.contains("T2015"), "{body}: {found}");
+    }
+}

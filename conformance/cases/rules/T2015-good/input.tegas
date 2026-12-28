@@ -1,0 +1,36 @@
+---
+format: 1
+profile: deliverable@1.0
+title: Handover of the example portal
+client: Client Example
+project: Example portal
+version: 1.0
+date: 2026-12-28
+---
+
+## Summary
+
+The portal is handed over.
+
+## Deliverables
+
+| ID {id} | Name | Status {enum:delivery-status} |
+|---------|------|-------------------------------|
+| D-1     | Page | partial                       |
+
+## Acceptance
+
+The client checks the page.
+
+## Price {#cost}
+
+| Item           | Qty {count} | Unit price {money} | Amount {money sum} |
+|----------------|-------------|--------------------|--------------------|
+| Work           | 9           | IDR 750000         | IDR 6750000        |
+| [Total]{total} |             |                    | IDR 6750000        |
+
+## Signers
+
+| Name {text} | Organisation {text} | Email {email}       |
+|-------------|---------------------|---------------------|
+| Rina Sample | Client Example      | rina@client.example |

@@ -83,6 +83,7 @@ The examples show only the lines that matter. Complete files are in [`../conform
 | [T2012](#t2012-unknown-field) | unknown-field | error | meaning change |
 | [T2013](#t2013-total-not-equal) | total-not-equal | error | meaning change |
 | [T2014](#t2014-section-empty) | section-empty | error | meaning change |
+| [T2015](#t2015-product-unchecked) | product-unchecked | warning | meaning change |
 
 ## Bytes and characters
 
@@ -1363,4 +1364,26 @@ Bad:
 ## Summary
 
 ## Results
+```
+
+### T2015 product-unchecked
+
+A table has the columns that a `product` rule of the profile multiplies, but it is not in the section of that rule, so nothing checks its products. Give the section the id that the message names. Columns are found by their column key: a renamed column is not found. SPEC 14.3 says exactly when.
+
+Severity: warning. Repair: meaning change.
+
+Good: with `deliverable@1.0`
+
+```text
+## Price {#cost}
+
+| Item | Qty {count} | Unit price {money} | Amount {money} |
+```
+
+Bad: the same table under `## Price`
+
+```text
+## Price
+
+| Item | Qty {count} | Unit price {money} | Amount {money} |
 ```

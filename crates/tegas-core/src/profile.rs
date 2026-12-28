@@ -1,6 +1,6 @@
 //! Profiles (section 14): what a kind of document must have.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sha2::{Digest, Sha256};
 
@@ -385,31 +385,115 @@ fn number_of(value: &Value) -> Option<(&Decimal, &str, TypeName)> {
     }
 }
 
-fn product(table: &Table, at: Pos, names: (&[String; 2], &str), sink: &mut Sink) {
-    let (factors, result) = names;
-    let (Some(a), Some(b), Some(r)) = (
-        table.column(&factors[0]),
-        table.column(&factors[1]),
-        table.column(result),
-    ) else {
-        return;
-    };
+/// Where the two factors and the result of a product are in a table.
+fn product_columns(table: &Table, factors: &[String; 2], result: &str) -> Option<[usize; 3]> {
+    Some([
+        table.column(&factors[0])?,
+        table.column(&factors[1])?,
+        table.column(result)?,
+    ])
+}
+
+/// The type of the result, if the types of these columns can be multiplied.
+fn product_type(table: &Table, [a, b, r]: [usize; 3]) -> Option<&str> {
     let ty = |i: usize| table.columns[i].ty.as_ref().map_or("", |t| t.name.as_str());
     let other = if ty(a) == "count" { b } else { a };
     let counted = ty(a) == "count" || ty(b) == "count";
     let numeric = matches!(ty(other), "count" | "number" | "money" | "quantity");
     let single = [a, b, r].iter().all(|&i| !table.columns[i].list);
-    if !counted || !numeric || ty(r) != ty(other) || !single {
+    (counted && numeric && ty(r) == ty(other) && single).then(|| ty(other))
+}
+
+/// Whether a column has the type that the profile fixes for it in a section.
+fn declared(column: &Column, (name, argument): &Type, list: bool) -> bool {
+    let same = |t: &TypeSpec| &t.name == name && &t.argument == argument;
+    column.ty.as_ref().is_some_and(same) && column.list == list
+}
+
+/// A table that no product rule checks, although it has the column keys and the
+/// types that a rule multiplies in its section (T2015). Only the profile
+/// decides this: no word of the document is guessed.
+fn unchecked_products(
+    profile: &Profile,
+    blocks: &[Block],
+    parts: &HashMap<&str, Vec<Part>>,
+    sink: &mut Sink,
+) {
+    let rules: Vec<_> = profile
+        .rules
+        .iter()
+        .filter_map(|r| match r {
+            Rule::Product(section, factors, result) => Some((section, factors, result)),
+            _ => None,
+        })
+        .collect();
+    let checked: BTreeSet<Pos> = rules
+        .iter()
+        .flat_map(|&(section, factors, result)| {
+            let tables = parts.get(section.as_str()).into_iter().flatten();
+            tables
+                .flat_map(|p| &p.tables)
+                .filter(move |(_, t)| product_columns(t, factors, result).is_some())
+                .map(|&(at, _)| at)
+        })
+        .collect();
+    let mut tagged = false;
+    for block in blocks {
+        let table = match &block.kind {
+            BlockKind::Heading(h) => {
+                tagged = h.tag.is_some();
+                continue;
+            }
+            BlockKind::Table(t) if !tagged && !checked.contains(&block.span.start) => t,
+            _ => continue,
+        };
+        let mut ids: Vec<String> = Vec::new();
+        for &(section, factors, result) in &rules {
+            let Some(found) = product_columns(table, factors, result) else {
+                continue;
+            };
+            let columns = profile.columns.get(section);
+            let same = found.iter().all(|&i| {
+                let column = &table.columns[i];
+                columns
+                    .and_then(|c| c.get(&column.key))
+                    .is_none_or(|(ty, list)| declared(column, ty, *list))
+            });
+            let id = format!("`{section}`");
+            if same && product_type(table, found).is_some() && !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        if !ids.is_empty() {
+            let detail = format!(
+                "The products in this table are not checked. Give the section the id {}",
+                ids.join(" or ")
+            );
+            sink.warn(2015, block.span.start, detail);
+        }
+    }
+}
+
+fn product(table: &Table, at: Pos, names: (&[String; 2], &str), sink: &mut Sink) {
+    let (factors, result) = names;
+    let Some(found @ [a, b, r]) = product_columns(table, factors, result) else {
+        return;
+    };
+    let Some(other) = product_type(table, found) else {
         sink.add(2010, at, "These columns cannot be multiplied");
         return;
-    }
-    let kind = TypeName::from_name(ty(other)).unwrap_or(TypeName::Number);
+    };
+    let kind = TypeName::from_name(other).unwrap_or(TypeName::Number);
+    let counted = table.columns[a]
+        .ty
+        .as_ref()
+        .is_some_and(|t| t.name == "count");
     for row in data_rows(table) {
         let get = |i: usize| row.cells[i].value().and_then(number_of);
         let (Some(x), Some(y), Some(z)) = (get(a), get(b), get(r)) else {
             continue;
         };
-        let unit = if ty(a) == "count" { y.1 } else { x.1 };
+        let unit = if counted { y.1 } else { x.1 };
         let wanted = x.0.mul(y.0);
         if &wanted != z.0 || unit != z.1 {
             sink.add(
@@ -473,20 +557,20 @@ pub(crate) fn check(
         for p in part(section) {
             for (_, table) in &p.tables {
                 for c in &table.columns {
-                    let Some(((name, argument), list)) = columns.get(&c.key) else {
+                    let Some((ty, list)) = columns.get(&c.key) else {
                         continue;
                     };
-                    let same = c.ty.as_ref().is_some_and(|t| {
-                        &t.name == name && &t.argument == argument && c.list == *list
-                    });
-                    if !same {
+                    if !declared(c, ty, *list) {
                         let at = c.ty.as_ref().map_or(c.span.start, |t| t.pos);
-                        sink.add(2011, at, format!("The column `{}` must be {name}", c.key));
+                        let detail = format!("The column `{}` must be {}", c.key, ty.0);
+                        sink.add(2011, at, detail);
                     }
                 }
             }
         }
     }
+
+    unchecked_products(profile, blocks, &parts, sink);
 
     for rule in &profile.rules {
         match rule {
@@ -514,7 +598,8 @@ pub(crate) fn check(
             Rule::RequiredColumn(section, column, condition) => {
                 for p in part(section) {
                     if p.tables.is_empty() && condition.is_none() {
-                        let detail = format!("`{section}` needs a table with the column `{column}`");
+                        let detail =
+                            format!("`{section}` needs a table with the column `{column}`");
                         sink.add(2005, p.at, detail);
                     }
                     for (at, table) in &p.tables {
