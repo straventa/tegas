@@ -194,7 +194,7 @@ export const en = {
   readOnly: "This is a sealed file. It is shown read-only, because a change would break its signatures.",
   safeFix: "Apply safe fixes",
   noProblems: "No problems found.",
-  problemCount: "{errors} errors, {warnings} warnings",
+  problemCount: "Errors: {errors}, warnings: {warnings}",
   line: "Line {line}",
   error: "Error",
   warning: "Warning",
