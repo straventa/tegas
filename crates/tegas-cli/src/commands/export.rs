@@ -228,7 +228,13 @@ pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
             } else {
                 tegas_office::export_xlsx(&source, &options)
             };
-            made.map_err(|e| e.to_string())?
+            // The library does not know the name of the option here.
+            made.map_err(|e| {
+                e.to_string().replace(
+                    "Ask for tables only,",
+                    "Ask for tables only with --tables-only,",
+                )
+            })?
         }
         To::Md => tegas_render::render_markdown(&report, &theme(global, &report)?)
             .map_err(|e| e.to_string())?

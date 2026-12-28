@@ -3,6 +3,7 @@ pub mod export;
 pub mod fmt;
 pub mod import;
 pub mod keys;
+pub mod new;
 pub mod profiles;
 pub mod rules;
 pub mod seal;

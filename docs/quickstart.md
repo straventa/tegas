@@ -1,6 +1,6 @@
 # Quickstart
 
-These commands were run on macOS from the root of this repository.
+These commands were run on macOS from the root of this repository. With only the installed program and no clone, follow [Write your first document](guides/first-document.md).
 
 ## Install
 
