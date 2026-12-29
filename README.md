@@ -205,7 +205,7 @@ The exit code of `verify` is 0 if everything passed, 1 if something failed, 2 if
 
 Try it: <https://straventa.github.io/tegas/app/> (a demo with no login set up, so do not sign there). The [web site](https://straventa.github.io/tegas/) around it is made from the Markdown of this repository.
 
-A static web app, with no server of ours, has two pages. The signing page opens, reads, signs, merges, checks and finalizes sealed files. The editor checks a `.tegas` text as you type, previews it and exports one block, or the whole document as Markdown or LaTeX. Both speak English and Indonesian; the checker's own messages are in English. No login registration is built in, so read [web/README.md](web/README.md) to build and host it.
+A static web app, with no server of ours, has two pages. The signing page opens, reads, signs, merges, checks and finalizes sealed files. The editor checks a `.tegas` text as you type, previews it and exports one block, or the whole document as Markdown or LaTeX. Your own profile works there too: attach its file `name@version.json`. Both speak English and Indonesian; the checker's own messages are in English. No login registration is built in, so read [web/README.md](web/README.md) to build and host it.
 
 ## e-Meterai
 

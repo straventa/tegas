@@ -79,7 +79,7 @@ This is an example with made-up people. No login registration is built in: someo
 
 ## In the browser
 
-The signing page opens, reads, signs, merges, checks and finalizes sealed files. The editor checks a `.tegas` text as you type, previews it and exports one block. No file is uploaded and there are no analytics. The demo here has no login set up, so do not sign on it.
+The signing page opens, reads, signs, merges, checks and finalizes sealed files. The editor checks a `.tegas` text as you type, previews it and exports one block. Your own profile works there too: attach its file `name@version.json`. No file is uploaded and there are no analytics. The demo here has no login set up, so do not sign on it.
 
 ## What Tegas does not claim
 

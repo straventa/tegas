@@ -127,6 +127,29 @@ function names(): string {
   return [...state.files.keys()].join("\n");
 }
 
+/** A module that knows the attached profile files, named `name@version.json`.
+ * The other files are not copied for this. */
+function withProfiles<T>(tegas: Tegas, use: (made: InstanceType<Tegas["Preview"]>) => T): T {
+  const made = new tegas.Preview();
+  try {
+    for (const [name, bytes] of state.files) if (/^[^/]+@[^/]+\.json$/.test(name)) made.attach(name, bytes.slice());
+    return use(made);
+  } finally {
+    made.free();
+  }
+}
+
+/** What to say for a profile that is not known: its file can be added. */
+function addProfile(d: Diagnostic): string {
+  const id = d.code === "T2001" && !state.readOnly ? /`([^`]+)`/.exec(d.message)?.[1] : undefined;
+  return id ? t("addProfile", { id }) : "";
+}
+
+/** A message of the engine, one paragraph for each line. */
+function notMade(error: unknown): HTMLElement {
+  return alertBox("bad", ...why(error).split("\n").map((line) => h("p", {}, engineText(line))));
+}
+
 /** Gives the attached files the folders that the text names. */
 function place(tegas: Tegas): void {
   const { files } = JSON.parse(tegas.check(new TextEncoder().encode(state.text), names())) as Check;
@@ -261,6 +284,7 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
               h("b", {}, `${t(d.severity)} ${d.code}`),
               ` · ${t("line", { line: d.line })}: `,
               english(d.message),
+              addProfile(d) ? ` ${addProfile(d)}` : "",
             ),
           ),
         ),
@@ -315,7 +339,7 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
       pdfStatus.replaceChildren();
     } catch (error) {
       const memory = error instanceof WebAssembly.RuntimeError || error instanceof RangeError;
-      pdfStatus.replaceChildren(alertBox("bad", ...(memory ? [h("p", {}, t("pdfMemory"))] : why(error).split("\n").map((line) => h("p", {}, engineText(line))))));
+      pdfStatus.replaceChildren(memory ? alertBox("bad", h("p", {}, t("pdfMemory"))) : notMade(error));
     } finally {
       state.making = false;
       // The panel may have been drawn again.
@@ -363,11 +387,12 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
           save(`${state.name.replace(/\.tegas$/i, "")}.${zip ? "zip" : extensions[format.value]}`, bytes);
           return;
         }
-        const bytes = tegas.export_block(source, names(), block.value, format.value, allow);
+        const bytes = withProfiles(tegas, (made) => made.export_block(source, names(), block.value, format.value, allow));
         const stem = block.value.split(":")[1]!;
         const base = block.value.startsWith("table:") ? `table-${Number(stem) + 1}` : stem;
         save(`${base}.${extensions[format.value]}`, bytes);
       } catch (error) {
+        if (block.value === "document:") return void output.replaceChildren(notMade(error));
         const text = why(error);
         const loss = /allow `([a-z-]+)`/.exec(text)?.[1];
         output.replaceChildren(
@@ -432,13 +457,17 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
   function check(): void {
     const from = performance.now();
     if (!state.making) pdfStatus.replaceChildren();
-    result = JSON.parse(tegas.check(new TextEncoder().encode(area.value), names())) as Check;
+    const source = new TextEncoder().encode(area.value);
+    result = JSON.parse(withProfiles(tegas, (made) => made.check(source, names()))) as Check;
     const warnings = result.diagnostics.length - result.errors;
     const counts = result.diagnostics.length
       ? t("problemCount", { errors: result.errors, warnings })
       : t("noProblems");
+    // Said here, so that it is read aloud and seen on every tab.
+    const unknown = result.diagnostics.map(addProfile).find(Boolean);
+    const said = unknown ? `${counts} ${unknown}` : counts;
     // Writing the same text again would be read aloud again.
-    if (summary.textContent !== counts) summary.textContent = counts;
+    if (summary.textContent !== said) summary.textContent = said;
     const count = result.diagnostics.length;
     tabs[0]!.replaceChildren(t("tabProblems"), ...(count ? [" ", h("span", { class: "count" }, String(count))] : []));
     area.lang = /^---\n(?:(?!---).*\n)*?lang:\s*([A-Za-z-]+)/.exec(area.value)?.[1] ?? "";
@@ -502,21 +531,20 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
       (error) => messages.replaceChildren(engineText(why(error))),
     );
   });
-  const attach = fileInput(
-    "",
-    (files) => {
-      void Promise.all(
-        files.map(async (f) => {
-          state.files.set(f.name, new Uint8Array(await f.arrayBuffer()));
-          state.examples.delete(f.name);
-        }),
-      ).then(() => {
+  const attachAll = (files: File[]) =>
+    void Promise.all(
+      files.map(async (f) => {
+        state.files.set(f.name, new Uint8Array(await f.arrayBuffer()));
+        state.examples.delete(f.name);
+      }),
+    ).then(
+      () => {
         place(tegas);
         draw(tegas, "attach");
-      });
-    },
-    true,
-  );
+      },
+      (error) => messages.replaceChildren(engineText(why(error))),
+    );
+  const attach = fileInput("", attachAll, true);
   attach.disabled = state.readOnly;
   // Under the line of controls, so that a long list of names moves none of them.
   const attached = state.files.size
@@ -524,10 +552,20 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
     : null;
   if (attached) attach.setAttribute("aria-describedby", attached.id);
 
+  // Files dropped beside a file field are attached. A field takes its own drop,
+  // and dragged text is left to the browser.
+  const drop = (event: DragEvent) => {
+    const data = event.dataTransfer;
+    if (!data?.types.includes("Files")) return;
+    if (event.target instanceof HTMLInputElement && event.target.type === "file" && !event.target.disabled) return;
+    event.preventDefault();
+    if (event.type === "drop" && !state.readOnly && data.files.length) attachAll([...data.files]);
+  };
+
   main.replaceChildren(
     h(
       "div",
-      { class: "stack" },
+      { class: "stack", dragover: (e) => drop(e as DragEvent), drop: (e) => drop(e as DragEvent) },
       h("h1", {}, t("editorTitle")),
       state.readOnly ? alertBox("warn", h("p", {}, t("readOnly"))) : null,
       h(

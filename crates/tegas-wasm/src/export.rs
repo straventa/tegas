@@ -176,6 +176,7 @@ fn yaml_rows(head: &[String], rows: &[Vec<String>]) -> String {
 pub fn export(
     source: &[u8],
     names: &str,
+    profiles: &dyn Fn(&str) -> Option<Vec<u8>>,
     mut report: Report,
     id: &str,
     format: &str,
@@ -192,6 +193,7 @@ pub fn export(
             // A table shows the name of a file, never its content.
             let files: Vec<_> = names.lines().map(|n| (n.into(), Vec::new())).collect();
             let options = tegas_office::ExportOptions {
+                profiles,
                 files: &files,
                 ..Default::default()
             };
@@ -266,7 +268,8 @@ mod tests {
 
     fn run(source: &str, id: &str, format: &str) -> Result<String, String> {
         let report = tegas_core::check(source.as_bytes(), &Default::default());
-        export(source.as_bytes(), "", report, id, format, &[])
+        let profiles = &tegas_core::builtin_profile;
+        export(source.as_bytes(), "", profiles, report, id, format, &[])
             .map(|b| String::from_utf8_lossy(&b).into_owned())
     }
 
@@ -283,6 +286,7 @@ mod tests {
         let csv = export(
             TABLE_DOC.as_bytes(),
             "",
+            &tegas_core::builtin_profile,
             report,
             "table:0",
             "csv",
@@ -314,7 +318,8 @@ mod tests {
             ..Default::default()
         };
         let report = tegas_core::check(source, &options);
-        let file = export(source, names, report, "table:1", "xlsx", &[]).unwrap();
+        let profiles = &tegas_core::builtin_profile;
+        let file = export(source, names, profiles, report, "table:1", "xlsx", &[]).unwrap();
         assert!(file.starts_with(b"PK"));
     }
 

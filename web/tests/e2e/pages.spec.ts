@@ -1,6 +1,6 @@
 /** The editor, the languages, both themes, the keyboard and the notices. */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -436,4 +436,88 @@ test("a character that the PDF fonts do not have is named with its line and colu
   await expect(page.getByText("line 18, column 10: The PDF fonts do not have the character U+4E2D.")).toBeVisible({
     timeout: 120_000,
   });
+});
+
+const OWN = join(root, "conformance/profiles/blank@1.0.json");
+const OWN_DOC = "---\nformat: 1\nprofile: blank@1.0\ntitle: T\nlang: en\n---\n\n## Items\n\n| Item {text} |\n|-------------|\n| A           |\n";
+const ADD = "If blank@1.0 is your own profile, add its file blank@1.0.json with Attach files.";
+
+/** The editor with a document of a profile that the page does not have. */
+async function ownDocument(page: Page): Promise<void> {
+  await page.goto("/editor.html");
+  await expect(page.getByRole("status").first()).toContainText("No problems found.");
+  await setText(page, OWN_DOC);
+  // Read aloud, and also beside the problem itself.
+  await expect(page.getByRole("status").first()).toContainText(ADD);
+  await page.getByRole("tab", { name: "Problems" }).click();
+  await expect(page.getByRole("button", { name: /T2001/ })).toContainText(ADD);
+}
+
+async function saved(page: Page): Promise<{ name: string; bytes: Buffer }> {
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export", exact: true }).click()]);
+  return { name: file.suggestedFilename(), bytes: readFileSync(await file.path()) };
+}
+
+test("an own profile is attached with the button and used by the check and the exports", async ({ page }, info) => {
+  await ownDocument(page);
+  await page.getByLabel("Attach files").setInputFiles(OWN);
+  await expect(page.getByRole("status").first()).toHaveText("No problems found.");
+  await expect(page.getByLabel("Attach files")).toBeFocused();
+  await expect(page.getByText("Attached: blank@1.0.json")).toBeVisible();
+  await page.getByRole("tab", { name: "Preview" }).click();
+  await expect(page.getByRole("region", { name: "Preview" }).locator("h1")).toBeVisible();
+  await fits(page);
+
+  await page.getByRole("tab", { name: "Export" }).click();
+  const doc = info.outputPath("own.tegas");
+  writeFileSync(doc, OWN_DOC);
+  const out = info.outputPath("command.pdf");
+  const command = await cli(info.outputPath("home"), ["export", "pdf", doc, "-o", out, "--profile-dir", join(root, "conformance/profiles")]);
+  expect(command.code, command.err).toBe(0);
+  expect((await saved(page)).bytes.equals(readFileSync(out))).toBe(true);
+  for (const format of ["docx", "md", "latex"]) {
+    await page.getByLabel("Format").selectOption(format);
+    expect((await saved(page)).bytes.length).toBeGreaterThan(20);
+  }
+  await page.getByLabel("Block").selectOption("table:0");
+  for (const format of ["xlsx", "csv"]) {
+    await page.getByLabel("Format").selectOption(format);
+    expect((await saved(page)).name).toBe(`table-1.${format}`);
+  }
+});
+
+test("an own profile can be dropped on the editor", async ({ page }) => {
+  await ownDocument(page);
+  const data = await page.evaluateHandle((text) => {
+    const data = new DataTransfer();
+    data.items.add(new File([text], "blank@1.0.json", { type: "application/json" }));
+    return data;
+  }, readFileSync(OWN, "utf8"));
+  await source(page).dispatchEvent("dragover", { dataTransfer: data });
+  await source(page).dispatchEvent("drop", { dataTransfer: data });
+  await expect(page.getByRole("status").first()).toHaveText("No problems found.");
+  await expect(page.getByText("Attached: blank@1.0.json")).toBeVisible();
+  await expect(source(page)).toHaveValue(OWN_DOC);
+});
+
+test("a broken profile and a changed released one are said in the words of the engine", async ({ page }) => {
+  await ownDocument(page);
+  const attach = (name: string) => page.getByLabel("Attach files").setInputFiles({ name, mimeType: "application/json", buffer: Buffer.from("{") });
+  await attach("blank@1.0.json");
+  await expect(page.getByRole("button", { name: /T2002/ })).toContainText("The profile `blank@1.0` is wrong");
+  await expect(page.getByText(ADD)).toHaveCount(0);
+  await attach("record@1.0.json");
+  await setText(page, OWN_DOC.replace("blank@1.0", "record@1.0"));
+  await expect(page.getByRole("button", { name: /T2002/ })).toContainText("changed copy of a released profile");
+});
+
+test("a character that LaTeX lacks is named with its line and column", async ({ page }) => {
+  await page.goto("/editor.html");
+  await expect(page.getByRole("status").first()).toContainText("No problems found.");
+  await setText(page, "---\nformat: 1\nprofile: record@1.0\ntitle: T\nlang: en\ndate: 2026-12-07\nowner: Ana\nstatus: accepted\n---\n\n## Context\n\nA \u{1f600}\n\n## Decision\n\nB.\n\n## Consequences\n\nC.\n");
+  await expect(page.getByRole("status").first()).toContainText("No problems found.");
+  await page.getByRole("tab", { name: "Export" }).click();
+  await page.getByLabel("Format").selectOption("latex");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByRole("tabpanel").getByRole("alert")).toContainText("line 13, column 3");
 });

@@ -3,7 +3,7 @@
 One static web app with two pages, and no server of ours.
 
 - `index.html`, the signing page: open a `.tegasx` file, read it (as pages or as text), sign or reject, merge copies, see who is missing, verify, seal and finalize.
-- `editor.html`, the editor: write `.tegas` text with live checks, apply safe fixes, preview it, and export one block or the whole document (PDF, Word, Markdown or LaTeX). A first visit shows an example. An attached file takes the folder that the document names. The PDF engine is loaded only for a PDF.
+- `editor.html`, the editor: write `.tegas` text with live checks, apply safe fixes, preview it, and export one block or the whole document (PDF, Word, Markdown or LaTeX). A first visit shows an example. An attached file takes the folder that the document names. Your own profile is an attached file `name@version.json`. The PDF engine is loaded only for a PDF.
 
 **Signatures are previews. Do not use them for real sign-offs.**
 
@@ -107,4 +107,4 @@ The browser tests run on the production build, served with the headers above, an
 - The page takes no root certificates, so it never confirms a time stamp or a certified signature.
 - The Indonesian texts have not been reviewed by a second person.
 - A key that a provider has dropped before this browser first saw it cannot be used here. Verify with the command and a key list instead.
-- Own profiles and themes work only in the command.
+- The editor takes your own profile files: attach `name@version.json`, by the button or by dropping it on the page. It is used for the check, the preview and every export, and is kept only as the other attached files are. Own themes work only in the command.
