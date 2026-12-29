@@ -27,6 +27,10 @@ impl Renderer for Engine {
         &["0.2.0", "0.3.0"]
     }
 
+    fn same_bytes(&self) -> &[&str] {
+        &[]
+    }
+
     fn render(&self, _: &RenderInput) -> Result<Vec<u8>, String> {
         Ok(self.pdf.clone())
     }

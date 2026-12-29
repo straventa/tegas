@@ -23,7 +23,7 @@ All people, companies, providers and keys are made up. The keys come from fixed 
 | `now` | The present time for this case. Do not use the clock |
 | `sealed` | The file to verify |
 | `trusted`, `keys` | The lists of the person who verifies |
-| `engine` | `null` if the program must act as if it had no PDF engine. Else its `version`, the `released` versions, and what it makes: `pdf` from the source (`null` if the engine fails), `final` as the final PDF. Use these files in place of your own engine |
+| `engine` | `null` if the program must act as if it had no PDF engine. Else its `version`, the `released` versions, the earlier versions in `same-bytes` whose PDFs it makes byte for byte the same (none if the member is not there), and what it makes: `pdf` from the source (`null` if the engine fails), `final` as the final PDF. Use these files in place of your own engine |
 | `roots` | Root certificates in DER, for each use |
 | `final` | The final PDF to verify, or `null` |
 | `others` | Files that may be newer versions |

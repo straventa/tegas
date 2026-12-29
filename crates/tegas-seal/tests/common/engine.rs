@@ -7,11 +7,15 @@ pub const VERSION: &str = "0.3.0";
 
 pub struct FakeEngine {
     pub version: &'static str,
+    pub same_bytes: &'static [&'static str],
 }
 
 impl Default for FakeEngine {
     fn default() -> Self {
-        FakeEngine { version: VERSION }
+        FakeEngine {
+            version: VERSION,
+            same_bytes: &[],
+        }
     }
 }
 
@@ -72,6 +76,10 @@ impl Renderer for FakeEngine {
 
     fn released(&self) -> &[&str] {
         &["0.2.0", "0.3.0"]
+    }
+
+    fn same_bytes(&self) -> &[&str] {
+        self.same_bytes
     }
 
     fn render(&self, input: &RenderInput) -> Result<Vec<u8>, String> {

@@ -466,7 +466,7 @@ Any change to the content makes a new version with its own statement, and everyo
 
 ## 11. The final PDF
 
-`finalize` takes a sealed file for which `verify` finds no failure and answers that the PDF matches its source (S7001). Adding the page means reading `document.pdf`, and a program reads only a PDF that it has just made again itself. So a file sealed by another engine version is finalized with that version. It adds a signature page behind the sealed PDF and does not make the signed pages again.
+`finalize` takes a sealed file for which `verify` finds no failure and answers that the PDF matches its source (S7001). Adding the page means reading `document.pdf`, and a program reads only a PDF that it has just made again itself. So a file sealed by another engine version is finalized with that version, or with one that makes the same bytes (12.1). The marker and the signature page name the engine that makes the added part. It adds a signature page behind the sealed PDF and does not make the signed pages again.
 
 ```text
 final = document.pdf  marker  added part
@@ -510,9 +510,11 @@ The first row that fits gives the state.
    A theme file has a higher `theme-format` if all of this is true: it has at most 65536 bytes; it is JSON in UTF-8 without a byte order mark, with no member twice and nested at most 64 levels; its root is an object; and its `theme-format` is written with digits only, of any length, and is not `0` or `1`. So a theme with a released name and `theme-format` 2 is `unknown`, not a changed copy.
 
    A profile that cannot be read is one that breaks a rule of SPEC section 14, such as a member that is missing, wrong or unknown (14.1). It is `wrong` (S3002), unless it is `unknown`. A theme that breaks SPEC section 15 is `wrong`, unless it is `unknown`. For an `unknown` profile the rules are "not checked" if the program cannot read it.
-4. The PDF. If the engine version is the program's own, make the PDF again and compare all bytes (S3006). If the engine fails, it is S3009 and the answer is "not checked", because nothing was compared. If step 2 or 3 found that the document, the profile or the theme cannot be used, the PDF is "not checked" (S3007). A higher version is "not checked" (S3007), and the program asks for an update. A lower version that was released is "not checked", and the program names the git tag to build it from (S3007). A lower version that never was released is S3008. A program without an engine says "not checked".
+4. The PDF. If the engine version is the program's own, or one whose PDFs the program makes byte for byte the same, make the PDF again and compare all bytes (S3006). If the engine fails, it is S3009 and the answer is "not checked", because nothing was compared. If step 2 or 3 found that the document, the profile or the theme cannot be used, the PDF is "not checked" (S3007). A higher version is "not checked" (S3007), and the program asks for an update. Any other lower version that was released is "not checked", and the program names the git tag to build it from (S3007). A lower version that never was released is S3008. A program without an engine says "not checked".
 
-   The released engine versions are: `0.1.1`, `0.2.0`.
+   The released engine versions are: `0.1.1`, `0.2.0`, `0.3.0`.
+
+   Engine `0.3.0` makes the same bytes as `0.2.0` for every document that `0.2.0` could print. So a PDF and a final PDF of `0.2.0` are checked by `0.3.0` as its own.
 
    Each earlier engine version has a git tag `engine-VERSION`. The present one gets its tag when the next one is added.
 5. Every signature (sections 4, 6, 9), then the count of the confirmed ones (section 10). A time stamp of an unconfirmed signature is not judged further than section 4.5. A missing signer is S4011, a missing author S4010, a rejection S4012, both decisions S4013.
@@ -536,7 +538,7 @@ If the sealed file itself cannot be read (S1001 to S1009, S2001 to S2004), nothi
 1. It does not start with the bytes of `document.pdf`: `does-not-match` (S7002).
 2. No right marker follows: `does-not-match` (S7003).
 3. The sealed file could not have been finalized: `does-not-match` (S7002). That is so if a signature is broken, if the author or a signer does not have the state `signed` when unconfirmed signatures are counted too, or if there is any failure from S1001 to S3008. Do not make the page then: it would say that people signed who did not.
-4. The engine in the marker is not the program's own: as in 12.1 step 4, with S7004 for "not checked" and S3008 for a made-up version.
+4. The engine in the marker is neither the program's own nor one that makes the same bytes: as in 12.1 step 4, with S7004 for "not checked" and S3008 for a made-up version.
 5. The PDF in the sealed file does not match its source in step 4 of 12.1, for whatever reason: `not-checked` (S7004). Do not make the page: that would read a PDF that anyone can have put there. PDF signatures are still looked for, as in step 4.
 6. Make the final PDF again from the sealed file. If the engine fails: `not-checked` (S3009). If it is equal: `matches`, or `not-confirmed` if there is an unconfirmed signature, because the page may name its person. If the given file starts with it and goes on, something was added after finalizing (below). Else `does-not-match` (S7002). The page lists the signatures in the sealed file, so a merge after finalizing also gives S7002. Finalize again.
 

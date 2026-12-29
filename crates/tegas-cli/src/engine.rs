@@ -9,7 +9,12 @@ use tegas_theme::Theme;
 /// version that is not here counts as made up (S3008), not as older (S3007).
 /// S3007 names the git tag of an older version, so first push the tag
 /// `engine-VERSION` on the last commit that has the version you add to.
-const RELEASED: &[&str] = &["0.1.1", "0.2.0"];
+const RELEASED: &[&str] = &["0.1.1", "0.2.0", "0.3.0"];
+
+/// The released versions whose PDFs this one makes byte for byte the same, so
+/// that their sealed files are still checked (SEAL section 12.1). The frozen
+/// test holds 0.2.0 to it.
+const SAME_BYTES: &[&str] = &["0.2.0"];
 
 /// The engine version written into sealed files. A test pins the render crate to
 /// it: add a version to `RELEASED` whenever `tegas_render::engine_version` changes.
@@ -44,6 +49,10 @@ impl Renderer for Engine {
 
     fn released(&self) -> &[&str] {
         RELEASED
+    }
+
+    fn same_bytes(&self) -> &[&str] {
+        SAME_BYTES
     }
 
     fn render(&self, input: &RenderInput) -> Result<Vec<u8>, String> {
@@ -160,10 +169,6 @@ fn embed(pdf: Vec<u8>, sealed: &[u8]) -> Result<Vec<u8>, lopdf::Error> {
 }
 
 #[cfg(test)]
-#[path = "frozen_tests.rs"]
-mod frozen_tests;
-
-#[cfg(test)]
 mod tests {
     use tegas_seal::Renderer;
 
@@ -172,6 +177,8 @@ mod tests {
         let released = super::Engine.released();
         assert!(released.contains(&"0.1.1"), "{released:?}");
         assert_eq!(released.last(), Some(&super::VERSION));
+        assert!(released.contains(&"0.2.0"), "{released:?}");
+        assert_eq!(super::Engine.same_bytes(), ["0.2.0"]);
     }
 
     /// A reader of the spec must know the same releases as this program, or a
@@ -192,7 +199,7 @@ mod tests {
     fn the_engine_version_is_pinned_to_the_render_crate() {
         let made = tegas_render::engine_version();
         assert!(
-            made.starts_with("tegas-render; typst 0.15.1; lopdf 0.48.0; layout 8 "),
+            made.starts_with("tegas-render; typst 0.15.1; lopdf 0.48.0; layout 9 "),
             "the render crate changed ({made}): add a version to engine::RELEASED"
         );
     }

@@ -3,7 +3,7 @@
 use crate::bytes::{b64url, email_domain, percent, same_email, sha256, sha256_hex};
 use crate::cms;
 use crate::container::{Attachment, Container, MAX_SIGNATURES};
-use crate::engine::{PageLine, RenderInput, Renderer, SignaturePage};
+use crate::engine::{engine_age, EngineAge, PageLine, RenderInput, Renderer, SignaturePage};
 use crate::error::{fail, Code, Outcome, Problem, Result};
 use crate::form::{self, object, Reader};
 use crate::overview::{file_name, Overview, State, Status};
@@ -790,7 +790,7 @@ impl FinalizePlan {
 
     /// Makes the final PDF.
     pub fn make(&self, renderer: &dyn Renderer) -> Result<Vec<u8>> {
-        if renderer.version() != self.page.engine {
+        if engine_age(&self.page.engine, Some(renderer)) != EngineAge::Same {
             return fail(Code::S3009, "The plan was made for another engine version");
         }
         let made = renderer

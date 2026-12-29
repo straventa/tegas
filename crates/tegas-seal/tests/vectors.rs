@@ -26,6 +26,8 @@ struct Case {
     trusted: Option<String>,
     keys: Option<String>,
     engine: Option<Engine>,
+    /// Earlier versions that the engine makes the same bytes as.
+    same_bytes: bool,
     roots: [Vec<Vec<u8>>; 3],
     final_pdf: Option<Vec<u8>>,
     others: Vec<Vec<u8>>,
@@ -53,6 +55,7 @@ fn case(
         trusted: None,
         keys: None,
         engine: Some((engine::VERSION, Some(engine_pdf(files)), None)),
+        same_bytes: false,
         roots: Default::default(),
         final_pdf: None,
         others: vec![],
@@ -776,6 +779,23 @@ fn content_cases(out: &mut Vec<Case>) {
             &[code],
         ));
     }
+    let mut files = Files::normal(&[BUDI]);
+    files.state(&Says {
+        engine: "0.2.0".into(),
+        ..normal.clone()
+    });
+    let mut c = case(
+        "engine-same-bytes",
+        "The PDF was made by an older engine whose PDFs the verifier makes byte for byte the same",
+        "12.1",
+        &files.signed(&[HANA, BUDI]),
+        0,
+        &[],
+    );
+    c.same_bytes = true;
+    c.fields = r#"{"pdf-matches-source":"yes","complete":true}"#;
+    out.push(c);
+
     let mut c = case(
         "no-engine",
         "The program has no PDF engine",
@@ -1646,10 +1666,33 @@ fn final_cases(out: &mut Vec<Case>) {
             signers: vec![page("Budi", BUDI, CLIENT_ISSUER, "Signed")],
             notes: vec![],
         };
-        FakeEngine { version }
-            .add_signature_page(&base, &page, attach.then(|| files.zip()).as_deref())
-            .unwrap()
+        FakeEngine {
+            version,
+            ..FakeEngine::default()
+        }
+        .add_signature_page(&base, &page, attach.then(|| files.zip()).as_deref())
+        .unwrap()
     };
+    let mut older = Files::normal(&[BUDI]);
+    older.state(&Says {
+        engine: "0.2.0".into(),
+        ..Says::new(&[BUDI])
+    });
+    let older = older.signed(&[HANA, BUDI]);
+    let made = make(&older, "0.2.0", false);
+    let mut c = case(
+        "final-same-bytes",
+        "The final PDF of an older engine whose PDFs the verifier makes byte for byte the same",
+        "12.2",
+        &older,
+        0,
+        &[],
+    );
+    c.same_bytes = true;
+    c.engine.as_mut().unwrap().2 = Some(made.clone());
+    c.final_pdf = Some(made);
+    c.fields = r#"{"final-pdf":"matches","pdf-matches-source":"yes"}"#;
+    out.push(c);
     let good = make(&files, engine::VERSION, false);
     let mut asked = Vec::new();
     let sealed_pdf = files.0[2].1.clone();
@@ -2519,6 +2562,11 @@ fn build() -> BTreeMap<String, Vec<u8>> {
             .final_pdf
             .clone()
             .map_or("null".into(), |f| put("final.pdf", None, f));
+        let same = if c.same_bytes {
+            r#" "same-bytes": ["0.2.0"],"#
+        } else {
+            ""
+        };
         let engine = c.engine.map_or("null".into(), |(version, pdf, made)| {
             let pdf = pdf.map_or("null".into(), |pdf| put("engine.pdf", Some("common/engine.pdf"), pdf));
             let made = made.map_or("null".into(), |made| {
@@ -2528,7 +2576,7 @@ fn build() -> BTreeMap<String, Vec<u8>> {
                     put("engine-final.pdf", None, made)
                 }
             });
-            format!("{{\"version\": \"{version}\", \"released\": [\"0.2.0\", \"0.3.0\"], \"pdf\": {pdf}, \"final\": {made}}}")
+            format!("{{\"version\": \"{version}\", \"released\": [\"0.2.0\", \"0.3.0\"],{same} \"pdf\": {pdf}, \"final\": {made}}}")
         });
         let mut root = |i: usize, name: &str| {
             let paths: Vec<String> = c.roots[i]

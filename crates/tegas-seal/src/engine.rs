@@ -57,6 +57,9 @@ pub trait Renderer {
     /// All released versions, so that a made-up one is noticed.
     fn released(&self) -> &[&str];
 
+    /// Earlier versions whose PDFs this engine makes byte for byte the same.
+    fn same_bytes(&self) -> &[&str];
+
     /// Makes `document.pdf`.
     fn render(&self, input: &RenderInput) -> Result<Vec<u8>, String>;
 
@@ -74,6 +77,7 @@ pub trait Renderer {
 /// How an engine version relates to the one of this program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EngineAge {
+    /// Its own version, or one that makes the same bytes.
     Same,
     /// Another release can check it.
     Older,
@@ -87,7 +91,7 @@ pub(crate) fn engine_age(version: &str, renderer: Option<&dyn Renderer>) -> Engi
     let Some(own) = renderer else {
         return EngineAge::NoEngine;
     };
-    if version == own.version() {
+    if version == own.version() || own.same_bytes().contains(&version) {
         EngineAge::Same
     } else if engine_parts(version) > engine_parts(own.version()) {
         EngineAge::Newer

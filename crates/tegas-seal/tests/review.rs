@@ -626,6 +626,10 @@ impl Renderer for Watched {
         self.engine.released()
     }
 
+    fn same_bytes(&self) -> &[&str] {
+        self.engine.same_bytes()
+    }
+
     fn render(&self, input: &RenderInput) -> std::result::Result<Vec<u8>, String> {
         self.engine.render(input)
     }

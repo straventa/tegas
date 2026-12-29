@@ -13,6 +13,9 @@
 mod commands;
 mod context;
 mod engine;
+// Not in `engine.rs`, which other crates also build.
+#[cfg(test)]
+mod frozen_tests;
 mod login;
 mod net;
 mod state;
