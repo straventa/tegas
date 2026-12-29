@@ -16,9 +16,11 @@ const preview = (page: Page) => page.locator(".style-view .preview");
 
 async function open(page: Page, sample: string): Promise<void> {
   await page.goto("/editor.html");
-  await page.getByLabel("Start from a template").selectOption(`../../conformance/samples/${sample}.tegas`);
+  const template = page.getByLabel("Start from a template");
+  await template.selectOption(`../../conformance/samples/${sample}.tegas`);
   await page.getByRole("button", { name: "Load template" }).click();
-  await expect(source(page)).toHaveValue(/^---/);
+  // The editor is drawn again, with an empty choice, when the template is in.
+  await expect(template).toHaveValue("");
 }
 
 /** The families that the page has loaded as fonts of its own. */

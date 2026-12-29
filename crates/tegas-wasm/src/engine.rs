@@ -3,4 +3,4 @@
 #[path = "../../tegas-cli/src/engine.rs"]
 mod shared;
 
-pub use shared::Engine;
+pub use shared::{hex, stamp, Engine};

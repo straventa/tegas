@@ -3,7 +3,7 @@
 One static web app with two pages, and no server of ours.
 
 - `index.html`, the signing page: open a `.tegasx` file, read it (as pages or as text), sign or reject, merge copies, see who is missing, verify, seal and finalize.
-- `editor.html`, the editor: write `.tegas` text with live checks, apply safe fixes, preview it, and export one block or the whole document.
+- `editor.html`, the editor: write `.tegas` text with live checks, apply safe fixes, preview it, and export one block or the whole document (PDF, Word, Markdown or LaTeX). A first visit shows an example. An attached file takes the folder that the document names. The PDF engine is loaded only for a PDF.
 
 **Signatures are previews. Do not use them for real sign-offs.**
 
