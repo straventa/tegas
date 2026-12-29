@@ -1,5 +1,6 @@
 /** A whole signing round in the page, and files that pass between the page and
  * the command. */
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +8,7 @@ import { expect, test } from "@playwright/test";
 
 import { APP, startProvider, type Provider } from "./provider.ts";
 import { AUTHOR, cli, download, fits, nameOf, shot, signAs, SIGNERS, visitor, watch, writeDocument } from "./helpers.ts";
+import { root } from "./setup.ts";
 
 let folder: string;
 let provider: Provider;
@@ -160,6 +162,44 @@ test("a file sealed and signed by the command verifies in the page", async ({ br
   await page.getByLabel("Open a sealed file (.tegasx)").setInputFiles(join(folder, "broken.tegasx"));
   await expect(page.getByText(/S1008|S1011/)).toBeVisible();
   expect(failures).toEqual([]);
+  await context.close();
+});
+
+test("a box to fill with a pen is nowhere shown as a digital signature", async ({ browser }, info) => {
+  const home = await commandHome();
+  const sealed = join(folder, "paper.tegasx");
+  const made = await cli(
+    home,
+    ["seal", join(root, "conformance/samples/acceptance-booking-en.tegas"), "--author", `Hana <${AUTHOR}>`,
+      "--signer", `Budi <${SIGNERS[0]}>`, "-o", sealed, "--ca-file", provider.ca, "--no-browser"],
+    AUTHOR,
+  );
+  expect(made.code, made.err).toBe(0);
+
+  // The sealed PDF has no field to sign and says nothing about one.
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const bytes = new Uint8Array(execFileSync("unzip", ["-p", sealed, "document.pdf"]));
+  const pdf = await pdfjs.getDocument({ data: bytes }).promise;
+  expect(await pdf.getFieldObjects()).toBeNull();
+  let printed = "";
+  for (let n = 1; n <= pdf.numPages; n += 1) {
+    const page = await pdf.getPage(n);
+    expect((await page.getAnnotations()).filter((a) => a.subtype === "Widget")).toEqual([]);
+    printed += (await page.getTextContent()).items.map((i) => ("str" in i ? i.str : "")).join(" ");
+  }
+  await pdf.loadingTask.destroy();
+  expect(printed).toContain("Budi Sample");
+  expect(printed).not.toMatch(/digital|electronic|log ?in/i);
+
+  // In the page the boxes are empty cells, and only the people of the seal sign.
+  const { page, context } = await visitor(browser, info, provider, failures);
+  await page.goto("/");
+  await page.getByLabel("Open a sealed file (.tegasx)").setInputFiles(sealed);
+  await expect(page.getByText("0 of 1 signed")).toBeVisible();
+  await page.getByRole("button", { name: "Read as text" }).click();
+  const boxes = page.getByRole("region", { name: "Text view" }).locator("td.pen");
+  await expect(boxes).toHaveCount(4);
+  expect(await boxes.evaluateAll((cells) => cells.map((c) => c.outerHTML))).toEqual(Array(4).fill('<td class="pen"></td>'));
   await context.close();
 });
 
