@@ -22,6 +22,9 @@ pub struct Args {
     /// The title of the draft of a YAML, JSON or TOML file [default: its name]
     #[arg(long)]
     title: Option<String>,
+    /// Word, Excel and Markdown: the profile of the draft [default: record@1.0]
+    #[arg(long, value_name = "NAME@VERSION")]
+    profile: Option<String>,
     /// Word and Excel: write the embedded source in place of the draft. Only
     /// works when the source shows the same content as the file
     #[arg(long)]
@@ -73,21 +76,38 @@ fn office(args: &Args, import: Import) -> Result<Draft, String> {
             safe(&reason)
         )),
     }
+    let mut files = import.files;
     let text = match source.filter(|_| args.use_source) {
-        Some(bytes) => bytes,
+        Some(bytes) => {
+            if !files.is_empty() {
+                report.push_str("The pictures were not written. The source names its own files.\n");
+                files.clear();
+            }
+            bytes
+        }
         None if args.use_source => {
-            return Err(format!("there is no source to use.\n{}", report.trim_end()))
+            // Printed here: the message of an error is one short line.
+            eprint!("{report}");
+            return Err("there is no source to use".into());
         }
         None => import.tegas.into_bytes(),
     };
-    Ok((report, text, import.files))
+    Ok((report, text, files))
 }
 
 pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
     state::may_write(&args.output, args.force)?;
     let name = args.file.to_string_lossy().to_ascii_lowercase();
     let themes = |id: &str| global.theme(id);
-    let options = ImportOptions { themes: &themes };
+    let profiles = |id: &str| global.profile(id);
+    let mut options = ImportOptions {
+        themes: &themes,
+        profiles: &profiles,
+        ..ImportOptions::default()
+    };
+    if let Some(profile) = &args.profile {
+        options.profile = profile;
+    }
     let (report, text, files) = if name.ends_with(".docx") || name.ends_with(".xlsx") {
         let bytes = context::read_limited(&args.file, MAX_OFFICE)?;
         if bytes.len() > MAX_OFFICE {
@@ -104,13 +124,16 @@ pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
             return Err("--use-source is only for Word and Excel files".into());
         }
         let bytes = context::read_limited(&args.file, MAX_OFFICE)?;
-        let import = tegas_office::import_md(&bytes).map_err(|e| e.to_string())?;
+        let import = tegas_office::import_md(&bytes, &options).map_err(|e| e.to_string())?;
         office(args, import)?
     } else {
         let format = tegas_data::Format::from_name(&name)
             .ok_or("the name must end in .docx, .xlsx, .md, .yaml, .yml, .json or .toml")?;
         if args.use_source {
             return Err("--use-source is only for Word and Excel files".into());
+        }
+        if args.profile.is_some() {
+            return Err("--profile is only for Word, Excel and Markdown files".into());
         }
         let bytes = context::read_file(&args.file)?;
         let title = args.title.clone().unwrap_or_else(|| {

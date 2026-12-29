@@ -8,6 +8,7 @@ export_docx(source, &ExportOptions)  -> bytes
 export_xlsx(source, &ExportOptions)  -> bytes
 import_docx(bytes, &ImportOptions)   -> Import
 import_xlsx(bytes, &ImportOptions)   -> Import
+import_md(bytes, &ImportOptions)     -> Import
 ```
 
 Only a document without errors is exported. The source is put inside a file only
@@ -46,10 +47,15 @@ with `embed_source`. Anyone who gets such a file can read the whole source.
 
 ## Import is extraction
 
-The result is a draft with `profile: record@1.0`, a list of guessed column types
-with a confidence, and a list of what was dropped. A person must confirm it.
+The result is a draft with the profile of the options (`record@1.0` by default),
+a list of guessed column types with a confidence, and a list of what was dropped.
+A person must confirm it. A profile that is not known is an error.
 The draft may still have errors against its profile.
 
+- A table with two columns and an empty header row gets the names `Field` and
+  `Value`.
+- Markdown: what is read of the metadata and of Pandoc marks, and how pictures
+  are named, is in [`docs/targets/import.md`](../../docs/targets/import.md).
 - A guess is used from confidence 80. A mark with two readings, such as `1.500`
   without a language, stays text.
 - Word totals are not found. Excel totals are found by their formula.
@@ -69,7 +75,8 @@ The draft may still have errors against its profile.
 
 ## Comparing an embedded source
 
-The source is exported again and both files are compared by content: text,
+The source is exported again, with the profile that it names from `profiles`,
+and both files are compared by content: text,
 headings, lists, tables, pictures, links, bold, italic, struck-out and hidden
 text, headers, footers, notes, and for Excel cell values, formulas, number
 formats and hidden rows. Text made invisible by hiding it, by a size under 4 pt,

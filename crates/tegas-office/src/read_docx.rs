@@ -73,6 +73,8 @@ pub(crate) enum Block {
 #[derive(Debug, Default)]
 pub(crate) struct Docx {
     pub lang: Option<String>,
+    /// Front matter keys of the draft besides the title, and their values.
+    pub fields: Vec<(String, String)>,
     pub blocks: Vec<Block>,
     /// Text outside the body: headers, footers, notes and comments.
     pub around: Vec<(&'static str, String)>,

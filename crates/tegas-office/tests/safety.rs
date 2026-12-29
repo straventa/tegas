@@ -839,7 +839,7 @@ fn many_link_definitions_are_read_in_linear_time() {
     let used: String = (0..100_000).map(|i| format!("[a{i}]: h\n")).collect();
     for text in [unused, format!("{links}\n\n{used}")] {
         quickly("definitions", || {
-            drop(import_md(text.as_bytes()));
+            drop(import_md(text.as_bytes(), &ImportOptions::default()));
         });
     }
 }

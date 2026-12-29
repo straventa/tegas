@@ -1,13 +1,16 @@
 //! Reading what a Markdown file (GFM) shows, as the blocks of a draft. Nothing
 //! is run or fetched: HTML, pictures and addresses are only text.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use tegas_core::math;
+use tegas_core::profile::Profile;
+use tegas_core::value::{self, TypeName};
 
+use crate::draft::clean;
 use crate::limits::{note, too_much, MAX_GRID, MAX_TEXT_BYTES};
 use crate::read_docx::{Block, Cell, Docx, Kind, Run};
 use crate::OfficeError;
@@ -35,8 +38,17 @@ struct Read {
     code: Option<(String, String)>,
     /// The path and description of an open picture.
     picture: Option<(String, String)>,
-    /// A picture that may be alone in its paragraph.
-    alone: Option<(String, String)>,
+    /// A picture that may be alone in its paragraph: its path in the draft,
+    /// description and address.
+    alone: Option<(String, String, String)>,
+    /// Each path of the draft, and the address that it stands for.
+    paths: HashMap<String, String>,
+    /// The pictures of the draft whose address starts with `../`.
+    outside: usize,
+    /// The title that the metadata gives.
+    title: Option<String>,
+    /// The Pandoc marks that were left out.
+    marks: usize,
     rows: Vec<Vec<Cell>>,
     cells: usize,
     /// The bytes of link addresses, each use counted.
@@ -117,8 +129,8 @@ impl Read {
     /// A picture with text beside it cannot be a block, so only its words stay.
     fn text_beside_picture(&mut self, text: &str) {
         if !text.trim().is_empty() {
-            if let Some((path, alt)) = self.alone.take() {
-                self.odd(&format!("a picture inside text: {path}"));
+            if let Some((_, alt, address)) = self.alone.take() {
+                self.odd(&format!("a picture inside text: {address}"));
                 self.run(&alt, false, None);
             }
         }
@@ -193,8 +205,11 @@ impl Read {
     /// Ends the runs that are open as a paragraph, heading or nothing.
     fn flush(&mut self) {
         self.check_display();
-        let runs = std::mem::take(&mut self.runs);
-        if let Some((path, alt)) = self.alone.take() {
+        let mut runs = std::mem::take(&mut self.runs);
+        self.marks += unmark(&mut runs, self.heading.is_some());
+        if let Some((path, alt, address)) = self.alone.take() {
+            self.outside += usize::from(address.starts_with("../"));
+            self.paths.insert(path.clone(), address);
             self.out.blocks.push(Block::Picture { alt, path });
         }
         if runs.iter().all(|r| r.text.trim().is_empty()) {
@@ -218,6 +233,11 @@ impl Read {
     }
 
     fn code_block(&mut self, language: String, text: String) {
+        // Pandoc writes HTML that it must keep in such a block.
+        if language == "{=html}" {
+            self.html(&text);
+            return;
+        }
         if !self.lists.is_empty() {
             self.odd("the place of a code block inside a list; it follows the list");
         }
@@ -373,17 +393,21 @@ impl Read {
                 let Some((dest, alt)) = self.picture.take() else {
                     return;
                 };
-                let path = percent_decoded(&dest);
-                let usable =
-                    tegas_core::value::check(tegas_core::value::TypeName::Evidence, &path, None)
-                        .is_some();
+                let address = percent_decoded(&dest);
+                let mut path = address.as_str();
+                while let Some(rest) = path.strip_prefix("../") {
+                    path = rest;
+                }
+                let path = path.to_string();
+                let usable = value::check(TypeName::Evidence, &path, None).is_some()
+                    && self.paths.get(&path).is_none_or(|other| *other == address);
                 let beside_text = self.runs.iter().any(|r| !r.text.trim().is_empty());
                 if usable && !beside_text && self.alone.is_none() {
                     if let Some(link) = self.link.clone() {
                         self.odd(&format!("the link of a picture: {link}"));
                         self.link_used = true;
                     }
-                    self.alone = Some((path, alt));
+                    self.alone = Some((path, alt, address));
                 } else {
                     self.odd(&format!("a picture: {dest}"));
                     self.run(&alt, false, None);
@@ -410,12 +434,13 @@ impl Read {
                 }
             }
             TagEnd::TableCell => {
-                if let Some((path, alt)) = self.alone.take() {
-                    self.odd(&format!("a picture in a table: {path}"));
+                if let Some((_, alt, address)) = self.alone.take() {
+                    self.odd(&format!("a picture in a table: {address}"));
                     self.run(&alt, false, None);
                 }
                 self.check_display();
-                let runs = std::mem::take(&mut self.runs);
+                let mut runs = std::mem::take(&mut self.runs);
+                self.marks += unmark(&mut runs, false);
                 if let Some(row) = self.rows.last_mut() {
                     row.push(Cell {
                         runs,
@@ -475,6 +500,273 @@ fn dollar_check(latex: &str, letter_after: bool) -> Option<String> {
         Some(format!(
             "Check a formula between dollar signs, it may be money or a name: ${latex}$"
         ))
+    }
+}
+
+/// Whether the text between braces is Pandoc marks: each word is `.name`,
+/// `#name` or `name=value`.
+fn marks(inner: &str) -> bool {
+    let mut words = Vec::new();
+    let (mut start, mut quote) = (0, None);
+    for (i, c) in inner.char_indices() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c.is_whitespace() => {
+                words.push(&inner[start..i]);
+                start = i + c.len_utf8();
+            }
+            None => {}
+        }
+    }
+    words.push(&inner[start..]);
+    words.retain(|w| !w.is_empty());
+    let name =
+        |n: &str| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || "-_:".contains(c));
+    quote.is_none()
+        && !words.is_empty()
+        && words.iter().all(|w| match w.strip_prefix(['.', '#']) {
+            Some(rest) => !rest.is_empty(),
+            None => w.split_once('=').is_some_and(|(n, _)| name(n)),
+        })
+}
+
+/// The length of the `{marks}` at the start of the text.
+fn braces(text: &str) -> Option<usize> {
+    let mut quote = None;
+    for (i, c) in text.strip_prefix('{')?.char_indices() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == '{' => return None,
+            None if c == '}' => return marks(&text[1..i + 1]).then_some(i + 2),
+            None => {}
+        }
+    }
+    None
+}
+
+/// Removes `[`...`]{marks}` around a text, and the marks at the end of a
+/// heading. Code and formulas are not looked at. Gives the number removed.
+fn unmark(runs: &mut Vec<Run>, heading: bool) -> usize {
+    let plain = |r: &Run| !r.code && r.math.is_none();
+    let mut open = Vec::new();
+    let mut cuts = Vec::new();
+    let mut found = 0;
+    for (n, run) in runs.iter().enumerate().filter(|r| plain(r.1)) {
+        for (i, c) in run.text.char_indices() {
+            if c == '[' {
+                open.push((n, i));
+            } else if c == ']' {
+                if let (Some((m, at)), Some(length)) = (open.pop(), braces(&run.text[i + 1..])) {
+                    cuts.push((m, at..at + 1));
+                    cuts.push((n, i..i + 1 + length));
+                    found += 1;
+                }
+            }
+        }
+    }
+    // From the end, so that the places before stay right.
+    cuts.sort_by_key(|c| (c.0, c.1.start));
+    for (n, range) in cuts.into_iter().rev() {
+        runs[n].text.replace_range(range, "");
+    }
+    if heading {
+        let before_space = runs.len() > 1 && runs[runs.len() - 2].text.ends_with(' ');
+        if let Some(last) = runs.last_mut().filter(|r| plain(r)) {
+            let text = last.text.trim_end();
+            let at = text.rfind('{').filter(|&i| {
+                braces(&text[i..]) == Some(text.len() - i)
+                    && (text[..i].ends_with(char::is_whitespace) || i == 0 && before_space)
+            });
+            if let Some(at) = at {
+                let keep = text[..at].trim_end().len();
+                last.text.truncate(keep);
+                found += 1;
+            }
+        }
+    }
+    runs.retain(|r| !r.text.is_empty());
+    found
+}
+
+/// Whether a line only opens or closes a `:::` block of Pandoc.
+fn div_line(line: &str) -> bool {
+    let text = line.trim_start_matches(' ');
+    let rest = text.trim_start_matches(':');
+    if line.len() - text.len() > 3 || text.len() - rest.len() < 3 {
+        return false;
+    }
+    let rest = rest.trim().trim_end_matches(':').trim_end();
+    braces(rest) == Some(rest.len())
+        || rest
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The text with an empty line for each `:::` line outside code, and their
+/// number. The empty line also ends a table before it.
+fn without_div_lines(text: &str, options: Options) -> (String, usize) {
+    // The parser says where code is. Ranges of code do not overlap.
+    let code: Vec<Range<usize>> = Parser::new_ext(text, options)
+        .into_offset_iter()
+        .filter(|(event, _)| matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))))
+        .map(|(_, at)| at)
+        .collect();
+    let mut out = String::new();
+    let (mut start, mut next, mut found) = (0, 0, 0);
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let at = start + body.len() - body.trim_start_matches(' ').len();
+        while code.get(next).is_some_and(|r| r.end <= at) {
+            next += 1;
+        }
+        if div_line(body) && !code.get(next).is_some_and(|r| r.start <= at) {
+            out.push_str(&line[body.len()..]);
+            found += 1;
+        } else {
+            out.push_str(line);
+        }
+        start += line.len();
+    }
+    (out, found)
+}
+
+/// `key: value` on one line at the top level, without the quotes around the
+/// value. A list, a map, a block text and other forms of YAML are not read.
+fn simple_line(line: &str) -> Option<(&str, &str)> {
+    let (key, value) = line.split_once(": ")?;
+    if key.starts_with('#') || key.contains(char::is_whitespace) {
+        return None;
+    }
+    let value = value.trim();
+    if let Some(quote) = value.chars().next().filter(|&c| c == '"' || c == '\'') {
+        let inner = value[1..].strip_suffix(quote)?;
+        return (!inner.contains([quote, '\\'])).then_some((key, inner));
+    }
+    let other = value.starts_with(['[', '{', '|', '>', '&', '*', '!', '#'])
+        || value.contains(" #")
+        || matches!(value, "" | "~" | "null");
+    (!other).then_some((key, value))
+}
+
+impl Read {
+    /// Puts one value of the metadata into the draft, if it has a place there.
+    fn metadata_value(&mut self, key: &str, value: &str, profile: &Profile) -> bool {
+        let value = clean(value).trim().to_string();
+        if value.is_empty() || key.len() + 2 + value.chars().count() > tegas_core::MAX_LINE {
+            return false;
+        }
+        if key == "title" {
+            self.title = Some(value);
+        } else if key == "lang" {
+            if value::check(TypeName::Language, &value, None).is_none() {
+                return false;
+            }
+            self.out.lang = Some(value);
+        } else {
+            // A key that the profile does not have is an error in a document.
+            let fits = profile.fields.get(key).is_some_and(|(name, list)| {
+                let words = list.as_ref().and_then(|l| profile.enums.get(l));
+                TypeName::from_name(name)
+                    .is_some_and(|ty| value::check(ty, &value, words.map(Vec::as_slice)).is_some())
+            });
+            if !fits {
+                return false;
+            }
+            self.out.fields.push((key.to_string(), value));
+        }
+        true
+    }
+
+    /// Takes the values that the draft can hold, and says the other lines.
+    /// `lines` are those between the two fences.
+    fn metadata(&mut self, lines: &[&str], profile: &Profile) {
+        let mut keys: HashMap<&str, usize> = HashMap::new();
+        for line in lines.iter().filter(|l| !l.starts_with([' ', '\t'])) {
+            if let Some((key, _)) = line.split_once(':') {
+                *keys.entry(key).or_default() += 1;
+            }
+        }
+        let mut left = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            // An indented line after it would be a part of the value.
+            let goes_on = lines[i + 1..]
+                .iter()
+                .find(|l| !l.trim().is_empty())
+                .is_some_and(|l| l.starts_with([' ', '\t']));
+            let used = simple_line(line).is_some_and(|(key, value)| {
+                !goes_on && keys.get(key) == Some(&1) && self.metadata_value(key, value, profile)
+            });
+            if !used {
+                left.push(line.trim());
+            }
+        }
+        if left.is_empty() {
+            return;
+        }
+        let first = lines.iter().find(|line| !line.trim().is_empty());
+        let first: String = first.map_or("", |l| l.trim()).chars().take(80).collect();
+        self.odd(&format!(
+            "the metadata at the top ({} lines, the first is `{first}`)",
+            lines.len()
+        ));
+        for line in left {
+            self.odd(&format!("a line of the metadata: {line}"));
+        }
+    }
+
+    /// The title of the metadata goes first. A first `#` heading with the same
+    /// text would only say it again.
+    fn put_title(&mut self) {
+        let Some(title) = self.title.take() else {
+            return;
+        };
+        let words = |t: &str| clean(t).split_whitespace().collect::<Vec<_>>().join(" ");
+        let blocks = &mut self.out.blocks;
+        let heading = blocks
+            .iter()
+            .position(|b| matches!(b, Block::Paragraph(Kind::Title, _)));
+        if let Some(at) = heading {
+            let same = matches!(&blocks[at], Block::Paragraph(_, runs)
+                if runs.iter().all(|r| r.link.is_none() && r.math.is_none())
+                    && words(&runs.iter().map(|r| r.text.as_str()).collect::<String>())
+                        == words(&title));
+            if same {
+                blocks.remove(at);
+            }
+        }
+        let run = Run {
+            text: title,
+            ..Run::default()
+        };
+        blocks.insert(0, Block::Paragraph(Kind::Title, vec![run]));
+    }
+
+    /// The notes about what was done to the whole file.
+    fn count_changes(&mut self) {
+        let checks = &mut self.out.checks;
+        match self.marks {
+            0 => {}
+            1 => note(checks, "1 Pandoc mark was left out. Its text was kept"),
+            n => note(
+                checks,
+                &format!("{n} Pandoc marks were left out. Their text was kept"),
+            ),
+        }
+        match self.outside {
+            0 => {}
+            1 => note(checks, "1 picture is outside the folder of the file. Its path was written without ../"),
+            n => note(
+                checks,
+                &format!("{n} pictures are outside the folder of the file. Their paths were written without ../"),
+            ),
+        }
     }
 }
 
@@ -550,7 +842,7 @@ fn after_metadata(text: &str) -> Option<&str> {
     None
 }
 
-pub(crate) fn read(bytes: &[u8]) -> Result<Docx, OfficeError> {
+pub(crate) fn read(bytes: &[u8], profile: &Profile) -> Result<Docx, OfficeError> {
     if bytes.len() > tegas_core::MAX_BYTES {
         return Err(OfficeError::new("The file is too large"));
     }
@@ -566,20 +858,14 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Docx, OfficeError> {
         Some(body) => {
             // Without the two fences.
             let lines: Vec<&str> = text[..text.len() - body.len()].lines().collect();
-            let lines = &lines[1..lines.len() - 1];
-            let first = lines.iter().find(|line| !line.trim().is_empty());
-            let first: String = first.map_or("", |l| l.trim()).chars().take(80).collect();
-            read.odd(&format!(
-                "the metadata at the top ({} lines, the first is `{first}`)",
-                lines.len()
-            ));
-            for line in lines.iter().filter(|line| !line.trim().is_empty()) {
-                read.odd(&format!("a line of the metadata: {}", line.trim()));
-            }
+            read.metadata(&lines[1..lines.len() - 1], profile);
             body
         }
         None => text,
     };
+    let (text, div_lines) = without_div_lines(text, options);
+    let text = text.as_str();
+    read.marks = div_lines;
     let mut events = Parser::new_ext(text, options).into_offset_iter();
     // Code, HTML and the text that is read. A definition is none of these.
     let mut shown = Vec::new();
@@ -671,5 +957,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Docx, OfficeError> {
         .collect();
     let spans = definitions.iter().map(|d| d.1.span.clone()).collect();
     unused_definitions(&mut read, text, spans, &used, shown);
+    read.put_title();
+    read.count_changes();
     Ok(read.out)
 }

@@ -106,7 +106,7 @@ const CASES: &[(&str, &str)] = &[
 fn nothing_of_a_markdown_file_is_lost_in_silence() {
     let mut failures = Vec::new();
     for (text, syntax) in CASES {
-        let import = import_md(text.as_bytes()).unwrap();
+        let import = import_md(text.as_bytes(), &ImportOptions::default()).unwrap();
         let mut wanted = tokens(text);
         for word in tokens(syntax) {
             wanted.remove(&word);

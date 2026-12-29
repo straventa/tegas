@@ -13,9 +13,41 @@ Refused: a root that is not a map, an empty map, text that is not in Unicode for
 
 ## Markdown
 
-A `.md` file (GitHub Flavored Markdown) becomes a `record@1.0` draft, with a list of guesses for the types of table columns and a list of what was dropped or changed. The first `#` heading is the title. `$…$`, `` $`…`$ `` and `math` code blocks become formulas when Tegas maths can say them, and otherwise stay code.
+A `.md` file (GitHub Flavored Markdown) becomes a draft, with a list of guesses for the types of table columns and a list of what was dropped or changed. The first `#` heading is the title, unless the metadata gives one. `$…$`, `` $`…`$ `` and `math` code blocks become formulas when Tegas maths can say them, and otherwise stay code.
 
-Inside a line, `<br>` becomes a space and another HTML tag stays as text. Not kept: HTML blocks and comments, the metadata block at the top, the link of a linked picture, a link with no text, the title of a link or picture, anything after the language on the line that opens a code block, the link of a formula, quote marks, horizontal lines, the alignment of table columns, links that are not `https`, `http` or `mailto`, links in the title, in header cells and in columns that get a type, code marks, bold and italic in the title and in those places, bold and italic in headings, cells after the last column of a table row, link definitions that no link uses, and pictures that are not alone in their paragraph. A picture that is alone keeps its relative name; attach its file yourself. Addresses on the web are never fetched.
+Inside a line, `<br>` becomes a space and another HTML tag stays as text. Not kept: HTML blocks and comments, the lines of the metadata that the draft cannot hold, the link of a linked picture, a link with no text, the title of a link or picture, anything after the language on the line that opens a code block, the link of a formula, quote marks, horizontal lines, the alignment of table columns, links that are not `https`, `http` or `mailto`, links in the title, in header cells and in columns that get a type, code marks, bold and italic in the title and in those places, bold and italic in headings, cells after the last column of a table row, link definitions that no link uses, and pictures that are not alone in their paragraph. A picture that is alone keeps its relative name; attach its file yourself. One note counts these pictures. Addresses on the web are never fetched.
+
+### The profile of the draft
+
+The draft of a `.md`, `.docx` or `.xlsx` file names `record@1.0`. Choose another with `--profile`:
+
+```sh
+tegas import report.md -o draft.tegas --profile uat@1.0
+```
+
+A profile of your own is found with `--profile-dir`. A profile that is not known is an error, and no file is written.
+
+### Metadata
+
+A line `key: value` of the block at the top is read when it is at the left edge and the value is on the same line. One pair of quotes around the value is removed.
+
+- `title` becomes the title. A first `#` heading with the same text is left out. Another one becomes a heading.
+- `lang` becomes the language of the draft.
+- Any other key is kept when the profile of the draft has a field of that name and the value is right for its type.
+
+Every other line is listed. So are lists, maps, block texts, empty values and keys that are there twice.
+
+### Pandoc
+
+A line that only opens or closes a `:::` block is left out, unless it is in code. `[text]{.class}` keeps only the text, and so does a heading with `{#id .class}` at its end. Each word between the braces must be `.name`, `#name` or `name=value`; other braces stay. A `{=html}` block is HTML, so it is left out and quoted. One note counts the marks.
+
+### Pictures and tables
+
+`../` at the start of a picture path is removed, because an attached file may not be outside the folder of the document. A second address that would give the same path is left out and listed. A table with two columns and an empty header row gets the column names `Field` and `Value`.
+
+## Word and Excel with an embedded source
+
+`--use-source` writes the source that the file holds, when it shows the same content as the file. It writes no pictures, because the source names its own files. If the source names a profile of your own, give its folder with `--profile-dir`, or the labels cannot be compared.
 
 A formula between dollar signs gets a note to check it when it has no LaTeX command and could be money or a name: two letters side by side, a first character that is not a letter, an operator such as `/` at the end, or a letter right after the closing `$`. A `$$…$$` formula gets one when it has two letters side by side or no letter or digit, or when it starts with something else than a letter and has text beside it. A formula written `` $`x`$ `` gets no note.
 
