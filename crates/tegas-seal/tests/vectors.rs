@@ -832,6 +832,28 @@ fn content_cases(out: &mut Vec<Case>) {
     c.fields = r#"{"profile":{"id":"acceptance-record@1.0","state":"custom","rules":"pass"},"pdf-matches-source":"yes"}"#;
     out.push(c);
 
+    // Such a file is not the released profile, whatever it is called.
+    let mut c = case(
+        "profile-own-new-name-required",
+        "The user asked for a released profile, and the file holds its own profile of that name",
+        "12.1",
+        &other_document(
+            &source,
+            ("acceptance-record@1.0", &own),
+            "straventa@1.0",
+            &Says {
+                engine: "0.2.0".into(),
+                ..normal.clone()
+            },
+        ),
+        1,
+        &["S3010"],
+    );
+    c.same_bytes = true;
+    c.require_profile = Some("acceptance-record@1.0");
+    c.fields = r#"{"profile":{"id":"acceptance-record@1.0","state":"custom","rules":"pass"},"pdf-matches-source":"yes"}"#;
+    out.push(c);
+
     // `contents` is a key of the format, but a profile may still declare it.
     let source = SOURCE.replace("title: Gate check\n", "title: Gate check\ncontents: 12\n");
     let own = PROFILE.replace(

@@ -1178,7 +1178,9 @@ def verify(sealed, o):
     if o.expect_author is not None and lower(o.expect_author) != lower(statement["author"]["email"]):
         problems.append(("S3011", None))
     if o.require_profile is not None and not (statement["profile"] == o.require_profile
-                                  and out["profile"]["state"] in ("released", "custom")):
+                                  and (out["profile"]["state"] == "released"
+                                       or out["profile"]["state"] == "custom"
+                                       and statement["profile"].split("@")[0] not in NEW_NAMES)):
         problems.append(("S3010", None))
     newer_versions(out, statement, o)
     return finish(out, problems, o, sealed, files)

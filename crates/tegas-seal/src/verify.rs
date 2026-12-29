@@ -185,7 +185,7 @@ fn release(id: &str, released: &[(&str, &[u8])]) -> Release {
 }
 
 /// Whether the engine version of a statement is from before 0.3.0.
-fn before_0_3_0(engine: &str) -> bool {
+pub fn before_0_3_0(engine: &str) -> bool {
     matches!(engine, "0.1.1" | "0.2.0")
 }
 
@@ -777,7 +777,12 @@ pub fn verify(sealed: &[u8], options: &VerifyOptions) -> Report {
         }
     }
     if let Some(id) = options.require_profile {
-        if id != statement.profile || !matches!(document.profile, "released" | "custom") {
+        // A file's own profile under a released name is not that profile.
+        let name = id.split_once('@').map_or(id, |parts| parts.0);
+        let met = document.profile == "released"
+            || (document.profile == "custom"
+                && !tegas_core::profile::FIRST_IN_0_3_0.contains(&name));
+        if id != statement.profile || !met {
             problems.push(Problem::new(
                 Code::S3010,
                 format!(

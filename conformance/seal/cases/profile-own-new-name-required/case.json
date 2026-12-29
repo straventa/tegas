@@ -1,0 +1,14 @@
+{
+  "about": "The user asked for a released profile, and the file holds its own profile of that name",
+  "spec": "12.1",
+  "now": "2026-12-24T10:00:00Z",
+  "sealed": "cases/profile-own-new-name-required/sealed.tegasx",
+  "trusted": "common/trusted.json",
+  "keys": "common/keys.json",
+  "engine": {"version": "90.0.0", "released": ["0.2.0", "90.0.0"], "same-bytes": ["0.2.0"], "pdf": "cases/profile-own-new-name-required/engine.pdf", "final": null},
+  "roots": {"timestamp": [], "e-meterai": [], "certified": []},
+  "final": null,
+  "others": [],
+  "expect-author": null,
+  "require-profile": "acceptance-record@1.0"
+}
