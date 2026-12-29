@@ -72,13 +72,16 @@ The draft may still have errors against its profile.
 - A formula with `\|` in a table cell is written with `\Vert`, because the cell
   cannot hold `\|` in code.
 - Text that is bold and italic at once keeps only the bold.
+- A contents list, a table marked as a note and paragraphs in a quote style are
+  read as `contents`, notes and notes. A Markdown quote becomes a note. A
+  caption that says only the description of its picture is left out.
 
 ## Comparing an embedded source
 
 The source is exported again, with the profile that it names from `profiles`,
 and both files are compared by content: text,
 headings, lists, tables, pictures, links, bold, italic, struck-out and hidden
-text, headers, footers, notes, and for Excel cell values, formulas, number
+text, headers, footers, notes, contents lists without their page numbers, and for Excel cell values, formulas, number
 formats and hidden rows. Text made invisible by hiding it, by a size under 4 pt,
 or by the colour of what is behind it counts as hidden. In Word, a field in the
 body, a change of text direction and an element that is not known count as
