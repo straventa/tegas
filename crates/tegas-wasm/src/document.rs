@@ -186,7 +186,7 @@ impl Preview {
     fn pdf(&self, source: &[u8], report: &Report, theme: &Theme) -> Result<Vec<u8>, String> {
         let stamp = crate::engine::stamp(crate::engine::hex(source));
         tegas_render::render_pdf(report, theme, &self.names, &stamp)
-            .map_err(|e| error(None, &e.to_string()))
+            .map_err(|e| error(None, &tegas_render::why_not_made(source, &e)))
     }
 
     #[cfg(not(feature = "engine"))]

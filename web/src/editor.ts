@@ -315,7 +315,7 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
       pdfStatus.replaceChildren();
     } catch (error) {
       const memory = error instanceof WebAssembly.RuntimeError || error instanceof RangeError;
-      pdfStatus.replaceChildren(alertBox("bad", h("p", {}, memory ? t("pdfMemory") : engineText(why(error)))));
+      pdfStatus.replaceChildren(alertBox("bad", ...(memory ? [h("p", {}, t("pdfMemory"))] : why(error).split("\n").map((line) => h("p", {}, engineText(line))))));
     } finally {
       state.making = false;
       // The panel may have been drawn again.

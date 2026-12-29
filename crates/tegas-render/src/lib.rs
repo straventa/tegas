@@ -153,6 +153,22 @@ pub fn character_problems(
     }
 }
 
+/// Why a PDF or LaTeX file was not made, as one text. A character that the
+/// fonts do not have is named with its line and column, one on each line.
+pub fn why_not_made(source: &[u8], error: &RenderError) -> String {
+    let Some(problems) = character_problems(source, error) else {
+        return error.to_string();
+    };
+    let lines: Vec<String> = problems
+        .into_iter()
+        .map(|(at, what)| match at {
+            Some(at) => format!("line {}, column {}: {what}", at.line, at.column),
+            None => what,
+        })
+        .collect();
+    lines.join("\n")
+}
+
 /// What to say about each of the `missing` characters of a
 /// [`RenderError::NoGlyph`], with its first place in `source`, at most 10. A
 /// character that is not in the source has no place and comes last.

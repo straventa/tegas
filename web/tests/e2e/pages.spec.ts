@@ -1,4 +1,5 @@
 /** The editor, the languages, both themes, the keyboard and the notices. */
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -396,4 +397,43 @@ test("a file can be opened with the keyboard only", async ({ page, browserName }
     await page.keyboard.press(tab);
   }
   await expect(open).toBeFocused();
+});
+
+const newParts =
+  "---\nformat: 1\nprofile: record@1.0\ntitle: A\ndate: 2026-12-24\nowner: Hana\nstatus: accepted\nlang: en\ncontents: 2\n---\n\n## Context\n\n> Only an admin sees this tab.\n\n## Decision\n\nYes.\n\n## Consequences\n\n| Name {text} | Signature {handwritten} |\n|---|---|\n| Budi Sample | |\n";
+
+test("a document with contents, a note and a column to fill with a pen", async ({ page }) => {
+  await page.goto("/editor.html");
+  await setText(page, newParts);
+  await expect(page.getByText("No problems found.").first()).toBeVisible();
+  const preview = page.getByRole("region", { name: "Preview" });
+  await expect(preview.locator('a[href^="#"]').filter({ hasText: "Decision" })).toBeVisible();
+  await expect(preview.locator(".note")).toHaveText("Only an admin sees this tab.");
+  await expect(preview.locator("td.pen")).toHaveText("");
+
+  await page.getByRole("tab", { name: "Export" }).click();
+  const saved = async (format: string) => {
+    await page.getByLabel("Format").selectOption(format);
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Export", exact: true }).click(),
+    ]);
+    return await file.path();
+  };
+  expect(readFileSync(await saved("pdf")).subarray(0, 5).toString()).toBe("%PDF-");
+  const word = execFileSync("unzip", ["-p", await saved("docx"), "word/document.xml"]).toString();
+  expect(word).toContain("TOC ");
+  expect(word).toContain("tegas-note");
+  expect(word).toContain('w:trHeight w:val="1417"');
+});
+
+test("a character that the PDF fonts do not have is named with its line and column", async ({ page }) => {
+  await page.goto("/editor.html");
+  await setText(page, newParts.replace("Yes.", "The word \u4e2d."));
+  await expect(page.getByText("No problems found.").first()).toBeVisible();
+  await page.getByRole("tab", { name: "Export" }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByText("line 18, column 10: The PDF fonts do not have the character U+4E2D.")).toBeVisible({
+    timeout: 120_000,
+  });
 });

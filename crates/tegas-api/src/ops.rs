@@ -265,7 +265,7 @@ fn export(request: &Request) -> Result<Json, String> {
             .into_bytes(),
         (None, "latex") => {
             let latex = tegas_render::render_latex(&report, &look()?, &files)
-                .map_err(|e| why(&source, e))?;
+                .map_err(|e| tegas_render::why_not_made(&source, &e))?;
             beside = latex.files;
             warnings = latex.warnings;
             latex.tex.into_bytes()
@@ -279,7 +279,7 @@ fn export(request: &Request) -> Result<Json, String> {
             &files,
             &engine::stamp(engine::hex(&source)),
         )
-        .map_err(|e| why(&source, e))?,
+        .map_err(|e| tegas_render::why_not_made(&source, &e))?,
         (None, _) => {
             let profiles = |id: &str| profile(&own_profiles, id);
             let themes = |id: &str| theme(&own_themes, id);
@@ -309,22 +309,6 @@ fn export(request: &Request) -> Result<Json, String> {
             ("warnings", strings(&warnings)),
         ],
     ))
-}
-
-/// Why a PDF or LaTeX file was not made. A character that the fonts do not
-/// have is named with its place.
-fn why(source: &[u8], error: tegas_render::RenderError) -> String {
-    let Some(problems) = tegas_render::character_problems(source, &error) else {
-        return error.to_string();
-    };
-    let lines: Vec<String> = problems
-        .into_iter()
-        .map(|(at, what)| match at {
-            Some(at) => format!("line {}, column {}: {what}", at.line, at.column),
-            None => what,
-        })
-        .collect();
-    lines.join("\n")
 }
 
 fn named_files(files: Vec<(String, Vec<u8>)>) -> Json {
