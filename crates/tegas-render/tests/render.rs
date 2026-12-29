@@ -100,6 +100,7 @@ impl Expected<'_> {
                         self.blocks(&item.blocks, data);
                     }
                 }
+                BlockKind::Note(blocks) => self.blocks(blocks, data),
                 BlockKind::Code { text, .. } => self.text(text),
                 BlockKind::Table(table) => {
                     for column in &table.columns {

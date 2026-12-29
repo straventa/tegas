@@ -1,0 +1,13 @@
+---
+format: 1
+profile: blank@1.0
+title: Test
+---
+
+## Part {#part}
+
+> [a]{id} and [b]{ref} and [see](#gone)
+>
+> ![A](gone.png)
+
+[a]{id} [a]{ref} [here](#part)

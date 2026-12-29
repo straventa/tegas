@@ -354,12 +354,42 @@ impl Writer<'_> {
             }
             BlockKind::Image { alt, path } => self.image(alt, path, &indent(level))?,
             BlockKind::Table(table) => self.table(table, verbatim)?,
+            BlockKind::Note(blocks) => self.note(blocks, verbatim)?,
             BlockKind::Broken(_) => {
                 return Err(OfficeError::new(
                     "The document has a block with errors. Fix it and export again",
                 ))
             }
         }
+        Ok(())
+    }
+
+    /// A note is a table of one cell, which may break across pages.
+    fn note(&mut self, blocks: &[Block], verbatim: bool) -> Result<(), OfficeError> {
+        // 8 pt at the left and right of the text, and 4 pt above and below.
+        const SIDE: u64 = 160;
+        let width = self.page.text;
+        self.grid(&[width], "<w:tblCaption w:val=\"tegas-note\"/>");
+        let none: String = ["top", "bottom", "right"]
+            .iter()
+            .map(|side| format!("<w:{side} w:val=\"nil\"/>"))
+            .collect();
+        let _ = write!(
+            self.body,
+            "<w:tr><w:tc><w:tcPr><w:tcW w:w=\"{width}\" w:type=\"dxa\"/><w:tcBorders>{}{none}</w:tcBorders>{}\
+             <w:tcMar><w:top w:w=\"80\" w:type=\"dxa\"/><w:left w:w=\"{SIDE}\" w:type=\"dxa\"/>\
+             <w:bottom w:w=\"80\" w:type=\"dxa\"/><w:right w:w=\"{SIDE}\" w:type=\"dxa\"/></w:tcMar></w:tcPr>",
+            edge("left", "single", 24, 0, &self.colors.accent, "accent1"),
+            shade(&self.colors.fill, "background2"),
+        );
+        // Pictures are limited to the width inside the cell.
+        self.page.text = width.saturating_sub(2 * SIDE);
+        let written = blocks.iter().try_for_each(|b| self.block(b, verbatim, 0));
+        self.page.text = width;
+        written?;
+        self.body.push_str("</w:tc></w:tr></w:tbl>");
+        // Word joins two tables without a paragraph between them.
+        self.paragraph("<w:pStyle w:val=\"TableText\"/>", "");
         Ok(())
     }
 

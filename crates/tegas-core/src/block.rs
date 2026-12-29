@@ -27,7 +27,7 @@ pub(crate) enum Kind {
 
 impl Kind {
     fn not_allowed(self) -> bool {
-        matches!(self, Kind::Quote | Kind::Rule)
+        matches!(self, Kind::Rule)
     }
 }
 
@@ -107,6 +107,47 @@ struct Parser<'a> {
     levels: Levels,
     /// The tag of the section that the reading is in.
     tag: Option<String>,
+    /// The number of lines before the first one: not 0 only inside a note.
+    before: usize,
+    /// The reading is inside a note.
+    note: bool,
+}
+
+/// The lines of a note without their `>` and one space, as lines of their own.
+fn note_lines(lines: &[Line]) -> Vec<Line> {
+    lines
+        .iter()
+        .map(|line| {
+            let mut cut = line.indent() + 1;
+            if line.chars.get(cut) == Some(&' ') {
+                cut += 1;
+            }
+            Line {
+                chars: line.chars[cut.min(line.chars.len())..].to_vec(),
+                end: line.end.saturating_sub(cut),
+                region: None,
+                content: false,
+                shift: cut,
+            }
+        })
+        .collect()
+}
+
+/// Whether a line of a note ends in paragraph text, so that other readers of
+/// Markdown add a text line without `>` to it.
+fn ends_in_text(line: &Line) -> bool {
+    let mut text = &line.text()[line.indent().min(line.end)..];
+    match classify(text) {
+        Kind::Text => {}
+        Kind::Bullet | Kind::Number => {
+            let marker = text.iter().take_while(|c| c.is_ascii_digit()).count() + 1;
+            let spaces = text[marker..].iter().take_while(|&&c| c == ' ').count();
+            text = &text[marker + spaces..];
+        }
+        _ => return false,
+    }
+    let text: String = text.iter().collect();
+    !(text.starts_with('[') && text.ends_with("]{math:block}"))
 }
 
 fn is_known_tag(tag: &str) -> bool {
@@ -119,17 +160,27 @@ impl<'a> Parser<'a> {
         classify(&line.text()[line.indent().min(line.end)..])
     }
 
+    /// The place of a character of a line, counted as in the whole file.
+    fn at(&self, i: usize, index: usize) -> Pos {
+        pos(self.before + i + 1, self.lines[i].shift + index + 1)
+    }
+
     fn first(&self, i: usize) -> Pos {
-        pos(i + 1, self.lines[i].indent() + 1)
+        self.at(i, self.lines[i].indent())
     }
 
     fn after(&self, i: usize) -> Pos {
-        pos(i + 1, self.lines[i].end + 1)
+        self.at(i, self.lines[i].end)
     }
 
     fn chars(&self, i: usize, from: usize) -> Vec<Ch> {
         let line = &self.lines[i];
-        inline::chars_of(&line.chars, i + 1, from.min(line.end), line.end)
+        let number = self.before + i + 1;
+        let mut out = inline::chars_of(&line.chars, number, from.min(line.end), line.end);
+        for c in &mut out {
+            c.pos.column += line.shift;
+        }
+        out
     }
 
     fn joined(&self, lines: &[(usize, usize)]) -> Vec<Ch> {
@@ -451,6 +502,8 @@ impl<'a> Parser<'a> {
             }
             let cc = stack.last().map_or(0, column);
             let (block, next) = match kind {
+                // A note holds no code, at any depth.
+                Kind::Fence if self.note => return Err((1308, at)),
                 Kind::Text => (Raw::Para(vec![(i, indent)]), i + 1),
                 Kind::Image => (Raw::Image(i, indent), i + 1),
                 Kind::Fence => match self.lines[i].region {
@@ -472,6 +525,80 @@ impl<'a> Parser<'a> {
             Some(list) => Ok((list, i)),
             None => Err((1304, self.first(start))),
         }
+    }
+
+    /// The blocks of a note, up to their shape. `self` reads the note's lines.
+    fn note_shape(&self) -> Result<Vec<Raw>, Error> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < self.lines.len() {
+            let kind = self.kind(i);
+            if kind == Kind::Blank {
+                i += 1;
+                continue;
+            }
+            let indent = self.lines[i].indent();
+            let wrong = (1308, self.first(i));
+            if indent >= 4 {
+                return Err(wrong);
+            }
+            match kind {
+                Kind::Text => {
+                    let mut end = i;
+                    while end + 1 < self.lines.len()
+                        && self.kind(end + 1) == Kind::Text
+                        && self.lines[end + 1].indent() < 4
+                    {
+                        end += 1;
+                    }
+                    let text = (i..=end).map(|n| (n, self.lines[n].indent())).collect();
+                    out.push(Raw::Para(text));
+                    i = end + 1;
+                }
+                Kind::Image => {
+                    out.push(Raw::Image(i, indent));
+                    i += 1;
+                }
+                Kind::Bullet | Kind::Number => {
+                    let (list, next) = self.list_shape(i)?;
+                    out.push(Raw::List(list));
+                    i = next;
+                }
+                _ => return Err(wrong),
+            }
+        }
+        Ok(out)
+    }
+
+    /// The note on the lines `start` to `end`. `lazy` says that the next line
+    /// is a text line that other readers add to the note.
+    fn note(&self, start: usize, end: usize, lazy: bool) -> Result<Block, Error> {
+        let lines = note_lines(&self.lines[start..=end]);
+        let inner = Parser {
+            lines: &lines,
+            levels: Levels::Start,
+            tag: None,
+            before: start,
+            note: true,
+        };
+        let raws = inner.note_shape()?;
+        if lazy {
+            return Err((1308, self.first(end + 1)));
+        }
+        if raws.is_empty() {
+            return Err((1308, self.first(start)));
+        }
+        let blocks = raws
+            .into_iter()
+            .map(|raw| inner.finish_raw(raw))
+            .collect::<Result<_, _>>()?;
+        Ok(Block {
+            span: Span {
+                start: self.first(start),
+                end: self.after(end),
+            },
+            kind: BlockKind::Note(blocks),
+        })
     }
 
     /// The line after a broken list.
@@ -936,6 +1063,8 @@ pub(crate) fn parse(lines: &[Line], body: usize, sink: &mut Sink) -> Vec<Block> 
         lines,
         levels: Levels::Start,
         tag: None,
+        before: 0,
+        note: false,
     };
     let mut blocks = Vec::new();
     let mut i = body;
@@ -1005,6 +1134,19 @@ pub(crate) fn parse(lines: &[Line], body: usize, sink: &mut Sink) -> Vec<Block> 
                     Err(error) => (p.after_broken_list(i, error.1), Err(error)),
                 },
                 Kind::Image => (i + 1, p.image(i, indent)),
+                Kind::Quote => {
+                    let mut end = i;
+                    while end + 1 < count
+                        && p.kind(end + 1) == Kind::Quote
+                        && lines[end + 1].indent() < 4
+                    {
+                        end += 1;
+                    }
+                    let lazy = end + 1 < count
+                        && p.kind(end + 1) == Kind::Text
+                        && ends_in_text(&note_lines(&lines[end..=end])[0]);
+                    (end + 1 + usize::from(lazy), p.note(i, end, lazy))
+                }
                 _ => {
                     let mut end = i;
                     while end + 1 < count

@@ -153,6 +153,9 @@ impl Writer {
                     .put("columns", Json::Array(columns))
                     .put("rows", Json::Array(rows))
             }
+            BlockKind::Note(blocks) => node
+                .text("kind", "note")
+                .list("blocks", blocks.iter().map(|b| self.block(b)).collect()),
             BlockKind::Broken(text) => node.text("kind", "broken").text("text", text),
         };
         node.at(b.span, self.positions)

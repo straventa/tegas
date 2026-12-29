@@ -55,6 +55,8 @@ pub enum BlockKind {
         text: String,
     },
     Table(Table),
+    /// The blocks of a note: paragraphs, lists and pictures.
+    Note(Vec<Block>),
     /// A block with a syntax error, as its source lines.
     Broken(String),
 }
@@ -305,6 +307,7 @@ fn referenced(blocks: &[Block], out: &mut std::collections::BTreeSet<String>) {
                     referenced(&item.blocks, out);
                 }
             }
+            BlockKind::Note(blocks) => referenced(blocks, out),
             BlockKind::Table(t) => {
                 for row in &t.rows {
                     for (cell, column) in row.cells.iter().zip(&t.columns) {

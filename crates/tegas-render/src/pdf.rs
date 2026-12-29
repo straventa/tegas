@@ -325,6 +325,7 @@ impl Size {
                         self.blocks(item);
                     }
                 }
+                Block::Note(blocks) => self.blocks(blocks),
                 Block::Code { text, .. } => self.text(text),
                 Block::Math(math) => self.formula(math),
                 Block::Image { alt, .. } => self.text(alt),
@@ -364,6 +365,7 @@ fn pictures<'a>(blocks: &'a [Block], out: &mut BTreeSet<&'a str>) {
                 out.insert(path);
             }
             Block::List { items, .. } => items.iter().for_each(|item| pictures(item, out)),
+            Block::Note(blocks) => pictures(blocks, out),
             _ => {}
         }
     }
@@ -445,6 +447,11 @@ fn blocks(source: &[Block], attachments: &Attachments, depth: i64) -> Result<Val
                     ("items", list(all)),
                 ])
             }
+            // A formula in a note has the room of one list level less.
+            Block::Note(inner) => dict([
+                ("k", text("note")),
+                ("blocks", blocks(inner, attachments, depth + 1)?),
+            ]),
             Block::Code { language, text: t } => dict([
                 ("k", text("code")),
                 ("lang", text(language.clone())),

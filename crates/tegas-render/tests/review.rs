@@ -311,7 +311,10 @@ fn the_pictures_of_a_document_have_at_most_220_million_pixels() {
         png[20..24].copy_from_slice(&height.to_be_bytes());
         png
     };
-    let body: String = (0..7).map(|i| format!("![A]({i}.png)\n\n")).collect();
+    // Every second picture is in a note, where it counts the same.
+    let body: String = (0..7)
+        .map(|i| format!("{}![A]({i}.png)\n\n", if i % 2 == 0 { "" } else { "> " }))
+        .collect();
     let too_large = |last: u32| {
         let files: Attachments = (0..7)
             .map(|i| {

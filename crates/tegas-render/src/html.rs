@@ -154,6 +154,11 @@ fn blocks(
                     escaped(alt)
                 );
             }
+            Block::Note(inner) => {
+                out.push_str("<div class=\"note\" role=\"note\">\n");
+                blocks(inner, attachments, false, out)?;
+                out.push_str("</div>\n");
+            }
             Block::Table { columns, rows } => {
                 out.push_str("<div class=\"wide\" tabindex=\"0\">\n<table>\n<thead>\n<tr>");
                 let class = |right: bool| if right { " class=\"num\"" } else { "" };
@@ -221,7 +226,15 @@ fn contents(list: &model::Contents, out: &mut String) {
     out.push_str("</nav>\n");
 }
 
-fn style(theme: &Theme, layout: Layout, maths: bool, pens: bool, contents: bool, out: &mut String) {
+fn style(
+    theme: &Theme,
+    layout: Layout,
+    maths: bool,
+    pens: bool,
+    contents: bool,
+    notes: bool,
+    out: &mut String,
+) {
     let c = Palette::of(theme);
     let mut names = vec![&theme.text_font, &theme.code_font];
     if !names.contains(&&theme.heading_font) {
@@ -315,6 +328,9 @@ a.out::after{{content:\" (\" attr(href) \")\";overflow-wrap:anywhere}}
     if contents {
         out.push_str(CONTENTS_STYLE);
     }
+    if notes {
+        note_style(layout, &c, out);
+    }
     // Last, so that no table layout takes a side of the box away.
     if pens {
         let _ = writeln!(
@@ -342,6 +358,20 @@ pub fn fonts_left_out(theme: &Theme) -> Vec<&str> {
 
 /// The rules for the heading font and the layout choices, after the others.
 /// Nothing for the default ones.
+/// Only in a document with a note.
+fn note_style(layout: Layout, c: &Palette, out: &mut String) {
+    let _ = writeln!(
+        out,
+        ".note{{margin:1em 0;padding:8pt;background:{};border-left:3pt solid {}}}\n\
+         .note>:first-child{{margin-top:0}}.note>:last-child{{margin-bottom:0}}",
+        c.fill, c.accent
+    );
+    // Text moves in with the other text in this layout.
+    if layout.headings == Headings::Hanging {
+        out.push_str("@media (min-width:44rem),print{main>.note{margin-left:20%}}\n");
+    }
+}
+
 fn layout_style(theme: &Theme, layout: Layout, c: &Palette, out: &mut String) {
     let (accent, bg, fill, line, text) = (&c.accent, &c.background, &c.fill, &c.line, &c.text);
     if theme.heading_font != theme.text_font {
@@ -426,7 +456,16 @@ pub fn render_html(
     // A side column and a cover hold the title and the facts together.
     let header = matches!(layout.title, Title::Side | Title::Cover);
     let listed = model.contents.is_some();
-    style(theme, layout, model.maths, model.pens, listed, &mut out);
+    let notes = model.blocks.iter().any(|b| matches!(b, Block::Note(_)));
+    style(
+        theme,
+        layout,
+        model.maths,
+        model.pens,
+        listed,
+        notes,
+        &mut out,
+    );
     let _ = write!(
         out,
         "</style>\n</head>\n<body>\n<main>\n{}<h1>{}</h1>\n",

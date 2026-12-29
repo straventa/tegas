@@ -68,8 +68,9 @@ The end of a broken block is:
 - paragraph: the last text line before a blank line or a line that starts another block;
 - table: the last line in the unbroken run of lines that start with `|`;
 - code block: the end of its code region (section 3);
+- note: the last line of the run of lines that start with `>`. If the line after it is a text line that T1308 does not allow (5.8), that line is part of the broken block too;
 - a line that is not allowed (T1301): the last line in the unbroken run of such lines. A code region that starts with four or more spaces is one such line;
-- list: the line before the next line that has no indentation and is either a text line after a blank line, or the start of a heading, table, code block, image or T1301 line. Lines inside a code region do not count here.
+- list: the line before the next line that has no indentation and is either a text line after a blank line, or the start of a heading, table, code block, image, note or T1301 line. Lines inside a code region do not count here.
 
 T1005 and T1008 are about characters. They are reported once per line, at the first such character, and do not break a block. For the rest of the reading, also for T1006, a tab counts as a space.
 
@@ -163,7 +164,7 @@ After the front matter, the file is a run of blocks. The kind of a line depends 
 | three or more backticks | code block |
 | `~~~` | not allowed, T1306 |
 | `#` | heading |
-| `>` | not allowed, T1301 |
+| `>` | note (5.8) |
 | a vertical bar | table row |
 | the whole line is two or more `-`, one or more `=`, or three or more `*` or `_` | not allowed, T1301 |
 | `-`, `*` or `+`, then a space or the end | bullet item |
@@ -210,7 +211,7 @@ Bullet items start with `- `. Numbered items start with `1. `, `2. ` and so on.
 - `1)` is T1304.
 - A numbered list starts at 1 and goes up by 1 (T1305, at the number). A zero in front, as in `01.`, is T1305 too. There is no automatic fix, because the text may mention a number.
 - After the marker come 1 to 4 spaces, then text. The column where the text starts is the item's **content column**. An item without text is T1304, at the marker.
-- The first block of an item is a paragraph. More blocks may follow: paragraphs, code blocks, images and nested lists. Any other block inside an item is T1304: headings, tables, `~~~`, and lines that would be T1301 outside a list.
+- The first block of an item is a paragraph. More blocks may follow: paragraphs, code blocks, images and nested lists. Any other block inside an item is T1304: headings, tables, `~~~`, notes, and lines that would be T1301 outside a list.
 - Lists nest up to 6 levels (T1009, at the marker).
 
 How a line inside a list is placed. Let *i* be the column of its first character that is not a space.
@@ -218,7 +219,7 @@ How a line inside a list is placed. Let *i* be the column of its first character
 1. **An item line** with *i* equal to the marker column of an open list continues that list. If the kind differs (bullet or number), it starts a new list at the same level. If *i* is 0 to 3 more than the content column of the innermost open item, it starts a nested list there. Otherwise T1304.
 2. **A text line right after a text line** continues that paragraph. *i* must be 0 to 3 more than the content column. Otherwise T1304. In particular, a line that is not indented is an error, because readers and programs disagree about where it belongs.
 3. **Any other line** belongs to the innermost open item whose content column is at most *i* and at least *i* - 3.
-4. **A line without indentation** that is a heading, table row, code block, image or a line that section 5 does not allow, or a text line after a blank line, ends the list.
+4. **A line without indentation** that is a heading, table row, code block, image, note or a line that section 5 does not allow, or a text line after a blank line, ends the list.
 5. Anything else is T1304.
 
 T1304 is at the first character that is not a space.
@@ -259,7 +260,33 @@ Section 8 says what tables mean.
 
 ### 5.7 Not allowed
 
-Block quotes, horizontal lines, underlined headings, indented code, HTML, footnotes, link definitions and task lists are not in format 1. The reason for horizontal lines: they are looks, and `---` is easy to confuse with front matter.
+Horizontal lines, underlined headings, indented code, HTML, footnotes, link definitions and task lists are not in format 1. The reason for horizontal lines: they are looks, and `---` is easy to confuse with front matter.
+
+### 5.8 Notes
+
+```text
+> **Note.** Only an admin sees this tab.
+>
+> - First point
+```
+
+A note is a box of text that stands out. It is a run of lines that start with `>`, and it is one block.
+
+- Each line is `>`, then one space and the content, or `>` alone for a blank line inside. `>` without the space is read the same and is a safe fix (T1201). As outside, 1 to 3 spaces before the `>` are a safe fix, and four or more are T1301.
+- The content is read as blocks after the `>` and the one space are removed. Lines and columns are those of the real line.
+- A note holds paragraphs, block formulas (7.9), lists and images. It holds no heading, table, code block, `~~~`, horizontal line or note. Lists and images in a note follow 5.3 and 5.4 and keep their own codes. A code block in a list in a note is not allowed either.
+- A note is at the top level only. A `>` line inside a list item is T1304.
+- A blank line ends a note, so two runs with a blank line between them are two notes.
+- There are no kinds of notes. Write the word, such as `**Warning.**`, in the text.
+- A note is content of its section. Names, references, attached files and typed values in it count as elsewhere. In the body of a data or model section it is a block like any other that does not belong there (T1803, T1901).
+
+**T1308, note shape.** It is at the first character, other than a space, that is wrong:
+
+- a line in the note that starts a block that a note does not hold, or that has four or more spaces after `> ` outside a list. One to three spaces more are a safe fix, as outside a note;
+- a note with no content, at its first `>`;
+- a text line without `>` right after a line of the note that ends in paragraph text. Readers of Markdown disagree about where such a line belongs. A line of the note ends in paragraph text if its content is a text line or a list item line, unless the text, after the list marker if there is one, is a block formula: it starts with `[` and ends with `]{math:block}`. A blank `>` line and an image line do not.
+
+The shape of a note is checked before its inline content, from top to bottom, and the text line after it comes last. A note with an error is one broken block.
 
 ## 6. Inline content
 
@@ -725,12 +752,13 @@ The rules:
 5. **Paragraph**: the lines as they were broken by the author, without indentation.
 6. **Bullet**: `- `. **Number**: the number, `. `. Exactly one space.
 7. **Inside an item**: every line after the first is indented to the content column. That is the column of the list's own marker plus the length of the item's marker and its space: 2 more for `- `, 3 more for `1. `, 4 more for `10. `. Blank lines and empty code lines have no indentation.
-8. **Tight list**: no blank lines between items or blocks. **Loose list**: one blank line between items and between the blocks of an item. Each list, nested or not, is judged on its own.
-9. **Code block**: the shortest fence of three or more backticks that is longer than every run of backticks that starts a line of the content (after spaces). The language follows without a space.
-10. **Table**: each line is `|`, then for each cell a space, the content, spaces up to the width of the column, a space, and `|`. The width is the largest number of characters in that column's header and cells, and at least 1. In the divider, each cell is as many `-` as the width plus 2, with no spaces. **Wide tables**: if such a line would be longer than 1000 characters, the table is not lined up. Every column then has the width 1: a cell longer than that is followed by one space, a blank cell is three spaces, and each divider cell is `---`.
-11. **Header cell**: the name, and if there is a spec, one space and `{type:argument list sum optional #key}` in that order. A header cell with T1601 or T1503 stays as written.
-12. **Inline**: no needless escapes and all needed ones (6.1). One space between words, but not inside value texts. Code, links and emphasis as written.
-13. **Value text**: plain or code as section 6.5 says, but a `math` value stays code, or plain if it was not code. In a `list` cell, each item by itself, as 8.1 says.
+8. **Note**: `> ` before each line, and `>` alone for a blank one. Exactly one `>` line between the blocks inside. The blocks are written as outside a note.
+9. **Tight list**: no blank lines between items or blocks. **Loose list**: one blank line between items and between the blocks of an item. Each list, nested or not, is judged on its own.
+10. **Code block**: the shortest fence of three or more backticks that is longer than every run of backticks that starts a line of the content (after spaces). The language follows without a space.
+11. **Table**: each line is `|`, then for each cell a space, the content, spaces up to the width of the column, a space, and `|`. The width is the largest number of characters in that column's header and cells, and at least 1. In the divider, each cell is as many `-` as the width plus 2, with no spaces. **Wide tables**: if such a line would be longer than 1000 characters, the table is not lined up. Every column then has the width 1: a cell longer than that is followed by one space, a blank cell is three spaces, and each divider cell is `---`.
+12. **Header cell**: the name, and if there is a spec, one space and `{type:argument list sum optional #key}` in that order. A header cell with T1601 or T1503 stays as written.
+13. **Inline**: no needless escapes and all needed ones (6.1). One space between words, but not inside value texts. Code, links and emphasis as written.
+14. **Value text**: plain or code as section 6.5 says, but a `math` value stays code, or plain if it was not code. In a `list` cell, each item by itself, as 8.1 says.
 
 In the table of a tagged data or model section, all columns except `note` hold value texts, also when the header has no type. In `{list}` tables, columns without a type are rich text. In `{values}` lists, each item is a value text.
 
@@ -862,7 +890,7 @@ A file holds a reference to a secret, never the secret (T1504, an error, meaning
    - a text with `://`, a user name or nothing, `:`, a password and `@`, where the password does not start with `$`. No `/` or space may be in the user name and password, and no `?`, `#`, `:` or `@` in the user name.
 
    For `{string}` only the second one is checked, on the whole text.
-4. **By content.** Anywhere in a document, a text with `-----BEGIN `, then any words of upper-case letters and digits, then `PRIVATE KEY-----`. It is at the first `-`. Backslashes are left out, and spaces and line ends in a row count as one space, so that the standard form has the same findings.
+4. **By content.** Anywhere in a document, a text with `-----BEGIN `, then any words of upper-case letters and digits, then `PRIVATE KEY-----`. It is at the first `-`. Backslashes and the `>` at the start of a line of a note are left out, and spaces and line ends in a row count as one space, so that the standard form has the same findings.
 
 The position for points 1 to 3 is the value cell, or for point 3 the list item or bullet; the heading for `string`, and for `values` in point 1; and the fence for `json`. Points 1 to 3 report T1504 once at one position, and point 4 reports each key by itself. A value that is already T1502 is not looked at again.
 
@@ -1444,7 +1472,7 @@ This set is closed. A new kind needs a new `rule-set` number.
 
 - A rule about a section that is not in the document does nothing. Add `required` to demand the section.
 - A `handwritten` column that is needed must be there (T2005). Its cells are never T2006, for `required` and `required-when`. `min-count` with the type `handwritten` can never be met, so it is T2002.
-- **Content** of a section is anything from its heading to the next heading of its level or above, other than headings: a paragraph, a list, an image, a table with at least one row, or a code block with a character that is not white space. So headings alone, a table that is only a header, and an empty code block are not content. Content under a sub-heading counts.
+- **Content** of a section is anything from its heading to the next heading of its level or above, other than headings: a paragraph, a list, a note, an image, a table with at least one row, or a code block with a character that is not white space. So headings alone, a table that is only a header, and an empty code block are not content. Content under a sub-heading counts.
 - In `sprint@1.0`, the total row of `items` adds up `points`: all points of the table, also of items that are not done or dropped.
 - In `in`, values are compared as text with the value text in the cell or field.
 - In `product`, one factor is a `count` and the other is `count`, `number`, `money` or `quantity`. The result has the type of the other factor, and the same currency or unit. If a table has other types, T2010 is at the table. A table without one of the three columns is not checked. Because one factor is a whole number, the product is always exact, and there is no rounding.
@@ -1616,10 +1644,10 @@ A wide table gets smaller text, never below 6 pt, and then a landscape page of i
 
 ## 17. What format 1 cannot express
 
-- Merged table cells, multi-line cells, and tables inside lists or cells.
+- Merged table cells, multi-line cells, and tables inside lists, cells or notes. Headings, code blocks and notes inside a note.
 - Computed formulas, other than `{total}`, `{subtotal}` and the `product` rule. Maths notation (7.9) is shown, never computed.
 - LaTeX beyond the list of section 7.9.
-- Footnotes, comments, block quotes, page breaks, colours, fonts and alignment.
+- Footnotes, comments, page breaks, colours, fonts and alignment.
 - Right-to-left marks and joiners (section 3).
 - A check of amounts written in sentences. `The price is IDR 5` is only text. `[IDR 5]{money}` is checked for its spelling, not compared with anything.
 - Some untagged totals. Section 8.3 does not find a label with look-alike letters, such as a Cyrillic `о` in `Total`, one in another language or wording such as `Amount due` or `Total-due`, a label that is not in the first cell and has more words, or a total in a table with no amounts.

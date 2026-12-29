@@ -68,6 +68,7 @@ pub(crate) enum Block {
         columns: Vec<Head>,
         rows: Vec<Line>,
     },
+    Note(Vec<Block>),
 }
 
 pub(crate) struct Head {
@@ -197,6 +198,10 @@ impl<'a> Build<'a> {
                         let flags = vec![data; item.blocks.len()];
                         self.collect(&item.blocks, Some(&flags));
                     }
+                }
+                BlockKind::Note(blocks) => {
+                    let flags = vec![data; blocks.len()];
+                    self.collect(blocks, Some(&flags));
                 }
                 BlockKind::Table(table) if !data => {
                     for row in &table.rows {
@@ -467,6 +472,12 @@ impl<'a> Build<'a> {
                 text: text.clone(),
             },
             BlockKind::Table(table) => self.table(table, data)?,
+            BlockKind::Note(blocks) => Block::Note(
+                blocks
+                    .iter()
+                    .map(|b| self.block(b, data))
+                    .collect::<Result<_, _>>()?,
+            ),
             BlockKind::Broken(_) => return Err(RenderError::HasErrors),
         })
     }

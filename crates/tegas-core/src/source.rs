@@ -26,6 +26,8 @@ pub(crate) struct Line {
     pub region: Option<Region>,
     /// True for a line between the fences.
     pub content: bool,
+    /// The columns cut from the front: not 0 only for a line inside a note.
+    pub shift: usize,
 }
 
 impl Line {
@@ -275,6 +277,7 @@ pub(crate) fn read(input: &[u8], sink: &mut Sink) -> Option<Source> {
             end,
             region: None,
             content: inside,
+            shift: 0,
         });
     }
     for r in regions {

@@ -780,6 +780,18 @@ fn blocks(
                 }
             }
             Block::Table { columns, rows } => table(columns, rows, &mut out.tex)?,
+            Block::Note(inner) => {
+                // LaTeX counts a `quote` as a list level. Give the level back,
+                // so that lists in a note nest as deep as elsewhere.
+                let level = |by: &str| {
+                    format!("\\global\\advance\\csname @listdepth\\endcsname{by}\\relax\n")
+                };
+                out.tex.push_str("\\begin{quote}\n\\hrule\\medskip\n");
+                out.tex.push_str(&level("-1"));
+                self::blocks(inner, contents, attachments, depth, out)?;
+                out.tex.push_str(&level("1"));
+                out.tex.push_str("\\medskip\\hrule\n\\end{quote}\n\n");
+            }
         }
     }
     Ok(())

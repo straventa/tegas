@@ -44,6 +44,7 @@ Each has `kind` and `pos`.
 | `heading` | `level` (2 to 6), `key` (the section key, left out if empty), `id` (only if written), `tag`, `argument`, `options` (list of text), `content` (inline), `path` (list of parts, only for headings with a key path) |
 | `paragraph` | `content` (inline) |
 | `image` | `alt`, `path` |
+| `note` | `blocks`: paragraphs, images and lists |
 | `list` | `ordered` (true or false), `items`: list of `{ "pos", "blocks" }` |
 | `code` | `language`, `text`. Each line of the content ends with a line feed. Left out if there are no lines |
 | `table` | `columns`, `rows` |

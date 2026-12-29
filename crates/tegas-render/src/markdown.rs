@@ -198,6 +198,19 @@ fn block(block: &Block) -> String {
             out.push(')');
         }
         Block::Table { columns, rows } => table(columns, rows, &mut out),
+        Block::Note(blocks) => {
+            let parts: Vec<String> = blocks.iter().map(self::block).collect();
+            for (n, line) in parts.join("\n\n").split('\n').enumerate() {
+                if n > 0 {
+                    out.push('\n');
+                }
+                out.push('>');
+                if !line.is_empty() {
+                    out.push(' ');
+                    out.push_str(line);
+                }
+            }
+        }
     }
     out
 }

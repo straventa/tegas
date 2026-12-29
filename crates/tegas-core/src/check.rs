@@ -358,6 +358,7 @@ impl Walk<'_, '_> {
                         self.blocks(&mut item.blocks, tag);
                     }
                 }
+                BlockKind::Note(blocks) => self.blocks(blocks, tag),
                 BlockKind::ValueText { raw, span, .. } => {
                     if let Some(h) = tag.as_ref() {
                         self.list_value(h, raw, span.start);
@@ -1108,7 +1109,11 @@ pub(crate) fn holds_private_key(text: &str) -> bool {
 pub(crate) fn private_keys(lines: &[crate::source::Line], sink: &mut Sink) {
     let chars = || {
         counted(lines.iter().enumerate().flat_map(|(n, line)| {
-            let chars = line.chars.iter().chain(&[' ']).enumerate();
+            // The `>` of a note is not part of its text.
+            let indent = line.indent();
+            let noted = !line.content && line.chars.get(indent) == Some(&'>');
+            let skip = if noted { indent + 1 } else { 0 };
+            let chars = line.chars.iter().chain(&[' ']).enumerate().skip(skip);
             chars.map(move |(i, &c)| (c, pos(n + 1, i + 1)))
         }))
     };

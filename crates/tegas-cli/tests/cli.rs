@@ -106,7 +106,7 @@ fn fmt_changes_the_file_and_check_does_not() {
         "a temporary file stays"
     );
 
-    let broken = format!("{GOOD}\n> quote\n");
+    let broken = format!("{GOOD}\n***\n");
     fs::write(dir.join("b.tegas"), &broken).unwrap();
     assert_eq!(status(&tegas(&["fmt", "b.tegas"], &dir)), 1);
     assert_eq!(fs::read_to_string(dir.join("b.tegas")).unwrap(), broken);

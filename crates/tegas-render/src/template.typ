@@ -439,6 +439,9 @@
       raw(n.t, block: true, lang: if n.lang == "" { none } else { n.lang }),
     )
   }
+  else if n.k == "note" {
+    block(width: 100%, fill: th.fill, stroke: (left: 3pt + th.accent), inset: 8pt, n.blocks.map(render).join())
+  }
   else if n.k == "image" { picture(n) }
   else if n.k == "block" { formula(n.f, true) }
   else if n.k == "table" { data-table(n) }
@@ -515,7 +518,7 @@
 // A lower heading that leads straight into a table, code or a picture stands at
 // the left with it.
 #let placed(n, left: false) = {
-  if lay.headings == "hanging" and n.k in ("par", "list") {
+  if lay.headings == "hanging" and n.k in ("par", "list", "note") {
     let gap = th.leading + 0.6em
     block(width: 100%, inset: (left: 20%), above: gap, below: gap, render(n))
   } else if left {
