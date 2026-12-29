@@ -257,11 +257,12 @@ Tegas itself uses the network only in `seal`, `sign`, `reject`, `trust add` and 
 - A profile of your own can give words for its values and titles, with `profile-format: 2`.
 - The PDF export takes up to 220 million pixels of pictures, up from 80 million.
 - Import reads contents lists, notes and picture captions from Word, and quotes in Markdown become notes. Import keeps the profile and the embedded source of your own profiles.
-- The name `acceptance-record` is now a released name. A file that engine 0.2.0 or older sealed with your own profile of this name stays `custom`. Give new ones another name.
+- The name `acceptance-record` is now a released name. A file that engine 0.2.0 or older sealed with your own profile of this name stays `custom`. Give new ones another name. The same holds for your own `uat@1.1` or `handover@1.1`: give it another name.
 - The engine is now 0.3.0. It prints every document that 0.2.0 could print with the same bytes, so this version still checks, signs and finalizes files that 0.2.0 sealed.
 - An installed Tegas 0.3.0 does not know the new things. Update it first:
   - `check` of a `.tegas` file reports the new profiles as not known (T2001), a note as a block that is not in the format (T1301), and `handwritten` as not a type (T1501).
   - `verify` of a file that 0.4.0 sealed never checks its PDF (S3007). With `uat@1.1` or `handover@1.1` the profile is newer (S3003). With `acceptance-record@1.0` it wrongly says that the profile cannot be trusted (S3002). With a note, or another new part of the format, it wrongly reports problems in the document (S3001).
+  - A final PDF made by 0.4.0 is not checked (S7004), also for a file that 0.2.0 sealed.
 
 0.3.0:
 

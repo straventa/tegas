@@ -35,7 +35,7 @@ tegas export html report.tegas -o report.html   # HTML
 tegas tree report.tegas > report.json           # the whole document as JSON
 ```
 
-`tegas export json` writes only the `{data}` sections. `tegas export csv` writes one table. An export that cannot say something in your document stops with an error. Word, Markdown and HTML show the document and are not the source: keep the `.tegas` file too.
+`tegas export json` writes only the `{data}` sections. `tegas export csv` writes one table. Some exports leave things out, such as tags, ids and the theme ([what each one does](../spec/TARGETS.md)). Word, Markdown and HTML show the document and are not the source: keep the `.tegas` file too.
 
 A sealed `.tegasx` file is a zip with files stored uncompressed. Any zip program takes out `document.tegas`, `document.pdf`, the profile, the theme, the attachments and the signatures. No export carries a signature. Only the sealed file does, so keep it.
 
