@@ -796,6 +796,42 @@ fn content_cases(out: &mut Vec<Case>) {
     c.fields = r#"{"pdf-matches-source":"yes","complete":true}"#;
     out.push(c);
 
+    let newer = PROFILE.replace("\"profile-format\": 1", "\"profile-format\": 3");
+    let files = other_document(SOURCE, ("site-note@1.0", &newer), "straventa@1.0", &normal);
+    let mut c = case(
+        "profile-format-newer",
+        "A profile with a higher `profile-format` than the program knows, whatever its name",
+        "12.1",
+        &files,
+        3,
+        &["S3003", "S3007"],
+    );
+    c.fields = r#"{"profile":{"id":"site-note@1.0","state":"unknown","rules":"not-checked"}}"#;
+    out.push(c);
+
+    // The name was first released with engine 0.3.0.
+    let source = SOURCE.replace("site-note@1.0", "acceptance-record@1.0");
+    let own = PROFILE.replace("site-note", "acceptance-record");
+    let mut c = case(
+        "profile-own-new-name",
+        "An older engine sealed a profile of the file's own under a name that is released now",
+        "12.1",
+        &other_document(
+            &source,
+            ("acceptance-record@1.0", &own),
+            "straventa@1.0",
+            &Says {
+                engine: "0.2.0".into(),
+                ..normal.clone()
+            },
+        ),
+        0,
+        &[],
+    );
+    c.same_bytes = true;
+    c.fields = r#"{"profile":{"id":"acceptance-record@1.0","state":"custom","rules":"pass"},"pdf-matches-source":"yes"}"#;
+    out.push(c);
+
     let mut c = case(
         "no-engine",
         "The program has no PDF engine",

@@ -14,6 +14,45 @@ use crate::json::{self, Json};
 use crate::value::{self, TypeName, Value};
 
 type Type = (String, Option<String>);
+type Words = HashMap<String, HashMap<String, HashMap<String, String>>>;
+
+/// Profile names that were first released with engine 0.3.0. A file that an
+/// older engine sealed may hold a profile of its own with such a name.
+pub const FIRST_IN_0_3_0: &[&str] = &["acceptance-record"];
+
+/// Whether the profile bytes are released ones, with `found` as their hash and
+/// `listed` as the hash of the released file of the same name and version.
+/// `own_name` lets other bytes be a profile of the file's own. `None` is a
+/// changed copy of a released profile.
+fn released_state(listed: Option<&str>, found: &str, own_name: bool) -> Option<bool> {
+    match listed {
+        Some(hash) if hash == found => Some(true),
+        Some(_) if !own_name => None,
+        _ => Some(false),
+    }
+}
+
+/// Whether the bytes have a `profile-format` higher than this program knows.
+pub fn newer_format(bytes: &[u8]) -> bool {
+    let json = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|source| json::parse(source, 64).ok());
+    matches!(
+        json.as_ref().and_then(|j| j.get("profile-format")),
+        Some(Json::Number(n))
+            if n.bytes().all(|b| b.is_ascii_digit()) && !matches!(n.as_str(), "0" | "1" | "2")
+    )
+}
+
+/// A label, title or word: one line of text. `plain` also forbids the hidden
+/// characters of section 3, which could turn the text around.
+fn one_line(text: &str, plain: bool) -> bool {
+    !text.trim().is_empty()
+        && text.chars().count() <= 80
+        && !text
+            .chars()
+            .any(|c| c.is_control() || (plain && value::is_forbidden(c)))
+}
 
 #[derive(Debug)]
 pub struct Profile {
@@ -28,6 +67,10 @@ pub struct Profile {
     pub rules: Vec<Rule>,
     /// Language tag, front matter key and the label that is shown for it.
     pub labels: HashMap<String, HashMap<String, String>>,
+    /// Language tag and the title that is shown in the profile line.
+    pub titles: HashMap<String, String>,
+    /// Language tag, enum list, value and the word that is shown for it.
+    pub words: Words,
     /// True if the program knows these bytes as a released profile.
     pub released: bool,
 }
@@ -102,20 +145,25 @@ fn entries(json: Option<&Json>) -> Option<&[(String, Json)]> {
 impl Profile {
     /// Reads the bytes of the profile `name@version`.
     pub fn parse(id: &str, bytes: &[u8]) -> Result<Profile, &'static str> {
-        let file = format!("{id}.json");
-        let released = match released_hash(&file) {
-            Some(hash) => {
-                let found: String = Sha256::digest(bytes)
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect();
-                if found != hash {
-                    return Err("this is a changed copy of a released profile");
-                }
-                true
-            }
-            None => false,
-        };
+        Profile::parse_for(id, bytes, false)
+    }
+
+    /// As `parse`, for the profile in a file that an engine before 0.3.0
+    /// sealed: a name of `FIRST_IN_0_3_0` with other bytes than the released
+    /// ones is then a profile of the file's own (SEAL 12.1).
+    pub fn parse_sealed(id: &str, bytes: &[u8]) -> Result<Profile, &'static str> {
+        let name = id.split_once('@').map_or(id, |(name, _)| name);
+        Profile::parse_for(id, bytes, FIRST_IN_0_3_0.contains(&name))
+    }
+
+    fn parse_for(id: &str, bytes: &[u8], own_name: bool) -> Result<Profile, &'static str> {
+        let found: String = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let listed = released_hash(&format!("{id}.json"));
+        let released = released_state(listed, &found, own_name)
+            .ok_or("this is a changed copy of a released profile")?;
         let text = std::str::from_utf8(bytes).map_err(|_| "the file is not UTF-8")?;
         let json = json::parse(text, 32)?;
         let mut profile =
@@ -137,9 +185,15 @@ impl Profile {
             "untagged-total",
             "rules",
         ];
-        members(json, &needed, &["fields", "enums", "columns", "labels"])?;
         let format = integer(json, "profile-format")?;
+        let mut optional = vec!["fields", "enums", "columns", "labels"];
+        if format == 2 {
+            optional.extend(["titles", "words"]);
+        }
+        members(json, &needed, &optional)?;
         (matches!(format, 1 | 2) && integer(json, "rule-set")? == 1).then_some(())?;
+        // Format 1 keeps its looser labels, so that no sealed file is wrong now.
+        let plain = format == 2;
         let name = text(json, "name").filter(|n| value::is_slug(n))?;
         let version = text(json, "version").filter(|v| {
             v.split_once('.')
@@ -197,16 +251,20 @@ impl Profile {
             let mut out = HashMap::new();
             for (key, label) in entries(Some(map))? {
                 // A label is one line of text, for a key that is shown.
-                let label = label.as_str().filter(|l| {
-                    !l.trim().is_empty()
-                        && l.chars().count() <= 80
-                        && !l.chars().any(char::is_control)
-                })?;
+                let label = label.as_str().filter(|l| one_line(l, plain))?;
                 (key == "profile" || fields.contains_key(key)).then_some(())?;
                 out.insert(key.clone(), label.to_string());
             }
             labels.insert(tag.clone(), out);
         }
+        let mut titles = HashMap::new();
+        for (tag, title) in entries(json.get("titles"))? {
+            value::check(TypeName::Language, tag, None)?;
+            let title = title.as_str().filter(|t| one_line(t, plain))?;
+            titles.insert(tag.clone(), title.to_string());
+        }
+        let words = words(json.get("words"), &enums)?;
+        let title = text(json, "title").filter(|t| !plain || one_line(t, plain))?;
         let Json::Array(rules) = json.get("rules")? else {
             return None;
         };
@@ -214,15 +272,80 @@ impl Profile {
         Some(Profile {
             name,
             version,
-            title: text(json, "title")?,
+            title,
             untagged_warning,
             fields,
             enums,
             columns,
             rules,
             labels,
+            titles,
+            words,
             released: false,
         })
+    }
+}
+
+/// The `words` member. A language that gives words for a list gives one for
+/// each value, and no word can be read as another value.
+fn words(json: Option<&Json>, enums: &HashMap<String, Vec<String>>) -> Option<Words> {
+    let mut out = Words::new();
+    for (tag, lists) in entries(json)? {
+        value::check(TypeName::Language, tag, None)?;
+        let mut of_tag = HashMap::new();
+        for (list, words) in entries(Some(lists))? {
+            let values = enums.get(list)?;
+            let mut of_list = HashMap::new();
+            let mut seen = HashSet::new();
+            for (value, word) in entries(Some(words))? {
+                let word = word.as_str().filter(|w| one_line(w, true))?;
+                let another = |v: &String| v != value && v.eq_ignore_ascii_case(word);
+                (values.contains(value)
+                    && seen.insert(word.to_ascii_lowercase())
+                    && !values.iter().any(another))
+                .then_some(())?;
+                of_list.insert(value.clone(), word.to_string());
+            }
+            values
+                .iter()
+                .all(|v| of_list.contains_key(v))
+                .then_some(())?;
+            of_tag.insert(list.clone(), of_list);
+        }
+        out.insert(tag.clone(), of_tag);
+    }
+    Some(out)
+}
+
+/// The entry for the tag `lang`, else for its language.
+fn for_language<'a, T>(lang: &str, find: impl Fn(&str) -> Option<&'a T>) -> Option<&'a T> {
+    find(lang).or_else(|| find(lang.split_once('-')?.0))
+}
+
+impl Profile {
+    /// What is shown for a value of the list `list` of this profile, in the
+    /// language `lang`, or `None` to show it as written (SPEC 14.4). A profile
+    /// that is not released shows the value beside its word.
+    pub fn shown_value(&self, list: &str, value: &str, lang: &str) -> Option<String> {
+        let word = for_language(lang, |tag| self.words.get(tag)?.get(list)?.get(value))?;
+        Some(if self.released {
+            word.clone()
+        } else {
+            format!("{word} ({value})")
+        })
+    }
+
+    /// The label and text of the line that says which profile was used, for a
+    /// profile with `titles`.
+    pub fn line(&self, lang: &str) -> Option<(String, String)> {
+        if self.titles.is_empty() {
+            return None;
+        }
+        let title = for_language(lang, |tag| self.titles.get(tag)).unwrap_or(&self.title);
+        Some((
+            field_label(Some(self), "profile", lang),
+            format!("{title} ({}@{})", self.name, self.version),
+        ))
     }
 }
 
@@ -753,5 +876,95 @@ fn required_column(at: Pos, table: &Table, column: &str, when: Option<&When>, si
     }
     if found.is_none() && (when.is_none() || missing) {
         sink.add(2005, at, format!("The column `{column}` is needed"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_that_is_new_may_have_other_bytes_in_an_older_file() {
+        assert_eq!(released_state(None, "a", false), Some(false));
+        assert_eq!(released_state(Some("a"), "a", false), Some(true));
+        assert_eq!(released_state(Some("a"), "b", false), None);
+        assert_eq!(released_state(Some("a"), "b", true), Some(false));
+        assert_eq!(released_state(Some("a"), "a", true), Some(true));
+    }
+
+    fn parsed(members: &str) -> Result<Profile, &'static str> {
+        let text = format!(
+            r#"{{"rule-set": 1, "name": "note", "version": "1.0", "title": "Note", "untagged-total": "error", "rules": [], "enums": {{"state": ["pass", "fail"]}}, {members}}}"#
+        );
+        Profile::parse("note@1.0", text.as_bytes())
+    }
+
+    #[test]
+    fn words_and_titles() {
+        let two = |words: &str| {
+            parsed(&format!(
+                r#""profile-format": 2, "words": {{"id": {{"state": {words}}}}}"#
+            ))
+        };
+        let profile = two(r#"{"pass": "Lulus", "fail": "Gagal"}"#).unwrap();
+        for lang in ["id", "id-ID"] {
+            assert_eq!(
+                profile.shown_value("state", "pass", lang).as_deref(),
+                Some("Lulus (pass)")
+            );
+        }
+        assert_eq!(profile.shown_value("state", "pass", "en"), None);
+        assert_eq!(profile.line("id"), None);
+        // A word may be its own value.
+        assert!(two(r#"{"pass": "Pass", "fail": "Gagal"}"#).is_ok());
+        for wrong in [
+            r#"{"pass": "Lulus"}"#,
+            r#"{"pass": "Lulus", "fail": "Gagal", "other": "X"}"#,
+            r#"{"pass": "Lulus", "fail": "lulus"}"#,
+            r#"{"pass": "Fail", "fail": "Gagal"}"#,
+            r#"{"pass": " ", "fail": "Gagal"}"#,
+            r#"{"pass": "Lu\u202elus", "fail": "Gagal"}"#,
+        ] {
+            assert!(two(wrong).is_err(), "{wrong}");
+        }
+        for wrong in [
+            r#""profile-format": 1, "words": {}"#,
+            r#""profile-format": 1, "titles": {}"#,
+            r#""profile-format": 3"#,
+            r#""profile-format": 2, "words": {"id": {"other": {}}}"#,
+            r#""profile-format": 2, "words": {"zz-zz-zz": {}}"#,
+            r#""profile-format": 2, "titles": {"en": "No\u202ete"}"#,
+            r#""profile-format": 2, "labels": {"en": {"profile": "Ty\u202epe"}}"#,
+        ] {
+            assert!(parsed(wrong).is_err(), "{wrong}");
+        }
+        // A file of format 1 keeps the labels that it could always have.
+        assert!(
+            parsed(r#""profile-format": 1, "labels": {"en": {"profile": "Ty\u202epe"}}"#).is_ok()
+        );
+        let titled = parsed(
+            r#""profile-format": 2, "titles": {"id": "Catatan"}, "labels": {"id": {"profile": "Jenis dokumen"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            titled.line("id-ID"),
+            Some(("Jenis dokumen".into(), "Catatan (note@1.0)".into()))
+        );
+        assert_eq!(
+            titled.line("en"),
+            Some(("Profile".into(), "Note (note@1.0)".into()))
+        );
+    }
+
+    #[test]
+    fn a_higher_profile_format_is_newer() {
+        assert!(newer_format(br#"{"profile-format": 3}"#));
+        for not in [
+            r#"{"profile-format": 2}"#,
+            r#"{"profile-format": "3"}"#,
+            "3",
+        ] {
+            assert!(!newer_format(not.as_bytes()), "{not}");
+        }
     }
 }

@@ -1,0 +1,13 @@
+{
+  "profile-format": 2,
+  "rule-set": 1,
+  "name": "worded",
+  "version": "1.0",
+  "title": "Words and a title, for tests",
+  "untagged-total": "error",
+  "enums": {"result": ["pass", "fail"]},
+  "fields": {"result": "enum:result"},
+  "titles": {"id": "Catatan uji"},
+  "words": {"id": {"result": {"pass": "Lulus", "fail": "Gagal"}}},
+  "rules": []
+}

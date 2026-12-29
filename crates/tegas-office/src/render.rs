@@ -72,6 +72,24 @@ impl Loaded<'_> {
         self.document.front_value("title").unwrap_or("")
     }
 
+    /// The language of the words and labels that are shown.
+    fn shown_lang(&self) -> &str {
+        self.lang().unwrap_or_else(|| self.theme.default_locale())
+    }
+
+    /// The word of the profile for a value of one of its lists.
+    pub fn word(&self, ty: TypeName, list: Option<&str>, raw: &str) -> Option<String> {
+        let profile = self.profile.as_ref()?;
+        (ty == TypeName::Enum)
+            .then(|| profile.shown_value(list?, raw, self.shown_lang()))
+            .flatten()
+    }
+
+    /// The line that says which profile was used, after the fields.
+    pub fn profile_line(&self) -> Option<(String, String)> {
+        self.profile.as_ref()?.line(self.shown_lang())
+    }
+
     /// The text to print for a value.
     pub fn show(&self, ty: TypeName, raw: &str) -> Result<String, OfficeError> {
         use TypeName::*;
@@ -102,19 +120,16 @@ impl Loaded<'_> {
             ) {
                 continue;
             }
-            let ty = self
-                .profile
-                .as_ref()
-                .and_then(|p| p.fields.iter().find(|f| *f.0 == field.key))
-                .and_then(|f| TypeName::from_name(&f.1 .0));
+            let declared = self.profile.as_ref().and_then(|p| p.fields.get(&field.key));
+            let ty = declared.and_then(|(name, list)| Some((TypeName::from_name(name)?, list)));
             let text = match ty {
-                Some(ty) => self
-                    .show(ty, &field.raw)
-                    .unwrap_or_else(|_| field.raw.clone()),
+                Some((ty, list)) => self
+                    .word(ty, list.as_deref(), &field.raw)
+                    .or_else(|| self.show(ty, &field.raw).ok())
+                    .unwrap_or_else(|| field.raw.clone()),
                 None => field.raw.clone(),
             };
-            let lang = self.lang().unwrap_or_else(|| self.theme.default_locale());
-            let label = field_label(self.profile.as_ref(), &field.key, lang);
+            let label = field_label(self.profile.as_ref(), &field.key, self.shown_lang());
             out.push((label, text));
         }
         Ok(out)
@@ -128,8 +143,12 @@ impl Loaded<'_> {
         verbatim: bool,
     ) -> Result<String, OfficeError> {
         let ty = column.ty.as_ref().and_then(ast::TypeSpec::known);
+        let list = column.ty.as_ref().and_then(|t| t.argument.as_deref());
         let one = |raw: &str| match ty {
-            Some(ty) if !verbatim => self.show(ty, raw),
+            Some(ty) if !verbatim => match self.word(ty, list, raw) {
+                Some(word) => Ok(word),
+                None => self.show(ty, raw),
+            },
             _ => Ok(raw.to_string()),
         };
         Ok(match &cell.content {

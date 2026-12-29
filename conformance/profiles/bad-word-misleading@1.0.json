@@ -1,0 +1,12 @@
+{
+  "profile-format": 2,
+  "rule-set": 1,
+  "name": "bad-word-misleading",
+  "version": "1.0",
+  "title": "A word that reads as another value",
+  "untagged-total": "error",
+  "enums": {"result": ["pass", "fail"]},
+  "fields": {"result": "enum:result"},
+  "words": {"id": {"result": {"pass": "Lulus", "fail": "Pass"}}},
+  "rules": []
+}

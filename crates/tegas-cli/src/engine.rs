@@ -58,7 +58,9 @@ impl Renderer for Engine {
     fn render(&self, input: &RenderInput) -> Result<Vec<u8>, String> {
         let names: Vec<String> = input.attachments.keys().cloned().collect();
         let profiles = |id: &str| (id == input.profile_id).then(|| input.profile.to_vec());
-        let report = tegas_core::check(
+        // Sealing and `verify` have judged the profile. This also reads the one
+        // that an older file gave a name that is released now.
+        let report = tegas_core::check_sealed(
             input.source,
             &tegas_core::Options {
                 profiles: &profiles,

@@ -1392,7 +1392,7 @@ The JSON is strict: no repeated members, no unknown members, no numbers except i
 
 | Member | Needed | Holds |
 |---|---|---|
-| `profile-format` | yes | `1` |
+| `profile-format` | yes | `1` or `2`. A file that uses `titles`, `words` or the type `handwritten` has `2` |
 | `rule-set` | yes | `1`, the version of the closed set of rule kinds below |
 | `name` | yes | a `slug` |
 | `version` | yes | `int "." int` |
@@ -1402,6 +1402,8 @@ The JSON is strict: no repeated members, no unknown members, no numbers except i
 | `enums` | no | enum lists: a `slug` and its values |
 | `columns` | no | for a section key, the column keys that have a fixed type |
 | `labels` | no | for a language tag, the words shown for front matter keys (14.4) |
+| `titles` | no | format 2. For a language tag, the title shown in the profile line (14.4) |
+| `words` | no | format 2. For a language tag and an enum list, the word shown for each value (14.4) |
 | `rules` | yes | a list of rules. It may be empty |
 
 A type in `columns` is `type [":" argument] [" list"]`, with any type from 7.1 to 7.6. In format 2 it may also be `handwritten`, without `list`. A type in `fields` is `type [":" argument]`, with any type from 7.1 to 7.5 or `id`. It has no `list`, because front matter has no lists. An `id` there is checked for its spelling only. It gives no name. An enum must be in the same file.
@@ -1454,6 +1456,19 @@ A program that shows the front matter to people, as HTML, PDF and Word do, shows
 3. the key with a space for each `-` and its first letter in upper case: `effective-date` is `Effective date`.
 
 A document without `lang` uses the default locale of the theme (section 15). A label is one line of text, not blank, of at most 80 characters, for a key of `fields` or for `profile`. Another key, a tag that is not a `language` (7.4) or a wrong label is T2002. A label changes only what is shown. The source, data exports and checks always use the key.
+
+A profile of format 2 may also give the words for its own enum lists and a title for each language:
+
+```json
+"titles": { "en": "Delivery note", "id": "Surat jalan" },
+"words": { "id": { "state": { "complete": "Lengkap", "partial": "Sebagian" } } }
+```
+
+**Words.** A value of the type `enum:list`, where the list is in `enums` of the profile, is shown by its word: in front matter, in typed and `list` cells and inline. The word is that of `words` for the `lang` of the document, else for its language alone, else there is none and the value is shown as written. A list that the document defines, and everything in data and model sections, is shown as written. A profile that the program does not know as released shows the word and then the value, such as `Lengkap (complete)`, so that no word can pass for the value that was checked. A released profile shows the word alone.
+
+**Profile line.** With `titles`, the line of the `profile` key is the last of the front matter lines, with its label and `TITLE (name@version)`. The title is that of `titles` for the `lang`, else for its language, else the `title` member. Without `titles` the key is shown as before. The line is never left out.
+
+The source, checks, rules, the tree and data exports always keep the value. In a file of format 2, each title and word, the `title` member and each label is one line, not blank, of at most 80 characters, without a character that section 3 forbids in text (T2002). If a language gives words for a list, it gives one for every value and for nothing else; two words of a list differ, and no word equals another value of the list, both without regard to ASCII case. A list that is not in `enums`, or a tag that is not a `language`, is T2002.
 
 ### 14.5 Released and custom
 

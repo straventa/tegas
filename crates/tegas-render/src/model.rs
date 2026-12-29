@@ -96,6 +96,8 @@ pub(crate) struct Model {
 
 struct Build<'a> {
     locale: &'a Locale,
+    profile: Option<&'a Profile>,
+    lang: &'a str,
     /// Explicit heading ids, `id` and `term` values.
     names: HashMap<String, usize>,
     /// The explicit heading ids. These are section keys, as `keys` are.
@@ -218,14 +220,23 @@ impl<'a> Build<'a> {
         }
     }
 
-    fn value(&mut self, ty: &str, raw: &str, data: bool) -> Result<Vec<Node>, RenderError> {
+    fn value(
+        &mut self,
+        ty: &str,
+        list: Option<&str>,
+        raw: &str,
+        data: bool,
+    ) -> Result<Vec<Node>, RenderError> {
         use TypeName::*;
         let ty = TypeName::from_name(ty);
         if ty == Some(Math) && !data {
             return Ok(vec![Node::Math(Box::new(self.formula(raw)?))]);
         }
         let shown = match ty {
-            Some(ty) if !data => self.locale.display(ty, raw).map_err(RenderError::Value)?,
+            Some(ty) if !data => match word(self.profile, ty, list, raw, self.lang) {
+                Some(word) => word,
+                None => self.locale.display(ty, raw).map_err(RenderError::Value)?,
+            },
             _ => raw.to_string(),
         };
         let length = shown.chars().count();
@@ -310,7 +321,10 @@ impl<'a> Build<'a> {
                         None => out.extend(body),
                     }
                 }
-                InlineKind::Value(v) => out.extend(self.value(&v.type_name, &v.raw, data)?),
+                InlineKind::Value(v) => {
+                    let list = v.argument.as_deref();
+                    out.extend(self.value(&v.type_name, list, &v.raw, data)?);
+                }
             }
         }
         Ok(out)
@@ -320,14 +334,17 @@ impl<'a> Build<'a> {
         Ok(match &cell.content {
             CellContent::Blank => Vec::new(),
             CellContent::Rich(content) => self.inline(content, data)?,
-            CellContent::Value { raw, .. } => self.value(type_name(column), raw, data)?,
+            CellContent::Value { raw, .. } => {
+                self.value(type_name(column), list_name(column), raw, data)?
+            }
             CellContent::List(items) => {
                 let mut out = Vec::new();
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {
                         out.push(Node::Text(", ".into()));
                     }
-                    out.extend(self.value(type_name(column), &item.raw, data)?);
+                    let (ty, list) = (type_name(column), list_name(column));
+                    out.extend(self.value(ty, list, &item.raw, data)?);
                 }
                 out
             }
@@ -439,18 +456,39 @@ fn type_name(column: &Column) -> &str {
     column.ty.as_ref().map_or("", |t| t.name.as_str())
 }
 
+fn list_name(column: &Column) -> Option<&str> {
+    column.ty.as_ref()?.argument.as_deref()
+}
+
+/// The word of the profile for a value of one of its lists.
+fn word(
+    profile: Option<&Profile>,
+    ty: TypeName,
+    list: Option<&str>,
+    raw: &str,
+    lang: &str,
+) -> Option<String> {
+    (ty == TypeName::Enum)
+        .then(|| profile?.shown_value(list?, raw, lang))
+        .flatten()
+}
+
 fn front_value(
     key: &str,
     raw: &str,
     profile: Option<&Profile>,
     locale: &Locale,
+    lang: &str,
 ) -> Result<String, RenderError> {
-    match profile
-        .and_then(|p| p.fields.get(key))
-        .and_then(|(name, _)| TypeName::from_name(name))
-    {
-        Some(ty) => locale.display(ty, raw).map_err(RenderError::Value),
-        None => Ok(raw.to_string()),
+    let Some((name, list)) = profile.and_then(|p| p.fields.get(key)) else {
+        return Ok(raw.to_string());
+    };
+    let Some(ty) = TypeName::from_name(name) else {
+        return Ok(raw.to_string());
+    };
+    match word(profile, ty, list.as_deref(), raw, lang) {
+        Some(word) => Ok(word),
+        None => locale.display(ty, raw).map_err(RenderError::Value),
     }
 }
 
@@ -474,17 +512,25 @@ pub(crate) fn build(report: &Report, theme: &Theme) -> Result<Model, RenderError
     let shown_lang = lang
         .clone()
         .unwrap_or_else(|| theme.default_locale().to_string());
+    let profile = report.profile.as_ref();
+    // A profile with titles has its line last, after the other facts.
+    let line = profile.and_then(|p| p.line(&shown_lang));
     let mut meta = Vec::new();
     for field in &document.front {
-        if !matches!(field.key.as_str(), "format" | "title" | "lang" | "theme") {
-            let shown = front_value(&field.key, &field.raw, report.profile.as_ref(), locale)?;
-            let label = field_label(report.profile.as_ref(), &field.key, &shown_lang);
-            meta.push((label, shown));
+        let key = field.key.as_str();
+        if !matches!(key, "format" | "title" | "lang" | "theme")
+            && !(key == "profile" && line.is_some())
+        {
+            let shown = front_value(key, &field.raw, profile, locale, &shown_lang)?;
+            meta.push((field_label(profile, key, &shown_lang), shown));
         }
     }
+    meta.extend(line);
 
     let mut build = Build {
         locale,
+        profile,
+        lang: &shown_lang,
         names: HashMap::new(),
         ids: HashMap::new(),
         keys: HashMap::new(),
@@ -505,7 +551,7 @@ pub(crate) fn build(report: &Report, theme: &Theme) -> Result<Model, RenderError
             .front_value("title")
             .unwrap_or_default()
             .to_string(),
-        lang: shown_lang,
+        lang: shown_lang.clone(),
         meta,
         blocks,
         maths: build.maths,

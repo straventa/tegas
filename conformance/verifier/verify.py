@@ -323,8 +323,9 @@ class Digits(str):
     """A whole number as it is written, of any length."""
 
 
-def higher_format(data):
-    """A theme with a theme-format above 1 is newer, whatever its name is (section 12.1)."""
+def higher_format(data, kind):
+    """A profile with a profile-format above 2, or a theme with a theme-format above 1, is
+    newer, whatever its name is (section 12.1)."""
     def pairs(items):
         need(len(dict(items)) == len(items), "S3004", "a member is repeated")
         return dict(items)
@@ -338,7 +339,7 @@ def higher_format(data):
             for item in value.values() if isinstance(value, dict) else value:
                 depth(item, level + 1)
 
-    if len(data) > 65536 or data.startswith(b"\xef\xbb\xbf"):
+    if (kind == "theme" and len(data) > 65536) or data.startswith(b"\xef\xbb\xbf"):
         return False
     try:
         value = json.loads(data.decode(), object_pairs_hook=pairs, parse_int=Digits,
@@ -348,19 +349,29 @@ def higher_format(data):
         json.dumps(value, ensure_ascii=False).encode()
     except (Fail, ValueError, RecursionError):
         return False
-    number = value.get("theme-format") if isinstance(value, dict) else None
-    return isinstance(number, Digits) and number.isdigit() and number not in ("0", "1")
+    number = value.get(f"{kind}-format") if isinstance(value, dict) else None
+    known = ("0", "1", "2") if kind == "profile" else ("0", "1")
+    return isinstance(number, Digits) and number.isdigit() and number not in known
 
 
-def released_state(kind, identity, data, released, problems):
+# Profile names first released with engine 0.3.0 (section 12.1).
+NEW_NAMES = ("acceptance-record",)
+
+
+def released_state(kind, identity, data, released, engine, problems):
     """The state of the profile or the theme (section 12.1 step 3)."""
     wrong, newer = ("S3002", "S3003") if kind == "profile" else ("S3004", "S3005")
     name, version = identity.split("@")
-    if kind == "theme" and higher_format(data):
+    if higher_format(data, kind):
         problems.append((newer, f"{kind}/{identity}.json"))
         return "unknown"
     known = {v: h for (n, v), h in released.items() if n == f"{kind}/{name}"}
-    if version in known:
+    # Before 0.3.0 a file could give its own profile one of the new names.
+    own = (kind == "profile" and name in NEW_NAMES and engine in ("0.1.1", "0.2.0")
+           and known.get(version) != sha(data))
+    if own:
+        state = "custom"
+    elif version in known:
         state = "released" if known[version] == sha(data) else "wrong"
     elif known:
         number = lambda v: tuple(map(int, v.split(".")))
@@ -1106,7 +1117,8 @@ def verify(sealed, o):
     for kind, identity in identities.items():
         data = files[f"{kind}/{identity}.json"]
         out[kind] = {"id": statement[kind],
-                     "state": released_state(kind, identity, data, o.released, problems)}
+                     "state": released_state(
+                         kind, identity, data, o.released, statement["engine"], problems)}
     out["profile"]["rules"] = "not-checked"
     problems.append(("S3007", "document.pdf"))
 

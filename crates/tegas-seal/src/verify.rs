@@ -184,6 +184,19 @@ fn release(id: &str, released: &[(&str, &[u8])]) -> Release {
     }
 }
 
+/// Whether the engine version of a statement is from before 0.3.0.
+fn before_0_3_0(engine: &str) -> bool {
+    matches!(engine, "0.1.1" | "0.2.0")
+}
+
+/// Whether a profile with a name first released with engine 0.3.0 is not the
+/// released one. In an older file it is custom.
+fn own_name(id: &str, parsed: &Result<Profile, &'static str>) -> bool {
+    let name = id.split_once('@').map_or(id, |(name, _)| name);
+    tegas_core::profile::FIRST_IN_0_3_0.contains(&name)
+        && parsed.as_ref().is_ok_and(|p| !p.released)
+}
+
 /// What the document, the profile and the theme say.
 pub(crate) struct DocumentReport {
     pub problems: Vec<Problem>,
@@ -201,10 +214,24 @@ pub(crate) fn check_document(container: &Container) -> DocumentReport {
     let (profile_id, profile_bytes) = &container.profile;
     let (theme_id, theme_bytes) = &container.theme;
 
-    let parsed = Profile::parse(profile_id, profile_bytes);
+    // Before 0.3.0 a file could give its own profile one of the new names.
+    let old = before_0_3_0(&container.statement.engine);
+    let parsed = if old {
+        Profile::parse_sealed(profile_id, profile_bytes)
+    } else {
+        Profile::parse(profile_id, profile_bytes)
+    };
     let profile_file = format!("profile/{profile_id}.json");
     let made_up = "it uses the name of a released one, but this version was never released";
-    let profile = match (release(profile_id, tegas_core::BUILTIN_PROFILES), &parsed) {
+    // A higher profile format is newer, whatever the name is.
+    let age = if tegas_core::profile::newer_format(profile_bytes) {
+        Release::Newer
+    } else if old && own_name(profile_id, &parsed) {
+        Release::Custom
+    } else {
+        release(profile_id, tegas_core::BUILTIN_PROFILES)
+    };
+    let profile = match (age, &parsed) {
         (Release::Newer, _) => {
             problems.push(
                 Problem::new(
@@ -272,7 +299,12 @@ pub(crate) fn check_document(container: &Container) -> DocumentReport {
     let mut unused = Vec::new();
     if parsed.is_ok() {
         let stored = |id: &str| (id == profile_id).then(|| profile_bytes.clone());
-        let report = tegas_core::check(
+        let check = if old {
+            tegas_core::check_sealed
+        } else {
+            tegas_core::check
+        };
+        let report = check(
             &container.source,
             &tegas_core::Options {
                 profiles: &stored,
@@ -1203,5 +1235,25 @@ impl PersonReport {
             .as_ref()
             .map_or(String::new(), |r| format!(", reason: {r}"));
         format!("{decision}{login}{time}{stamp}{reason}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_file_may_give_its_own_profile_a_new_name() {
+        assert!(before_0_3_0("0.1.1") && before_0_3_0("0.2.0"));
+        assert!(!before_0_3_0("0.3.0") && !before_0_3_0("0.4.0"));
+        let custom = |name: &str| {
+            let id = format!("{name}@1.0");
+            let text = format!(
+                r#"{{"profile-format": 1, "rule-set": 1, "name": "{name}", "version": "1.0", "title": "A", "untagged-total": "error", "rules": []}}"#
+            );
+            own_name(&id, &Profile::parse_sealed(&id, text.as_bytes()))
+        };
+        assert!(custom("acceptance-record"));
+        assert!(!custom("site-note"));
     }
 }

@@ -501,6 +501,8 @@ The first row that fits gives the state.
 | Name and version | State |
 |---|---|
 | any name, with a theme whose `theme-format` is higher than the program knows | `unknown`, S3005, exit code 3 |
+| any name, with a profile whose `profile-format` is higher than the program knows | `unknown`, S3003, exit code 3 |
+| `acceptance-record`, with any version, a statement engine of `0.1.1` or `0.2.0` and bytes that are not the released ones | `custom` |
 | known, and the bytes have the known hash | `released` |
 | known, but another hash | `wrong`, S3002 or S3004 |
 | a released name, with a version higher than all that are known | `unknown`, S3003 or S3005, exit code 3 |
@@ -508,6 +510,10 @@ The first row that fits gives the state.
 | another name | `custom` |
 
    A theme file has a higher `theme-format` if all of this is true: it has at most 65536 bytes; it is JSON in UTF-8 without a byte order mark, with no member twice and nested at most 64 levels; its root is an object; and its `theme-format` is written with digits only, of any length, and is not `0` or `1`. So a theme with a released name and `theme-format` 2 is `unknown`, not a changed copy.
+
+   A profile file has a higher `profile-format` under the same conditions, without the limit of 65536 bytes, if its `profile-format` is not `0`, `1` or `2`.
+
+   The names in the third row were first released with engine `0.3.0`. A file that an older engine sealed may hold its own profile with such a name, so it stays `custom` and is never `released`. A statement that claims an older engine gains nothing by it.
 
    A profile that cannot be read is one that breaks a rule of SPEC section 14, such as a member that is missing, wrong or unknown (14.1). It is `wrong` (S3002), unless it is `unknown`. A theme that breaks SPEC section 15 is `wrong`, unless it is `unknown`. For an `unknown` profile the rules are "not checked" if the program cannot read it.
 4. The PDF. If the engine version is the program's own, or one whose PDFs the program makes byte for byte the same, make the PDF again and compare all bytes (S3006). If the engine fails, it is S3009 and the answer is "not checked", because nothing was compared. If step 2 or 3 found that the document, the profile or the theme cannot be used, the PDF is "not checked" (S3007). A higher version is "not checked" (S3007), and the program asks for an update. Any other lower version that was released is "not checked", and the program names the git tag to build it from (S3007). A lower version that never was released is S3008. A program without an engine says "not checked".

@@ -227,7 +227,12 @@ impl Writer<'_> {
                 }
                 InlineKind::Value(v) => {
                     let text = match TypeName::from_name(&v.type_name) {
-                        Some(ty) if !verbatim => self.doc.show(ty, &v.raw)?,
+                        Some(ty) if !verbatim => {
+                            match self.doc.word(ty, v.argument.as_deref(), &v.raw) {
+                                Some(word) => word,
+                                None => self.doc.show(ty, &v.raw)?,
+                            }
+                        }
                         _ => v.raw.clone(),
                     };
                     run(out, &text, look);
@@ -990,7 +995,8 @@ pub(crate) const PROPS_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.customXmlProperties+xml";
 
 pub(crate) fn write(doc: &Loaded, source: Option<&[u8]>) -> Result<Vec<u8>, OfficeError> {
-    let fields = doc.fields()?;
+    let mut fields = doc.fields()?;
+    fields.extend(doc.profile_line());
     let layout = doc.theme.layout_for(doc.title(), &fields);
     let mut w = Writer {
         doc,
