@@ -113,7 +113,7 @@ fn block_lines(
                 Kind::Heading(n) => format!("heading {n}"),
                 Kind::Text => "paragraph".into(),
                 Kind::Bullet(l) => format!("bullet {}", l + 1),
-                Kind::Number(l, n) => format!("list item {} number {n}", l + 1),
+                Kind::Number(l, n, _) => format!("list item {} number {n}", l + 1),
                 Kind::Continue(l) => format!("list text {l}"),
                 Kind::Code => "code".into(),
             };
@@ -141,7 +141,7 @@ fn block_lines(
             out.push(format!("picture: {alt} (sha256 {sha})"));
         }
         // Only from Markdown, and a Markdown file holds no source.
-        Block::Code { .. } | Block::Picture { .. } => {}
+        Block::Language(_) | Block::Code { .. } | Block::Picture { .. } => {}
         Block::Note(blocks) => {
             out.push("note".into());
             for inner in blocks {

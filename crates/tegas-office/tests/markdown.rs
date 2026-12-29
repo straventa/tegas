@@ -874,3 +874,28 @@ fn quotes_become_notes_and_what_a_note_cannot_hold_follows_it() {
         .diagnostics
         .is_empty());
 }
+
+/// The second mark sits inside a value of the first one.
+#[test]
+fn a_mark_inside_the_value_of_a_mark_is_removed_once() {
+    let import = draft("## A\n\n[a]{k=\"[b]{.c}\"}\n");
+    assert!(import.tegas.ends_with("## A\n\na\n"), "{}", import.tegas);
+}
+
+/// Removing each mark on its own would move the paragraph a million times.
+#[test]
+fn a_paragraph_of_marks_takes_no_quadratic_time() {
+    // Each removal from the end would move the 5 MB behind it.
+    let (marks, words) = ("[x]{.y} ".repeat(500_000), "word ".repeat(1_000_000));
+    let text = format!("## A\n\n{marks}{words}\n");
+    let start = std::time::Instant::now();
+    let _ = import_md(text.as_bytes());
+    let took = start.elapsed();
+    assert!(took.as_secs() < 60, "{took:?}");
+}
+
+#[test]
+fn a_list_that_is_numbered_again_is_said_with_its_line() {
+    let import = draft("---\ntitle: A\n---\n\n## A\n\n1. one\n2. two\n\nText.\n\n3. three\n");
+    said(&import, "3 became 1 (line 12)");
+}

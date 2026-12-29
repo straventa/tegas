@@ -628,20 +628,23 @@ fn write_blocks(draft: &mut Draft, blocks: Vec<Block>, lang: Option<&str>) {
     let mut in_list = false;
     // The last number at each level of the list that is open.
     let mut numbers: Vec<u32> = Vec::new();
-    let flush = |draft: &mut Draft, code: &mut Vec<String>| {
+    let mut language = String::new();
+    let flush = |draft: &mut Draft, code: &mut Vec<String>, language: &mut String| {
+        let language = std::mem::take(language);
         if code.is_empty() {
             return;
         }
         let text = code.join("\n");
         let fence = fence(&text);
-        draft.block(&format!("{fence}\n{text}\n{fence}"));
+        draft.block(&format!("{fence}{language}\n{text}\n{fence}"));
         code.clear();
     };
     for block in blocks {
         if !matches!(&block, Block::Paragraph(Kind::Code, _)) {
-            flush(draft, &mut code);
+            flush(draft, &mut code, &mut language);
         }
         match block {
+            Block::Language(of_next) => language = of_next,
             Block::Note(blocks) => {
                 in_list = false;
                 let body = std::mem::take(&mut draft.body);
@@ -699,7 +702,7 @@ fn write_blocks(draft: &mut Draft, blocks: Vec<Block>, lang: Option<&str>) {
             }
             Block::Paragraph(kind @ (Kind::Bullet(_) | Kind::Number(..)), runs) => {
                 let (level, number) = match kind {
-                    Kind::Number(l, n) => (l, Some(n)),
+                    Kind::Number(l, n, line) => (l, Some((n, line))),
                     Kind::Bullet(l) => (l, None),
                     _ => (0, None),
                 };
@@ -717,11 +720,15 @@ fn write_blocks(draft: &mut Draft, blocks: Vec<Block>, lang: Option<&str>) {
                 numbers.resize(level + 1, 0);
                 let marker = match number {
                     // A numbered list starts at 1 and counts up (T1305).
-                    Some(wanted) => {
+                    Some((wanted, line)) => {
                         numbers[level] = numbers[level].saturating_add(1);
                         if numbers[level] != wanted {
+                            let at = match line {
+                                0 => String::new(),
+                                line => format!(" (line {line})"),
+                            };
                             draft.drop_note(format!(
-                                "A numbered list was numbered again from 1: {wanted} became {}",
+                                "A numbered list was numbered again from 1: {wanted} became {}{at}",
                                 numbers[level]
                             ));
                         }
@@ -829,7 +836,7 @@ fn write_blocks(draft: &mut Draft, blocks: Vec<Block>, lang: Option<&str>) {
             }
         }
     }
-    flush(draft, &mut code);
+    flush(draft, &mut code, &mut language);
 }
 
 pub(crate) fn from_docx(read: Docx, source: EmbeddedSource, profile: &str) -> Import {
@@ -1107,7 +1114,7 @@ mod tests {
             hidden,
             ..Run::default()
         };
-        let item = |n| Block::Paragraph(Kind::Number(0, n), vec![run(false)]);
+        let item = |n| Block::Paragraph(Kind::Number(0, n, 0), vec![run(false)]);
         let hidden = Block::Paragraph(Kind::Text, vec![run(true)]);
         let read = Docx {
             blocks: vec![item(1), hidden, item(2)],

@@ -11,6 +11,7 @@ use tegas_theme::{
 };
 
 use crate::omml::{self, NS as M};
+use crate::read_docx::{language_mark, CODE_MARK, NOTE_MARK};
 use crate::render::{Loaded, Sections};
 use crate::xml::{esc, HEAD};
 use crate::{embed, zip, OfficeError};
@@ -159,6 +160,8 @@ struct Writer<'a> {
     rels: Vec<(String, String, String, bool)>,
     media: Vec<(String, Vec<u8>)>,
     bookmarks: HashMap<String, String>,
+    /// A bookmark for the next paragraph.
+    mark: Option<String>,
     /// The deepest heading level of the contents list, if there is one.
     contents: Option<usize>,
     /// One `w:num` for each numbered list, by level.
@@ -246,7 +249,11 @@ impl Writer<'_> {
     }
 
     fn paragraph(&mut self, properties: &str, runs: &str) {
-        let _ = write!(self.body, "<w:p><w:pPr>{properties}</w:pPr>{runs}</w:p>");
+        let mark = self.mark.take().unwrap_or_default();
+        let _ = write!(
+            self.body,
+            "<w:p><w:pPr>{properties}</w:pPr>{mark}{runs}</w:p>"
+        );
     }
 
     fn text_paragraph(&mut self, style: &str, text: &str) {
@@ -342,7 +349,16 @@ impl Writer<'_> {
                     }
                 }
             }
-            BlockKind::Code { text, .. } => {
+            BlockKind::Code { language, text } => {
+                // A name of Word has at most 40 characters.
+                let name = format!(
+                    "{CODE_MARK}{}_{}",
+                    block.span.start.line,
+                    language_mark(language)
+                );
+                if !language.is_empty() && name.len() <= 40 {
+                    self.mark = Some(bookmark(block.span.start.line, &name));
+                }
                 for line in text.strip_suffix('\n').unwrap_or(text).split('\n') {
                     let mut runs = String::new();
                     run(&mut runs, line, Look::default());
@@ -354,7 +370,7 @@ impl Writer<'_> {
             }
             BlockKind::Image { alt, path } => self.image(alt, path, &indent(level))?,
             BlockKind::Table(table) => self.table(table, verbatim)?,
-            BlockKind::Note(blocks) => self.note(blocks, verbatim)?,
+            BlockKind::Note(blocks) => self.note(blocks, block.span.start.line, verbatim)?,
             BlockKind::Broken(_) => {
                 return Err(OfficeError::new(
                     "The document has a block with errors. Fix it and export again",
@@ -365,7 +381,7 @@ impl Writer<'_> {
     }
 
     /// A note is a table of one cell, which may break across pages.
-    fn note(&mut self, blocks: &[Block], verbatim: bool) -> Result<(), OfficeError> {
+    fn note(&mut self, blocks: &[Block], at: usize, verbatim: bool) -> Result<(), OfficeError> {
         // 8 pt at the left and right of the text, and 4 pt above and below.
         const SIDE: u64 = 160;
         let width = self.page.text;
@@ -382,6 +398,7 @@ impl Writer<'_> {
             edge("left", "single", 24, 0, &self.colors.accent, "accent1"),
             shade(&self.colors.fill, "background2"),
         );
+        self.mark = Some(bookmark(at, &format!("{NOTE_MARK}{at}")));
         // Pictures are limited to the width inside the cell.
         self.page.text = width.saturating_sub(2 * SIDE);
         let written = blocks.iter().try_for_each(|b| self.block(b, verbatim, 0));
@@ -763,6 +780,13 @@ fn formula(out: &mut String, source: &str, block: bool) -> Result<(), OfficeErro
         .map_err(|e| OfficeError::new(format!("A formula is wrong: {}", e.message)))?;
     omml::write(&tree, block, out);
     Ok(())
+}
+
+/// An empty bookmark of a mark, for the block at line `at`. Its id is none that
+/// a heading has.
+fn bookmark(at: usize, name: &str) -> String {
+    let id = 2 * TOC_IDS + at;
+    format!("<w:bookmarkStart w:id=\"{id}\" w:name=\"{name}\"/><w:bookmarkEnd w:id=\"{id}\"/>")
 }
 
 /// The bookmark name of each section key. An explicit id wins.
@@ -1176,6 +1200,7 @@ pub(crate) fn write(doc: &Loaded, source: Option<&[u8]>) -> Result<Vec<u8>, Offi
         rels: Vec::new(),
         media: Vec::new(),
         bookmarks: bookmarks(&doc.document.blocks),
+        mark: None,
         contents: doc.contents(),
         numbered: Vec::new(),
         pictures: 0,

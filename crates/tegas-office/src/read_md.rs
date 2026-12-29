@@ -20,6 +20,8 @@ const MAX_COLUMNS: usize = 200;
 
 #[derive(Default)]
 struct Read {
+    /// The line of the list item that is open.
+    line: usize,
     out: Docx,
     /// The runs of the block that is being read.
     runs: Vec<Run>,
@@ -233,7 +235,9 @@ impl Read {
             Some(level) => Kind::Heading(level as usize - 1),
             None => match (self.lists.len().checked_sub(1), self.lists.last()) {
                 (Some(level), Some(number)) if self.marker => match number {
-                    Some(n) => Kind::Number(level, u32::try_from(*n).unwrap_or(u32::MAX)),
+                    Some(n) => {
+                        Kind::Number(level, u32::try_from(*n).unwrap_or(u32::MAX), self.line)
+                    }
                     None => Kind::Bullet(level),
                 },
                 (Some(level), _) => Kind::Continue(level + 1),
@@ -603,22 +607,35 @@ fn unmark(runs: &mut Vec<Run>, heading: bool) -> usize {
     let mut cuts = Vec::new();
     let mut found = 0;
     for (n, run) in runs.iter().enumerate().filter(|r| plain(r.1)) {
+        // What stands inside marks is removed with them.
+        let mut skip = 0;
         for (i, c) in run.text.char_indices() {
-            if c == '[' {
+            if i < skip {
+                continue;
+            } else if c == '[' {
                 open.push((n, i));
             } else if c == ']' {
                 if let (Some((m, at)), Some(length)) = (open.pop(), braces(&run.text[i + 1..])) {
                     cuts.push((m, at..at + 1));
                     cuts.push((n, i..i + 1 + length));
+                    skip = i + 1 + length;
                     found += 1;
                 }
             }
         }
     }
-    // From the end, so that the places before stay right.
+    // Each text is built once from what stays between its cuts.
     cuts.sort_by_key(|c| (c.0, c.1.start));
-    for (n, range) in cuts.into_iter().rev() {
-        runs[n].text.replace_range(range, "");
+    for of_one in cuts.chunk_by(|a, b| a.0 == b.0) {
+        let text = &mut runs[of_one[0].0].text;
+        let mut kept = String::with_capacity(text.len());
+        let mut from = 0;
+        for (_, cut) in of_one {
+            kept.push_str(&text[from..cut.start]);
+            from = cut.end;
+        }
+        kept.push_str(&text[from..]);
+        *text = kept;
     }
     if heading {
         let before_space = runs.len() > 1 && runs[runs.len() - 2].text.ends_with(' ');
@@ -901,8 +918,11 @@ pub(crate) fn read(bytes: &[u8], profile: &Profile) -> Result<Docx, OfficeError>
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_MATH;
     let mut read = Read::default();
+    // The line of the file where the text to read starts.
+    let mut line = 1;
     let text = match after_metadata(text) {
         Some(body) => {
+            line += text[..text.len() - body.len()].matches('\n').count();
             // Without the two fences.
             let lines: Vec<&str> = text[..text.len() - body.len()].lines().collect();
             read.metadata(&lines[1..lines.len() - 1], profile);
@@ -918,7 +938,14 @@ pub(crate) fn read(bytes: &[u8], profile: &Profile) -> Result<Docx, OfficeError>
     let mut shown = Vec::new();
     // Where the last cell of the open table row ends.
     let mut cell_end = 0;
+    // Up to where the lines are counted.
+    let mut counted = 0;
     for (event, at) in events.by_ref() {
+        if matches!(event, Event::Start(Tag::Item)) {
+            line += text[counted..at.start].matches('\n').count();
+            counted = at.start;
+            read.line = line;
+        }
         if matches!(
             event,
             Event::Text(_)

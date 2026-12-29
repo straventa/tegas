@@ -171,3 +171,45 @@ fn paragraphs_in_a_quote_style_become_one_note() {
     let draft = import(&file).tegas;
     assert!(draft.ends_with("> Said.\n>\n> Then.\n"), "{draft}");
 }
+
+/// LibreOffice drops the caption of a table and keeps a bookmark.
+#[test]
+fn a_note_is_known_without_the_caption_of_its_table() {
+    let file = changed(
+        &word(),
+        DOCUMENT,
+        "<w:tblCaption w:val=\"tegas-note\"/>",
+        "",
+    );
+    assert_same_source(&file);
+    assert!(import(&file).tegas.contains("> **Note.** One.\n>\n> Two."));
+}
+
+#[test]
+fn a_table_of_one_cell_is_not_a_note() {
+    let table = "<w:tbl><w:tblGrid><w:gridCol w:w=\"1000\"/></w:tblGrid><w:tr><w:tc><w:p><w:r>\
+        <w:t>Alone</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/><w:sectPr>";
+    let draft = import(&changed(&word(), DOCUMENT, "<w:sectPr>", table)).tegas;
+    assert!(draft.contains("| Alone |"), "{draft}");
+}
+
+#[test]
+fn a_code_block_keeps_its_language() {
+    let source = "---\nformat: 1\nprofile: blank@1.0\ntitle: A\nlang: en\n---\n\n## Data\n\n\
+        ```csv\na,b\n1,2\n```\n\n```c++\nint x;\n```\n\nText.\n\n```\nplain\n```\n";
+    let blank =
+        |_: &str| Some(include_bytes!("../../../conformance/profiles/blank@1.0.json").to_vec());
+    let options = ExportOptions {
+        profiles: &blank,
+        ..ExportOptions::default()
+    };
+    let file = export_docx(source.as_bytes(), &options).unwrap();
+    let draft = import_docx(&file, &ImportOptions::default()).unwrap().tegas;
+    for block in [
+        "```csv\na,b\n1,2\n```",
+        "```c++\nint x;\n```",
+        "```\nplain\n```",
+    ] {
+        assert!(draft.contains(block), "{block}\n{draft}");
+    }
+}

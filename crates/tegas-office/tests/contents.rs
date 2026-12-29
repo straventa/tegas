@@ -42,3 +42,45 @@ fn word_gets_a_filled_contents_field_without_page_numbers() {
     assert!(!main.contains("<w:sdt>"));
     assert!(!styles.contains("TOC"));
 }
+
+/// Lines that say what no heading says must not each look at every heading.
+#[test]
+fn a_long_contents_list_that_matches_nothing_takes_no_quadratic_time() {
+    let file = export_docx(
+        SOURCE.as_bytes(),
+        &ExportOptions {
+            profiles: &|_| {
+                Some(include_bytes!("../../../conformance/profiles/blank@1.0.json").to_vec())
+            },
+            ..ExportOptions::default()
+        },
+    )
+    .unwrap();
+    let mut parts: Vec<(String, Vec<u8>)> = zip::open(&file).unwrap().parts.into_iter().collect();
+    let main = parts
+        .iter_mut()
+        .find(|p| p.0 == "word/document.xml")
+        .unwrap();
+    let text = String::from_utf8(main.1.clone()).unwrap();
+    let paragraph = |style: &str, text: String| {
+        format!(
+            "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"
+        )
+    };
+    let lines: String = (0..20_000)
+        .map(|i| paragraph("TOC1", format!("Line {i}")))
+        .collect();
+    let headings: String = (0..20_000)
+        .map(|i| paragraph("Heading1", format!("Head {i}")))
+        .collect();
+    let at = text.find("</w:sdtContent>").unwrap();
+    let mut changed = text[..at].to_string() + &lines + &text[at..];
+    let end = changed.find("<w:sectPr").unwrap();
+    changed.insert_str(end, &headings);
+    main.1 = changed.into_bytes();
+    let file = zip::write(&parts).unwrap();
+    let start = std::time::Instant::now();
+    let _ = import_docx(&file, &ImportOptions::default());
+    let took = start.elapsed();
+    assert!(took.as_secs() < 20, "{took:?}");
+}

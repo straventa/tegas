@@ -33,7 +33,8 @@ pub(crate) enum Kind {
     Heading(usize),
     Text,
     Bullet(usize),
-    Number(usize, u32),
+    /// Level, number and, from Markdown, the line (else 0).
+    Number(usize, u32, usize),
     Continue(usize),
     Code,
 }
@@ -59,6 +60,8 @@ pub(crate) enum Block {
         kind: &'static str,
         bytes: Vec<u8>,
     },
+    /// From Word: the language of the code paragraphs that follow.
+    Language(String),
     /// Only from Markdown: a code block with its language.
     Code {
         language: String,
@@ -668,15 +671,55 @@ fn seen_text(runs: &[Run]) -> String {
     out
 }
 
-/// Whether a line of the contents list shows a heading. It may link to the
-/// heading, and to nothing that the heading does not link to.
-fn same_line(line: &[Run], heading: &[Run]) -> bool {
-    let added = line
+/// The names of the bookmarks that export writes in the first paragraph of a
+/// note and of a code block with a language. LibreOffice keeps a bookmark, and
+/// drops the caption of a table.
+pub(crate) const NOTE_MARK: &str = "_TegasNote";
+pub(crate) const CODE_MARK: &str = "_TegasCode";
+
+/// What follows `mark` in the names of the bookmarks in `node`.
+fn marks<'a>(node: Node<'a, 'a>, mark: &'a str) -> impl Iterator<Item = &'a str> {
+    node.descendants()
+        .filter(|n| n.tag_name().name() == "bookmarkStart")
+        .filter_map(move |n| attr(n, "name")?.strip_prefix(mark))
+}
+
+/// A language in the name of a bookmark, which holds letters, digits and `_`:
+/// each other byte is `_` and two hex digits.
+pub(crate) fn language_mark(language: &str) -> String {
+    let mut out = String::new();
+    for byte in language.bytes() {
+        if byte.is_ascii_alphanumeric() {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("_{byte:02x}"));
+        }
+    }
+    out
+}
+
+/// The language back, if it can stand after a code fence.
+fn language_of(mark: &str) -> Option<String> {
+    let mut parts = mark.split('_');
+    let mut out = parts.next()?.to_string();
+    for part in parts {
+        let byte = u8::from_str_radix(part.get(..2)?, 16).ok()?;
+        out.push(char::from(byte));
+        out.push_str(&part[2..]);
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_+#.".contains(c);
+    (!out.is_empty() && out.chars().all(plain)).then_some(out)
+}
+
+/// Whether a line of the contents list that says what a heading says may stand
+/// for it. It may link to the heading, and to nothing that the heading does not
+/// link to.
+fn same_links(line: &[Run], heading: &[Run]) -> bool {
+    !line
         .iter()
         .filter_map(|r| r.link.as_ref())
         .filter(|l| !l.starts_with('#'))
-        .any(|l| !heading.iter().any(|h| h.link.as_ref() == Some(l)));
-    !added && seen_text(line) == seen_text(heading)
+        .any(|l| !heading.iter().any(|h| h.link.as_ref() == Some(l)))
 }
 
 /// A field that only shows a page number. A switch could make it show words.
@@ -1106,7 +1149,7 @@ impl Reader<'_> {
                     for deeper in level + 1..9 {
                         self.counters.remove(&(shared.0.clone(), deeper));
                     }
-                    Kind::Number(level, number)
+                    Kind::Number(level, number, 0)
                 }
                 _ => Kind::Bullet(level),
             };
@@ -1150,8 +1193,12 @@ impl Reader<'_> {
         let caption = properties
             .and_then(|p| child(p, "tblCaption"))
             .and_then(|c| attr(c, "val"));
-        if caption == Some("tegas-note") {
-            if let Some((row, cell)) = only_cell(node) {
+        if let Some((row, cell)) = only_cell(node) {
+            if caption == Some("tegas-note")
+                || cell
+                    .children()
+                    .any(|p| marks(p, NOTE_MARK).next().is_some())
+            {
                 self.note_cell(row, cell, around);
                 return;
             }
@@ -1270,6 +1317,11 @@ impl Reader<'_> {
         let outer = self.outer;
         let (kind, paragraph) = self.paragraph(node);
         self.outer = outer;
+        let language = marks(node, CODE_MARK)
+            .find_map(|name| name.split_once('_').and_then(|n| language_of(n.1)));
+        if let (Kind::Code, Some(language)) = (kind, language) {
+            self.out.blocks.push(Block::Language(language));
+        }
         // A caption that only says the text of the picture above it.
         let text = self.pictured.take();
         if paragraph.caption
@@ -1311,7 +1363,7 @@ impl Reader<'_> {
         let mut found = Contents {
             at: self.out.blocks.len(),
             // Level 1 of Word is level 2 of the format.
-            deepest: (levels.unwrap_or(2) + 1).clamp(2, 6),
+            deepest: levels.unwrap_or(2).saturating_add(1).clamp(2, 6),
             ..Contents::default()
         };
         self.in_contents = true;
@@ -1355,15 +1407,25 @@ impl Reader<'_> {
                 _ => None,
             })
             .collect();
+        // Where each heading text stands, so that a line does not look at all.
+        let mut places: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, heading) in headings.iter().enumerate() {
+            places.entry(seen_text(heading)).or_default().push(i);
+        }
         let mut next = 0;
         let mut kept = Vec::new();
         for line in std::mem::take(&mut self.lines) {
             let short = without_page(&line);
-            let at = headings[next..].iter().position(|h| same_line(&short, h));
+            let at = places.get(&seen_text(&short)).and_then(|at| {
+                // Headings of one text may link elsewhere. Look at a few.
+                let from = at.partition_point(|&i| i < next);
+                let mut near = at[from..].iter().take(100);
+                near.find(|&&i| same_links(&short, headings[i]))
+            });
             match at {
-                Some(at) => {
+                Some(&at) => {
                     found.listed.push(seen_text(&short));
-                    next += at + 1;
+                    next = at + 1;
                 }
                 None => kept.push(Block::Paragraph(Kind::Text, line)),
             }
