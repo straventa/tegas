@@ -468,3 +468,27 @@ fn export_says_where_a_character_is_that_the_pdf_fonts_do_not_have() {
     let html = tegas(&["export", "html", "a.tegas", "-o", "a.html"], &dir);
     assert_eq!(status(&html), 0);
 }
+
+#[test]
+fn profiles_shows_the_words_for_values() {
+    let dir = folder("profile-words");
+    let profile = r#"{"profile-format": 2, "rule-set": 1, "name": "goods", "version": "1.0",
+      "title": "Goods", "untagged-total": "error", "enums": {"state": ["good"]},
+      "words": {"id": {"state": {"good": "Baik"}}}, "rules": []}"#;
+    fs::write(dir.join("goods@1.0.json"), profile).unwrap();
+    let o = tegas(&["profiles", "goods", "--profile-dir", "."], &dir);
+    let said = String::from_utf8(o.stdout.clone()).expect("UTF-8");
+    assert_eq!(status(&o), 0, "{said}");
+    assert!(said.contains("state (id): good = Baik"), "{said}");
+    let json = [
+        "profiles",
+        "goods",
+        "--profile-dir",
+        ".",
+        "--format",
+        "json",
+    ];
+    let o = tegas(&json, &dir);
+    let said = String::from_utf8(o.stdout.clone()).expect("UTF-8");
+    assert!(said.contains("\"Baik\""), "{said}");
+}
