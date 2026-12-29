@@ -160,6 +160,10 @@ fn embed(pdf: Vec<u8>, sealed: &[u8]) -> Result<Vec<u8>, lopdf::Error> {
 }
 
 #[cfg(test)]
+#[path = "frozen_tests.rs"]
+mod frozen_tests;
+
+#[cfg(test)]
 mod tests {
     use tegas_seal::Renderer;
 

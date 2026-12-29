@@ -18,6 +18,9 @@ mod net;
 mod state;
 
 use std::process::ExitCode;
+// The made-up samples of the frozen test name these from the root.
+#[cfg(test)]
+use tegas_render::{Attachments, SignaturePage, Stamp};
 
 use clap::{Parser, Subcommand};
 
