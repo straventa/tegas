@@ -56,7 +56,8 @@ fn assert_same_source(file: &[u8]) {
 }
 
 const DOCUMENT: &str = "word/document.xml";
-const PAGE: &str = "<w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+const PAGE: &str =
+    "<w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
 
 fn page_numbers(shown: &str) -> Vec<u8> {
     let filled = PAGE.replace(
@@ -110,7 +111,12 @@ fn one_added_sentence_anywhere_is_a_difference() {
         .iter()
         .map(|(from, to)| changed(&word(), DOCUMENT, from, to))
         .collect();
-    files.push(changed(&word(), DOCUMENT, "</w:tc></w:tr></w:tbl><w:p>", &format!("{in_note}<w:p>")));
+    files.push(changed(
+        &word(),
+        DOCUMENT,
+        "</w:tc></w:tr></w:tbl><w:p>",
+        &format!("{in_note}<w:p>"),
+    ));
     files.push(page_numbers("2 Added sentence."));
     for (i, file) in files.iter().enumerate() {
         let import = import(file);
@@ -121,20 +127,30 @@ fn one_added_sentence_anywhere_is_a_difference() {
             ),
             other => panic!("{i}: {other:?}"),
         }
-        assert!(import.tegas.contains("Added sentence"), "{i}: {}", import.tegas);
+        assert!(
+            import.tegas.contains("Added sentence"),
+            "{i}: {}",
+            import.tegas
+        );
     }
 }
 
 #[test]
 fn a_heading_in_a_note_follows_the_note_and_is_a_difference() {
-    let heading = "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Moved</w:t></w:r></w:p>";
+    let heading =
+        "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Moved</w:t></w:r></w:p>";
     let file = changed(
         &word(),
         DOCUMENT,
         "<w:tblCaption w:val=\"tegas-note\"/>",
         "<w:tblCaption w:val=\"tegas-note\"/>",
     );
-    let file = changed(&file, DOCUMENT, "<w:t xml:space=\"preserve\">Two.</w:t></w:r></w:p>", &format!("<w:t xml:space=\"preserve\">Two.</w:t></w:r></w:p>{heading}"));
+    let file = changed(
+        &file,
+        DOCUMENT,
+        "<w:t xml:space=\"preserve\">Two.</w:t></w:r></w:p>",
+        &format!("<w:t xml:space=\"preserve\">Two.</w:t></w:r></w:p>{heading}"),
+    );
     let import = import(&file);
     assert!(matches!(import.source, EmbeddedSource::Differs { .. }));
     let moved = "> Two.\n\n## Moved\n\n> - Three\n";

@@ -100,61 +100,76 @@ fn runs(list: &[Run]) -> String {
     out
 }
 
-fn block_lines(block: &Block, images: &HashMap<String, String>, out: &mut Vec<String>, tables: &mut usize) {
-        match block {
-            Block::Paragraph(kind, content) => {
-                let kind = match kind {
-                    Kind::Title => "title".into(),
-                    Kind::Heading(n) => format!("heading {n}"),
-                    Kind::Text => "paragraph".into(),
-                    Kind::Bullet(l) => format!("bullet {}", l + 1),
-                    Kind::Number(l, n) => format!("list item {} number {n}", l + 1),
-                    Kind::Continue(l) => format!("list text {l}"),
-                    Kind::Code => "code".into(),
-                };
-                out.push(format!("{kind}: {}", runs(content)));
-            }
-            Block::Table { rows, .. } => {
-                *tables += 1;
-                for (r, row) in rows.iter().enumerate() {
-                    let cells: Vec<String> = row
-                        .iter()
-                        .map(|c| {
-                            let merged = if c.merged { "[merged]" } else { "" };
-                            format!("{merged}{}", runs(&c.runs))
-                        })
-                        .collect();
-                    out.push(format!(
-                        "table {tables}, row {}: {}",
-                        r + 1,
-                        cells.join(" | ")
-                    ));
-                }
-            }
-            Block::Image { alt, sha, .. } => {
-                let sha = images.get(sha).unwrap_or(sha);
-                out.push(format!("picture: {alt} (sha256 {sha})"));
-            }
-            // Only from Markdown, and a Markdown file holds no source.
-            Block::Code { .. } | Block::Picture { .. } => {}
-            Block::Note(blocks) => {
-                out.push("note".into());
-                for inner in blocks {
-                    let start = out.len();
-                    block_lines(inner, images, out, tables);
-                    for line in &mut out[start..] {
-                        line.insert_str(0, "in a note, ");
-                    }
-                }
-                out.push("end of note".into());
+fn block_lines(
+    block: &Block,
+    images: &HashMap<String, String>,
+    out: &mut Vec<String>,
+    tables: &mut usize,
+) {
+    match block {
+        Block::Paragraph(kind, content) => {
+            let kind = match kind {
+                Kind::Title => "title".into(),
+                Kind::Heading(n) => format!("heading {n}"),
+                Kind::Text => "paragraph".into(),
+                Kind::Bullet(l) => format!("bullet {}", l + 1),
+                Kind::Number(l, n) => format!("list item {} number {n}", l + 1),
+                Kind::Continue(l) => format!("list text {l}"),
+                Kind::Code => "code".into(),
+            };
+            out.push(format!("{kind}: {}", runs(content)));
+        }
+        Block::Table { rows, .. } => {
+            *tables += 1;
+            for (r, row) in rows.iter().enumerate() {
+                let cells: Vec<String> = row
+                    .iter()
+                    .map(|c| {
+                        let merged = if c.merged { "[merged]" } else { "" };
+                        format!("{merged}{}", runs(&c.runs))
+                    })
+                    .collect();
+                out.push(format!(
+                    "table {tables}, row {}: {}",
+                    r + 1,
+                    cells.join(" | ")
+                ));
             }
         }
+        Block::Image { alt, sha, .. } => {
+            let sha = images.get(sha).unwrap_or(sha);
+            out.push(format!("picture: {alt} (sha256 {sha})"));
+        }
+        // Only from Markdown, and a Markdown file holds no source.
+        Block::Code { .. } | Block::Picture { .. } => {}
+        Block::Note(blocks) => {
+            out.push("note".into());
+            for inner in blocks {
+                let start = out.len();
+                block_lines(inner, images, out, tables);
+                for line in &mut out[start..] {
+                    line.insert_str(0, "in a note, ");
+                }
+            }
+            out.push("end of note".into());
+        }
+    }
 }
 
 fn contents_lines(contents: &Contents, out: &mut Vec<String>) {
     out.push(format!("contents to level {}", contents.deepest));
-    out.extend(contents.title.iter().map(|t| format!("contents title: {t}")));
-    out.extend(contents.listed.iter().map(|l| format!("contents line: {l}")));
+    out.extend(
+        contents
+            .title
+            .iter()
+            .map(|t| format!("contents title: {t}")),
+    );
+    out.extend(
+        contents
+            .listed
+            .iter()
+            .map(|l| format!("contents line: {l}")),
+    );
 }
 
 fn docx_lines(read: &Docx, images: &HashMap<String, String>) -> Vec<String> {

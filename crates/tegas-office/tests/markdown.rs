@@ -870,5 +870,7 @@ fn quotes_become_notes_and_what_a_note_cannot_hold_follows_it() {
     ] {
         assert!(dropped.contains(wanted), "{wanted}: {dropped}");
     }
-    assert!(tegas_core::parse(import.tegas.as_bytes()).diagnostics.is_empty());
+    assert!(tegas_core::parse(import.tegas.as_bytes())
+        .diagnostics
+        .is_empty());
 }

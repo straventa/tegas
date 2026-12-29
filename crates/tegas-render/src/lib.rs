@@ -140,13 +140,15 @@ fn code_point(c: char) -> String {
 
 /// What to say about the characters that stopped an export, with their places
 /// in `source`; `None` for an error that is not about characters.
-pub fn character_problems(source: &[u8], error: &RenderError) -> Option<Vec<(Option<Pos>, String)>> {
+pub fn character_problems(
+    source: &[u8],
+    error: &RenderError,
+) -> Option<Vec<(Option<Pos>, String)>> {
     match error {
         RenderError::NoGlyph(missing) => Some(glyph_problems(source, missing)),
-        RenderError::LatexGlyph(c) => Some(vec![(
-            tegas_core::place_of(source, *c),
-            error.to_string(),
-        )]),
+        RenderError::LatexGlyph(c) => {
+            Some(vec![(tegas_core::place_of(source, *c), error.to_string())])
+        }
         _ => None,
     }
 }

@@ -264,8 +264,8 @@ fn export(request: &Request) -> Result<Json, String> {
             .map_err(|e| e.to_string())?
             .into_bytes(),
         (None, "latex") => {
-            let latex =
-                tegas_render::render_latex(&report, &look()?, &files).map_err(|e| why(&source, e))?;
+            let latex = tegas_render::render_latex(&report, &look()?, &files)
+                .map_err(|e| why(&source, e))?;
             beside = latex.files;
             warnings = latex.warnings;
             latex.tex.into_bytes()

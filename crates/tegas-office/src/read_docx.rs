@@ -967,8 +967,8 @@ impl Reader<'_> {
             _ => {
                 if let Some(field) = paragraph.field.pop() {
                     paragraph.skipping -= usize::from(field.skipped);
-                    let said = self.computed(&field.instruction)
-                        && !self.expected(&field.instruction);
+                    let said =
+                        self.computed(&field.instruction) && !self.expected(&field.instruction);
                     if !field.separated && said {
                         self.odd_field(&field.instruction);
                     }

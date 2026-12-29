@@ -825,14 +825,7 @@ fn write_blocks(draft: &mut Draft, blocks: Vec<Block>, lang: Option<&str>) {
                             .collect::<Vec<_>>(),
                     );
                 }
-                draft.table(
-                    &names,
-                    &shown,
-                    &rich,
-                    &[],
-                    &BTreeMap::new(),
-                    lang,
-                );
+                draft.table(&names, &shown, &rich, &[], &BTreeMap::new(), lang);
             }
         }
     }

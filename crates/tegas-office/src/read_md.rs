@@ -287,7 +287,10 @@ impl Read {
         let Some(quote) = self.quotes.pop() else {
             return;
         };
-        let inner = self.out.blocks.split_off(quote.start.min(self.out.blocks.len()));
+        let inner = self
+            .out
+            .blocks
+            .split_off(quote.start.min(self.out.blocks.len()));
         let in_list = !quote.lists.is_empty();
         self.lists = quote.lists;
         self.marker = quote.marker;
