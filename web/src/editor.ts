@@ -531,7 +531,9 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
       (error) => messages.replaceChildren(engineText(why(error))),
     );
   });
-  const attachAll = (files: File[]) =>
+  const attachAll = (files: File[]) => {
+    // Many large files take a while to read. The old counts are not true then.
+    summary.textContent = t("working");
     void Promise.all(
       files.map(async (f) => {
         state.files.set(f.name, new Uint8Array(await f.arrayBuffer()));
@@ -542,8 +544,12 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
         place(tegas);
         draw(tegas, "attach");
       },
-      (error) => messages.replaceChildren(engineText(why(error))),
+      (error) => {
+        check();
+        messages.replaceChildren(engineText(why(error)));
+      },
     );
+  };
   const attach = fileInput("", attachAll, true);
   attach.disabled = state.readOnly;
   // Under the line of controls, so that a long list of names moves none of them.

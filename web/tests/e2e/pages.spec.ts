@@ -500,6 +500,27 @@ test("an own profile can be dropped on the editor", async ({ page }) => {
   await expect(source(page)).toHaveValue(OWN_DOC);
 });
 
+test("while attached files are read, the page says so in place of the old problems", async ({ page }) => {
+  await ownDocument(page);
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    const held = new Promise<void>((done) => addEventListener("read-now", () => done(), { once: true }));
+    File.prototype.arrayBuffer = async function () {
+      await held;
+      if (this.name === "broken.png") throw new Error("not readable");
+      return read.call(this);
+    };
+  });
+  const status = page.getByRole("status").first();
+  await page.getByLabel("Attach files").setInputFiles({ name: "broken.png", mimeType: "image/png", buffer: Buffer.from("x") });
+  await expect(status).toHaveText("Working…");
+  await page.evaluate(() => dispatchEvent(new Event("read-now")));
+  await expect(status).toContainText(ADD);
+  await expect(page.getByText("not readable")).toBeVisible();
+  await page.getByLabel("Attach files").setInputFiles(OWN);
+  await expect(status).toHaveText("No problems found.");
+});
+
 test("a broken profile and a changed released one are said in the words of the engine", async ({ page }) => {
   await ownDocument(page);
   const attach = (name: string) => page.getByLabel("Attach files").setInputFiles({ name, mimeType: "application/json", buffer: Buffer.from("{") });
@@ -517,6 +538,8 @@ test("a character that LaTeX lacks is named with its line and column", async ({ 
   await setText(page, "---\nformat: 1\nprofile: record@1.0\ntitle: T\nlang: en\ndate: 2026-12-07\nowner: Ana\nstatus: accepted\n---\n\n## Context\n\nA \u{1f600}\n\n## Decision\n\nB.\n\n## Consequences\n\nC.\n");
   await expect(page.getByRole("status").first()).toContainText("No problems found.");
   await page.getByRole("tab", { name: "Export" }).click();
+  // The check of the new text draws the panel again, so wait for it.
+  await expect(page.getByRole("option", { name: "Whole document: T", exact: true })).toBeAttached();
   await page.getByLabel("Format").selectOption("latex");
   await page.getByRole("button", { name: "Export", exact: true }).click();
   await expect(page.getByRole("tabpanel").getByRole("alert")).toContainText("line 13, column 3");
