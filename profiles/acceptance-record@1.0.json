@@ -1,0 +1,79 @@
+{
+  "profile-format": 2,
+  "rule-set": 1,
+  "name": "acceptance-record",
+  "version": "1.0",
+  "title": "Acceptance record",
+  "untagged-total": "error",
+  "fields": {
+    "number": "text",
+    "client": "text",
+    "vendor": "text",
+    "project": "text",
+    "phase": "text",
+    "agreement": "text",
+    "date": "date",
+    "place": "text"
+  },
+  "enums": {
+    "party-role": ["accepts", "delivers", "witness"]
+  },
+  "columns": {
+    "parties": {"organisation": "text", "role": "enum:party-role"},
+    "signers": {"organisation": "text", "name": "text", "position": "text", "signature": "handwritten", "date": "handwritten"}
+  },
+  "labels": {
+    "en": {
+      "profile": "Document type",
+      "number": "Number",
+      "client": "Client",
+      "vendor": "Vendor",
+      "project": "Project",
+      "phase": "Phase",
+      "agreement": "Agreement",
+      "date": "Date",
+      "place": "Place"
+    },
+    "id": {
+      "profile": "Jenis dokumen",
+      "number": "Nomor",
+      "client": "Klien",
+      "vendor": "Pelaksana",
+      "project": "Proyek",
+      "phase": "Tahap",
+      "agreement": "Perjanjian",
+      "date": "Tanggal",
+      "place": "Tempat"
+    }
+  },
+  "titles": {
+    "en": "Acceptance record",
+    "id": "Berita acara penerimaan"
+  },
+  "words": {
+    "en": {
+      "party-role": {"accepts": "Accepts", "delivers": "Delivers", "witness": "Witness"}
+    },
+    "id": {
+      "party-role": {"accepts": "Menerima", "delivers": "Menyerahkan", "witness": "Saksi"}
+    }
+  },
+  "rules": [
+    {"kind": "required", "field": "number"},
+    {"kind": "required", "field": "client"},
+    {"kind": "required", "field": "vendor"},
+    {"kind": "required", "field": "project"},
+    {"kind": "required", "field": "phase"},
+    {"kind": "required", "field": "agreement"},
+    {"kind": "required", "section": "parties"},
+    {"kind": "required", "section": "parties", "column": "organisation"},
+    {"kind": "required", "section": "parties", "column": "role"},
+    {"kind": "min-count", "section": "parties", "min": 2},
+    {"kind": "unique", "section": "parties", "column": "organisation"},
+    {"kind": "required", "section": "statement"},
+    {"kind": "required", "section": "signers"},
+    {"kind": "required", "section": "signers", "column": "organisation"},
+    {"kind": "required", "section": "signers", "column": "signature"},
+    {"kind": "min-count", "section": "signers", "min": 2}
+  ]
+}

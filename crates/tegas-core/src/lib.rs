@@ -52,6 +52,7 @@ macro_rules! builtin {
 }
 
 builtin!(
+    "acceptance-record@1.0",
     "api@1.0",
     "change-request@1.0",
     "config@1.0",
@@ -59,6 +60,7 @@ builtin!(
     "deliverable@1.0",
     "expense-claim@1.0",
     "handover@1.0",
+    "handover@1.1",
     "incident-review@1.0",
     "invoice@1.0",
     "minutes@1.0",
@@ -69,6 +71,7 @@ builtin!(
     "sprint@1.0",
     "statement-of-work@1.0",
     "uat@1.0",
+    "uat@1.1",
     "user-guide@1.0"
 );
 

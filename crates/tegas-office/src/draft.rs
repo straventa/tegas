@@ -839,7 +839,7 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource, profile: &str) -> Im
     if let Some(contents) = &read.contents {
         let line = ("contents".to_string(), contents.deepest.to_string());
         draft.drop_note(format!(
-            "The contents list became `contents: {}` in the front matter",
+            "Contents list: it became `contents: {}` in the front matter",
             line.1
         ));
         fields.push(line);

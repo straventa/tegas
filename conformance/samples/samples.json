@@ -36,5 +36,12 @@
   {"file": "payment-receipt-en.tegas", "profile": "payment-receipt@1.0", "language": "en"},
   {"file": "payment-receipt-id.tegas", "profile": "payment-receipt@1.0", "language": "id"},
   {"file": "expense-claim-perjalanan-id.tegas", "profile": "expense-claim@1.0", "language": "id", "attachments": ["tiket-kereta.pdf", "nota-hotel.pdf", "nota-makan.pdf", "bukti-uang-muka.pdf"]},
-  {"file": "incident-review-checkout-en.tegas", "profile": "incident-review@1.0", "language": "en"}
+  {"file": "incident-review-checkout-en.tegas", "profile": "incident-review@1.0", "language": "en"},
+  {"file": "uat-booking-en.tegas", "profile": "uat@1.1", "language": "en", "attachments": ["login.png", "pay-card.png"]},
+  {"file": "uat-gudang-id.tegas", "profile": "uat@1.1", "language": "id", "attachments": ["scan-in.png", "scan-out.png"]},
+  {"file": "handover-signed-en.tegas", "profile": "handover@1.1", "language": "en"},
+  {"file": "handover-signed-id.tegas", "profile": "handover@1.1", "language": "id"},
+  {"file": "acceptance-booking-en.tegas", "profile": "acceptance-record@1.0", "language": "en"},
+  {"file": "berita-acara-penerimaan-id.tegas", "profile": "acceptance-record@1.0", "language": "id"},
+  {"file": "user-guide-booking-en.tegas", "profile": "user-guide@1.0", "language": "en"}
 ]

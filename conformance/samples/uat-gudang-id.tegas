@@ -1,0 +1,38 @@
+---
+format: 1
+profile: uat@1.1
+title: Uji penerimaan aplikasi gudang
+lang: id
+client: PT Contoh Niaga
+vendor: PT Sampel Digital
+project: Aplikasi gudang
+version: 2.1
+date: 2026-11-24
+---
+
+## Ringkasan {#summary}
+
+Lima skenario direncanakan. Dua lulus, satu lulus dengan catatan, satu terhambat, dan satu tidak dijalankan.
+
+## Hasil pengujian {#results}
+
+| No {id #id} | Skenario {#scenario}   | Harapan {#expected} | Kenyataan {#actual}     | Hasil {enum:result #result} | Jenis bukti {enum:proof optional #proof} | Bukti {evidence list optional #evidence} | Catatan {#note}                             |
+|-------------|------------------------|---------------------|-------------------------|-----------------------------|------------------------------------------|------------------------------------------|---------------------------------------------|
+| G-01        | Pindai barang masuk    | Stok bertambah      | Stok bertambah          | pass                        | file                                     | scan-in.png                              |                                             |
+| G-02        | Pindai barang keluar   | Stok berkurang      | Stok berkurang          | pass                        | file                                     | scan-out.png                             |                                             |
+| G-03        | Hitung ulang stok      | Selisih ditampilkan | Selisih ditampilkan     | pass-with-note              | written                                  |                                          | Tampilan selisih memerlukan beberapa detik. |
+| G-04        | Cetak label            | Label tercetak      | Pencetak belum tersedia | blocked                     |                                          |                                          | Menunggu pencetak dari klien.               |
+| G-05        | Ekspor laporan bulanan | Berkas terunduh     | Belum diuji             | not-run                     |                                          |                                          | Data satu bulan belum lengkap.              |
+
+## Temuan {#defects}
+
+| No {id #id} | Skenario {ref #test} | Tingkat {enum:severity #severity} | Status {enum:defect-status #status} | Uraian                   |
+|-------------|----------------------|-----------------------------------|-------------------------------------|--------------------------|
+| T-1         | G-03                 | low                               | open                                | Tampilan selisih lambat. |
+
+## Penandatangan {#signers}
+
+| Nama {text #name} | Organisasi {text #organisation} | Surel {email optional #email} | Tanda tangan {handwritten #signature} |
+|-------------------|---------------------------------|-------------------------------|---------------------------------------|
+| Sari Contoh       | PT Contoh Niaga                 | sari@niaga.example            |                                       |
+| Dewi Contoh       | PT Sampel Digital               |                               |                                       |

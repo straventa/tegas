@@ -1,0 +1,33 @@
+---
+format: 1
+profile: acceptance-record@1.0
+title: Berita Acara Penerimaan Tahap 2
+lang: id
+number: BAP/2026/11/004
+client: PT Contoh Niaga
+vendor: PT Sampel Digital
+project: Aplikasi gudang
+phase: Tahap 2, pencatatan stok
+agreement: Perjanjian SPK/2026/031
+place: Bandung
+---
+
+## Para pihak {#parties}
+
+| Organisasi {text #organisation} | Peran {enum:party-role #role} |
+|---------------------------------|-------------------------------|
+| PT Contoh Niaga                 | accepts                       |
+| PT Sampel Digital               | delivers                      |
+| CV Contoh Konsultan             | witness                       |
+
+## Pernyataan {#statement}
+
+Dengan ini PT Contoh Niaga menerima hasil pekerjaan Tahap 2 yang diserahkan oleh PT Sampel Digital sesuai dengan Perjanjian tersebut di atas. Penyerahan ini disaksikan oleh CV Contoh Konsultan.
+
+## Penandatangan {#signers}
+
+| Organisasi {text #organisation} | Nama {text optional #name} | Jabatan {text optional #position} | Tanda tangan {handwritten #signature} | Tanggal {handwritten #date} |
+|---------------------------------|----------------------------|-----------------------------------|---------------------------------------|-----------------------------|
+| PT Contoh Niaga                 |                            |                                   |                                       |                             |
+| PT Sampel Digital               | Dewi Contoh                | Direktur                          |                                       |                             |
+| CV Contoh Konsultan             | Hadi Contoh                | Konsultan                         |                                       |                             |

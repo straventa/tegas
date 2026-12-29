@@ -1,0 +1,28 @@
+---
+format: 1
+profile: handover@1.1
+title: Test
+number: 1
+date: 2026-11-20
+place: Exampleton
+from: Sample Vendor
+to: Example Client
+reference: PO-1
+---
+
+## Items
+
+| ID {id} | Item | Ordered {count} | Delivered {count} | Unit | Condition {enum:condition} |
+|---------|------|-----------------|-------------------|------|----------------------------|
+| I-1     | Desk | 1               | 1                 | unit | good                       |
+
+## Statement
+
+The desk is handed over.
+
+## Signers
+
+| Name {text} | Organisation {text} | Role {enum:signer-role} | Signature {handwritten} |
+|-------------|---------------------|-------------------------|-------------------------|
+| Rina Sample | Sample Vendor       | handed-over-by          |                         |
+| Budi Sample | Example Client      | received-by             |                         |

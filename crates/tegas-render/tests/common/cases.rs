@@ -97,6 +97,13 @@ pub const SAMPLES: &[(&str, &str, &[&str])] = &[
         ]
     ),
     sample!("incident-review-checkout-en", []),
+    sample!("uat-booking-en", ["login.png", "pay-card.png"]),
+    sample!("uat-gudang-id", ["scan-in.png", "scan-out.png"]),
+    sample!("handover-signed-en", []),
+    sample!("handover-signed-id", []),
+    sample!("acceptance-booking-en", []),
+    sample!("berita-acara-penerimaan-id", []),
+    sample!("user-guide-booking-en", []),
 ];
 
 /// Every construct of the subset, one on each line. The Word tests read the

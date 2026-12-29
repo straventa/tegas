@@ -1,0 +1,38 @@
+---
+format: 1
+profile: uat@1.1
+title: Room booking acceptance test
+lang: en
+client: Example Studio
+vendor: Sample Software Ltd
+project: Room booking
+version: 1.4
+date: 2026-11-20
+---
+
+## Summary
+
+Five cases were planned. Two passed, one passed with a note, one is blocked and one was not executed.
+
+## Results {#results}
+
+| ID {id} | Scenario          | Expected               | Actual                              | Result {enum:result} | Proof {enum:proof optional} | Evidence {evidence list optional} | Note                                     |
+|---------|-------------------|------------------------|-------------------------------------|----------------------|-----------------------------|-----------------------------------|------------------------------------------|
+| T-01    | Sign in           | The calendar opens     | The calendar opened                 | pass                 | file                        | login.png                         |                                          |
+| T-02    | Pay by card       | A receipt is shown     | A receipt was shown                 | pass                 | file                        | pay-card.png                      |                                          |
+| T-03    | Cancel a booking  | The room is free again | The room was free after one minute  | pass-with-note       | written                     |                                   | The calendar needs one minute to update. |
+| T-04    | Refund            | The money is returned  | The bank test system did not answer | blocked              |                             |                                   | Waiting for the bank.                    |
+| T-05    | Print a door sign | The sign is printed    | Not tried                           | not-run              |                             |                                   | No printer in the test room.             |
+
+## Defects {#defects}
+
+| ID {id} | Test {ref} | Severity {enum:severity} | Status {enum:defect-status} | Description                |
+|---------|------------|--------------------------|-----------------------------|----------------------------|
+| D-1     | T-03       | low                      | open                        | The calendar updates late. |
+
+## Signers
+
+| Name {text} | Organisation {text} | Email {email optional} | Signature {handwritten} |
+|-------------|---------------------|------------------------|-------------------------|
+| Rina Sample | Example Studio      | rina@studio.example    |                         |
+| Budi Sample | Sample Software Ltd |                        |                         |

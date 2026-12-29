@@ -1,0 +1,30 @@
+---
+format: 1
+profile: acceptance-record@1.0
+title: Acceptance of phase 1
+lang: en
+number: AR/2026/007
+client: Example Studio
+vendor: Sample Software Ltd
+project: Room booking
+phase: Phase 1, online booking
+agreement: Agreement EX/2026/014
+---
+
+## Parties
+
+| Organisation {text} | Role {enum:party-role} |
+|---------------------|------------------------|
+| Example Studio      | accepts                |
+| Sample Software Ltd | delivers               |
+
+## Statement
+
+Example Studio accepts phase 1 of the room booking system. Sample Software Ltd has delivered it as described in the agreement. Open points are listed in the test report and remain to be done.
+
+## Signers
+
+| Organisation {text} | Name {text optional} | Position {text optional} | Signature {handwritten} | Date {handwritten} |
+|---------------------|----------------------|--------------------------|-------------------------|--------------------|
+| Example Studio      |                      |                          |                         |                    |
+| Sample Software Ltd | Budi Sample          | Director                 |                         |                    |

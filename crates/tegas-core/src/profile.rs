@@ -921,6 +921,23 @@ mod tests {
     }
 
     #[test]
+    fn released_format_2_profiles_have_english_and_indonesian_words() {
+        for (id, bytes) in crate::BUILTIN_PROFILES {
+            let profile = Profile::parse(id, bytes).unwrap();
+            if profile.titles.is_empty() {
+                continue;
+            }
+            for tag in ["en", "id"] {
+                assert!(profile.titles.contains_key(tag), "{id} {tag}");
+                for list in profile.enums.keys() {
+                    let words = profile.words.get(tag).and_then(|w| w.get(list));
+                    assert!(words.is_some(), "{id} {tag} {list}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn words_and_titles() {
         let two = |words: &str| {
             parsed(&format!(

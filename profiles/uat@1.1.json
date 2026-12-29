@@ -1,0 +1,91 @@
+{
+  "profile-format": 2,
+  "rule-set": 1,
+  "name": "uat",
+  "version": "1.1",
+  "title": "User acceptance test report",
+  "untagged-total": "error",
+  "fields": {
+    "client": "text",
+    "vendor": "text",
+    "project": "text",
+    "version": "version",
+    "date": "date",
+    "period": "period"
+  },
+  "enums": {
+    "result": ["pass", "pass-with-note", "fail", "blocked", "not-run"],
+    "proof": ["file", "written"],
+    "severity": ["critical", "high", "medium", "low"],
+    "defect-status": ["open", "fixed", "closed", "deferred"]
+  },
+  "columns": {
+    "results": {"id": "id", "result": "enum:result", "proof": "enum:proof", "evidence": "evidence list"},
+    "defects": {"id": "id", "test": "ref", "severity": "enum:severity", "status": "enum:defect-status"},
+    "signers": {"name": "text", "organisation": "text", "email": "email", "signature": "handwritten"}
+  },
+  "labels": {
+    "en": {
+      "profile": "Document type",
+      "client": "Client",
+      "vendor": "Vendor",
+      "project": "Project",
+      "version": "Version",
+      "date": "Date",
+      "period": "Period"
+    },
+    "id": {
+      "profile": "Jenis dokumen",
+      "client": "Klien",
+      "vendor": "Pelaksana",
+      "project": "Proyek",
+      "version": "Versi",
+      "date": "Tanggal",
+      "period": "Periode"
+    }
+  },
+  "titles": {
+    "en": "User acceptance test report",
+    "id": "Laporan uji penerimaan pengguna"
+  },
+  "words": {
+    "en": {
+      "result": {"pass": "Pass", "pass-with-note": "Pass with note", "fail": "Fail", "blocked": "Blocked", "not-run": "Not executed"},
+      "proof": {"file": "File", "written": "Written record"},
+      "severity": {"critical": "Critical", "high": "High", "medium": "Medium", "low": "Low"},
+      "defect-status": {"open": "Open", "fixed": "Fixed", "closed": "Closed", "deferred": "Deferred"}
+    },
+    "id": {
+      "result": {"pass": "Lulus", "pass-with-note": "Lulus dengan catatan", "fail": "Gagal", "blocked": "Terhambat", "not-run": "Tidak dijalankan"},
+      "proof": {"file": "Berkas", "written": "Catatan tertulis"},
+      "severity": {"critical": "Kritis", "high": "Tinggi", "medium": "Sedang", "low": "Rendah"},
+      "defect-status": {"open": "Terbuka", "fixed": "Diperbaiki", "closed": "Ditutup", "deferred": "Ditangguhkan"}
+    }
+  },
+  "rules": [
+    {"kind": "required", "field": "client"},
+    {"kind": "required", "field": "project"},
+    {"kind": "required", "field": "version"},
+    {"kind": "required", "field": "date"},
+    {"kind": "required", "section": "summary"},
+    {"kind": "required", "section": "results"},
+    {"kind": "required", "section": "results", "column": "id"},
+    {"kind": "required", "section": "results", "column": "scenario"},
+    {"kind": "required", "section": "results", "column": "expected"},
+    {"kind": "required", "section": "results", "column": "actual"},
+    {"kind": "required", "section": "results", "column": "result"},
+    {"kind": "min-count", "section": "results", "min": 1},
+    {"kind": "required-when", "section": "results", "column": "note", "when": {"column": "result", "in": ["pass-with-note", "blocked", "not-run"]}},
+    {"kind": "required-when", "section": "results", "column": "proof", "when": {"column": "result", "in": ["pass", "pass-with-note"]}},
+    {"kind": "required-when", "section": "results", "column": "evidence", "when": {"column": "proof", "in": ["file"]}},
+    {"kind": "required", "section": "defects", "column": "id"},
+    {"kind": "required", "section": "defects", "column": "test"},
+    {"kind": "required", "section": "defects", "column": "severity"},
+    {"kind": "required", "section": "defects", "column": "status"},
+    {"kind": "required", "section": "signers"},
+    {"kind": "required", "section": "signers", "column": "name"},
+    {"kind": "required", "section": "signers", "column": "organisation"},
+    {"kind": "min-count", "section": "signers", "min": 1},
+    {"kind": "unique", "section": "signers", "column": "email"}
+  ]
+}

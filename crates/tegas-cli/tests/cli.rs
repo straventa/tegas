@@ -304,7 +304,6 @@ fn a_wide_formula_is_said_at_latex_export() {
 /// language, and each starter checks clean once the files it names are there.
 #[test]
 fn new_writes_the_samples() {
-    let dir = folder("new");
     let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/samples");
     let list = fs::read_to_string(samples.join("samples.json")).unwrap();
     let Json::Array(list) = json::parse(&list, 8).expect("JSON") else {
@@ -317,6 +316,8 @@ fn new_writes_the_samples() {
         if !seen.insert((id, lang)) {
             continue;
         }
+        // Its own folder, as samples may name the same files.
+        let dir = folder(&format!("new-{id}-{lang}"));
         let o = tegas(&["new", id, "--lang", lang], &dir);
         assert_eq!(status(&o), 0, "{id} {lang}");
         let sample = fs::read_to_string(samples.join(text("file"))).unwrap();
@@ -367,7 +368,10 @@ fn new_files_and_refusals() {
         let unknown = tegas(&["new", name], &dir);
         assert_eq!(status(&unknown), 2);
         let told = String::from_utf8_lossy(&unknown.stderr).into_owned();
-        assert!(told.contains("The types are: api, "), "{told}");
+        assert!(
+            told.contains("The types are: acceptance-record, api, "),
+            "{told}"
+        );
     }
 }
 
