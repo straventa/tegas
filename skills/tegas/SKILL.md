@@ -1,6 +1,6 @@
 ---
 name: tegas
-description: Write or fix a Tegas document (.tegas), a strict Markdown-like format with typed values, checked totals and profiles. Use when asked for a .tegas file, or for a test (UAT) report, handover, contract, sprint report, meeting minutes, quotation or invoice in Tegas, or to fix errors from `tegas check`. Explains how to write facts that are missing, vague or contradicting without guessing.
+description: Write or fix a Tegas document (.tegas), a strict Markdown-like format with typed values, checked totals and profiles. Use when asked for a .tegas file, or for a test (UAT) report, handover, acceptance record (Berita Acara), contract, sprint report, meeting minutes, quotation or invoice in Tegas, or to fix errors from `tegas check`. Explains how to write facts that are missing, vague or contradicting without guessing.
 license: Apache-2.0
 ---
 
@@ -84,15 +84,17 @@ The client accepts a deliverable when it is on the live site.
 
 - The file starts with `---`, then `format: 1`, `profile` and `title`, then the other facts of the profile, then `---`. The values have no quotes.
 - Sections are `##` headings. Do not write a `#` title: the title is in the front matter.
-- Not allowed: HTML, block quotes, horizontal lines, task lists. Every table line starts and ends with `|`.
+- Not allowed: HTML, horizontal lines, task lists. Every table line starts and ends with `|`.
+- Lines that start with `>` make a note, a box of text that stands out. It holds paragraphs, block formulas, lists and images, and no heading, table or code. Write its kind in the text, such as `> **Warning.** Back up first.`
+- `contents: 3` in the front matter lists the headings of levels 2 to 3 before the text.
 - Write `\[`, `\]`, `\{`, `\}`, `\*` and `` \` `` to get these characters as plain text.
 
 ## 3. Profiles: what each kind of document needs
 
 The profile says which facts, sections and columns are needed. Do not work from memory.
 
-- `tegas profiles` lists the profiles, such as `uat@1.0`, `deliverable@1.0`, `contract@1.0`, `sprint@1.0`, `minutes@1.0`, `quotation@1.0` and `invoice@1.0`.
-- In the Tegas repository, `conformance/samples/` has right documents to copy the shape from (`uat-*`, `contract-*`, `quotation-*` and more), and `profiles/NAME@1.0.json` lists what one profile needs.
+- `tegas profiles` lists the profiles, such as `uat@1.0`, `deliverable@1.0`, `contract@1.0`, `sprint@1.0`, `minutes@1.0`, `quotation@1.0` and `invoice@1.0`. Use the highest version unless the user names one: `uat@1.1`, `handover@1.1` and `acceptance-record@1.0` show their values in English or Indonesian, and have places to sign by pen.
+- In the Tegas repository, `conformance/samples/` has right documents to copy the shape from (`uat-*`, `contract-*`, `quotation-*` and more), and `profiles/NAME@VERSION.json` lists what one profile needs.
 - Or write the front matter and your sections, and run the check: it names every needed part that is not there.
 
 Sections and columns are found by their **id**, not by their words. In English, `## Summary` has the id `summary` and a column `Unit price` has the id `unit-price`. In another language, write the id yourself: `#summary` in braces.
@@ -165,11 +167,14 @@ Give a column a type in its header, `Due {date}`, or a value in the text, `[IDR 
 - Money decimals are written only when they are not zero.
 - In the text you may write amounts and dates as normal words.
 - A column of yes or no, such as `present` in the minutes, is `{bool}` with `true` or `false`.
-- A column of words from a list is `{enum:LIST}`, and the words are English in every language. The common lists are `result`, `severity` and `defect-status` (UAT), `delivery-status`, `item-status` (sprint), `action-status` (minutes), `line-kind` (quotation, invoice) and `signer-role` (signers, where the profile has roles). To find the words of a list, write `?` in one of its cells and run the check: the message says `Use one of:` and the words.
+- A column of words from a list is `{enum:LIST}`, and the words are English in every language. The common lists are `result`, `severity` and `defect-status` (UAT), `delivery-status`, `item-status` (sprint), `action-status` (minutes), `line-kind` (quotation, invoice) and `signer-role` (signers, where the profile has roles). `uat@1.1` adds `proof`, and the result `pass-with-note`. `acceptance-record@1.0` has `party-role`. To find the words of a list, write `?` in one of its cells and run the check: the message says `Use one of:` and the words.
 - For a front matter key with a list, such as `status` or `payment-method`, write `?` as the value and run the check: the message names the words.
 - `optional` lets a cell be empty: `{date optional}`. If the profile needs the value anyway, the checker still says so, and that is right. `list` puts several values in one cell, with commas.
 - A file that proves a row goes in an `{evidence list}` column by its name, as in the source.
 - `ref` points at an `id` that exists: `[BUG-01]{ref}`. Each id is used once.
+
+- A `{handwritten}` column is a place to fill with a pen after printing. Leave every cell blank. Never write a name, a mark or a date in it.
+- In `uat@1.1`, a `pass` or `pass-with-note` needs `proof`: `file` with a file in `evidence`, or `written` when the text in `actual` is all the evidence. Never choose `written` to avoid a missing file that the source speaks of.
 
 ## 5. Totals
 
