@@ -356,7 +356,7 @@ impl Writer<'_> {
                     block.span.start.line,
                     language_mark(language)
                 );
-                if !language.is_empty() && name.len() <= 40 {
+                if name.len() <= 40 {
                     self.mark = Some(bookmark(block.span.start.line, &name));
                 }
                 for line in text.strip_suffix('\n').unwrap_or(text).split('\n') {

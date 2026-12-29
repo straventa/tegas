@@ -196,7 +196,8 @@ fn a_table_of_one_cell_is_not_a_note() {
 #[test]
 fn a_code_block_keeps_its_language() {
     let source = "---\nformat: 1\nprofile: blank@1.0\ntitle: A\nlang: en\n---\n\n## Data\n\n\
-        ```csv\na,b\n1,2\n```\n\n```c++\nint x;\n```\n\nText.\n\n```\nplain\n```\n";
+        ```csv\na,b\n1,2\n```\n\n```c++\nint x;\n```\n\n```\nplain\n```\n\n\
+        ```\nother\n```\n";
     let blank =
         |_: &str| Some(include_bytes!("../../../conformance/profiles/blank@1.0.json").to_vec());
     let options = ExportOptions {
@@ -209,7 +210,17 @@ fn a_code_block_keeps_its_language() {
         "```csv\na,b\n1,2\n```",
         "```c++\nint x;\n```",
         "```\nplain\n```",
+        "```\nother\n```",
     ] {
         assert!(draft.contains(block), "{block}\n{draft}");
     }
+
+    // A quote that somebody adds in Word directly above each line of code.
+    let style = "<w:style w:type=\"paragraph\" w:styleId=\"Q\"><w:name w:val=\"Quote\"/></w:style></w:styles>";
+    let file = changed(&file, "word/styles.xml", "</w:styles>", style);
+    let code = "<w:p><w:pPr><w:pStyle w:val=\"TegasCode\"/>";
+    let quote = "<w:p><w:pPr><w:pStyle w:val=\"Q\"/></w:pPr><w:r><w:t>Said.</w:t></w:r></w:p>";
+    let file = changed(&file, DOCUMENT, code, &format!("{quote}{code}"));
+    let draft = import_docx(&file, &ImportOptions::default()).unwrap().tegas;
+    assert!(draft.contains("> Said.\n\n```csv\na,b\n```"), "{draft}");
 }

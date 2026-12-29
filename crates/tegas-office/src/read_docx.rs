@@ -672,7 +672,7 @@ fn seen_text(runs: &[Run]) -> String {
 }
 
 /// The names of the bookmarks that export writes in the first paragraph of a
-/// note and of a code block with a language. LibreOffice keeps a bookmark, and
+/// note and of a code block. LibreOffice keeps a bookmark, and
 /// drops the caption of a table.
 pub(crate) const NOTE_MARK: &str = "_TegasNote";
 pub(crate) const CODE_MARK: &str = "_TegasCode";
@@ -708,18 +708,23 @@ fn language_of(mark: &str) -> Option<String> {
         out.push_str(&part[2..]);
     }
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_+#.".contains(c);
-    (!out.is_empty() && out.chars().all(plain)).then_some(out)
+    out.chars().all(plain).then_some(out)
 }
 
 /// Whether a line of the contents list that says what a heading says may stand
 /// for it. It may link to the heading, and to nothing that the heading does not
 /// link to.
 fn same_links(line: &[Run], heading: &[Run]) -> bool {
-    !line
+    let mut outside = line
         .iter()
         .filter_map(|r| r.link.as_ref())
         .filter(|l| !l.starts_with('#'))
-        .any(|l| !heading.iter().any(|h| h.link.as_ref() == Some(l)))
+        .peekable();
+    if outside.peek().is_none() {
+        return true;
+    }
+    let known: HashSet<_> = heading.iter().filter_map(|h| h.link.as_ref()).collect();
+    outside.all(|l| known.contains(l))
 }
 
 /// A field that only shows a page number. A switch could make it show words.
@@ -1319,9 +1324,6 @@ impl Reader<'_> {
         self.outer = outer;
         let language = marks(node, CODE_MARK)
             .find_map(|name| name.split_once('_').and_then(|n| language_of(n.1)));
-        if let (Kind::Code, Some(language)) = (kind, language) {
-            self.out.blocks.push(Block::Language(language));
-        }
         // A caption that only says the text of the picture above it.
         let text = self.pictured.take();
         if paragraph.caption
@@ -1334,6 +1336,9 @@ impl Reader<'_> {
         let quoted = paragraph.quote && !self.in_note;
         if !quoted {
             self.end_quote();
+            if let (Kind::Code, Some(language)) = (kind, language) {
+                self.out.blocks.push(Block::Language(language));
+            }
         }
         let mut blocks = Vec::new();
         if !paragraph.runs.is_empty() || kind == Kind::Code {
