@@ -9,7 +9,7 @@ import engineWasm from "./wasm/engine/engine_bg.wasm.gzip?url";
 export type Tegas = typeof Core;
 
 /** The compressed size of the engine that a phone downloads. */
-export const ENGINE_MB = "7–9";
+export const ENGINE_MB = "10";
 
 let small: Promise<Tegas> | undefined;
 let large: Promise<Tegas> | undefined;
