@@ -229,7 +229,8 @@ impl Profile {
                 Some(a) => ty == TypeName::Enum && enums.contains_key(a),
                 None => ty != TypeName::Enum,
             };
-            (allowed && argument_fits)
+            // Nobody writes a list with a pen into a box.
+            (allowed && argument_fits && !(list && ty == TypeName::Handwritten))
                 .then(|| ((name.to_string(), argument.map(String::from)), list))
         };
         let mut fields = HashMap::new();
@@ -903,6 +904,20 @@ fn required_column(at: Pos, table: &Table, column: &str, when: Option<&When>, si
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_for_a_pen_cannot_be_a_list() {
+        let made = |ty: &str| {
+            let text = format!(
+                "{{\"profile-format\":2,\"rule-set\":1,\"name\":\"own\",\"version\":\"1.0\",\
+                 \"title\":\"Own\",\"untagged-total\":\"error\",\
+                 \"columns\":{{\"signers\":{{\"signature\":\"{ty}\"}}}},\"rules\":[]}}"
+            );
+            Profile::parse("own@1.0", text.as_bytes()).map(drop)
+        };
+        assert!(made("handwritten").is_ok());
+        assert!(made("handwritten list").is_err());
+    }
 
     #[test]
     fn a_name_that_is_new_may_have_other_bytes_in_an_older_file() {
