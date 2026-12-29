@@ -459,6 +459,12 @@ fn export_says_where_a_character_is_that_the_pdf_fonts_do_not_have() {
     let wanted = format!("a.tegas:{line}:10: The PDF fonts do not have the character U+4E2D.");
     assert!(said.contains(&wanted), "{wanted}\n{said}");
     assert!(!dir.join("a.pdf").exists());
+    let o = tegas(&["export", "latex", "a.tegas", "-o", "a.tex"], &dir);
+    let said = String::from_utf8(o.stderr.clone()).expect("UTF-8");
+    assert_eq!(status(&o), 2, "{said}");
+    let wanted = format!("a.tegas:{line}:10: The LaTeX export cannot show");
+    assert!(said.contains(&wanted), "{wanted}\n{said}");
+    assert!(!dir.join("a.tex").exists());
     let html = tegas(&["export", "html", "a.tegas", "-o", "a.html"], &dir);
     assert_eq!(status(&html), 0);
 }

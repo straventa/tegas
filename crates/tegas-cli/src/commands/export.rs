@@ -139,17 +139,20 @@ fn theme(global: &Global, report: &Report) -> Result<Theme, String> {
     Theme::parse(id, &bytes).map_err(|e| e.to_string())
 }
 
-/// Prints a line for each character that the PDF fonts do not have, with its
-/// place, and gives what else there is to say.
-fn why_no_pdf(file: &Path, source: &[u8], error: &RenderError) -> String {
-    let RenderError::NoGlyph(missing) = error else {
+/// Prints a line for each character that the fonts of a PDF or LaTeX file do
+/// not have, with its place, and gives what else there is to say.
+fn why_not_made(file: &Path, source: &[u8], error: &RenderError) -> String {
+    let Some(problems) = tegas_render::character_problems(source, error) else {
         return error.to_string();
     };
-    for (at, what) in tegas_render::glyph_problems(source, missing) {
+    for (at, what) in problems {
         let place = at.map_or(String::new(), |p| format!(":{}:{}", p.line, p.column));
         eprintln!("{}{place}: {what}", file.display());
     }
-    "no PDF was made".into()
+    match error {
+        RenderError::LatexGlyph(_) => "no LaTeX file was made".into(),
+        _ => "no PDF was made".into(),
+    }
 }
 
 /// Says where the characters are that stopped the PDF of a sealed file. The
@@ -159,7 +162,7 @@ pub fn why_not_sealed(file: &Path, attachments: Option<&Path>, global: &Global) 
     let theme = theme(global, &report).ok()?;
     let stamp = engine::stamp(engine::hex(&source));
     let error = tegas_render::render_pdf(&report, &theme, &files, &stamp).err()?;
-    matches!(error, RenderError::NoGlyph(_)).then(|| why_no_pdf(file, &source, &error))
+    matches!(error, RenderError::NoGlyph(_)).then(|| why_not_made(file, &source, &error))
 }
 
 /// Writes the pictures of a LaTeX file into its folder. None is written when
@@ -233,7 +236,7 @@ pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
             &files,
             &engine::stamp(engine::hex(&source)),
         )
-        .map_err(|e| why_no_pdf(&args.file, &source, &e))?,
+        .map_err(|e| why_not_made(&args.file, &source, &e))?,
         To::Docx | To::Xlsx => {
             let profiles = |id: &str| global.profile(id);
             let themes = |id: &str| global.theme(id);
@@ -264,7 +267,7 @@ pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
             .into_bytes(),
         To::Latex => {
             let made = tegas_render::render_latex(&report, &theme(global, &report)?, &files)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| why_not_made(&args.file, &source, &e))?;
             write_beside(args.output.as_deref(), &made.files, args.force)?;
             for warning in &made.warnings {
                 eprintln!("warning: {warning}");

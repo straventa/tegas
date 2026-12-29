@@ -205,3 +205,19 @@ fn an_import_takes_a_profile_and_uses_the_source() {
         assert_eq!(code(&answer), "2", "{wrong}");
     }
 }
+
+#[test]
+fn a_character_that_the_fonts_do_not_have_is_named_with_its_place() {
+    let profile = blank();
+    let document = document("The word \u{4e2d}.");
+    for (to, said) in [
+        ("pdf", "line 7, column 10: The PDF fonts do not have the character U+4E2D."),
+        ("latex", "line 7, column 10: The LaTeX export cannot show"),
+    ] {
+        let answer = ask(&format!(
+            r#"{{"op":"export","to":"{to}","document":"{document}","profiles":{{"blank@1.0":"{profile}"}}}}"#
+        ));
+        assert_eq!(code(&answer), "2", "{to}");
+        assert!(answer.to_compact().contains(said), "{}", answer.to_compact());
+    }
+}

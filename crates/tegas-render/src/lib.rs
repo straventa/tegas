@@ -87,6 +87,8 @@ pub enum RenderError {
     NoGlyph(Vec<char>),
     /// The LaTeX file would not show the whole document.
     Latex(String),
+    /// A character that the font of the LaTeX file does not have.
+    LatexGlyph(char),
     /// The PDF engine refused.
     Engine(String),
     /// The PDF to add a page to cannot be read.
@@ -120,6 +122,11 @@ impl fmt::Display for RenderError {
             }
             Engine(why) => write!(f, "The PDF cannot be made: {why}"),
             Latex(why) => f.write_str(why),
+            LatexGlyph(c) => write!(
+                f,
+                "The LaTeX export cannot show `{c}` ({}): its font does not have it. Change the text, or export a PDF",
+                code_point(*c)
+            ),
             Pdf(why) => write!(f, "The PDF cannot be read: {why}"),
         }
     }
@@ -129,6 +136,19 @@ impl std::error::Error for RenderError {}
 
 fn code_point(c: char) -> String {
     format!("U+{:04X}", u32::from(c))
+}
+
+/// What to say about the characters that stopped an export, with their places
+/// in `source`; `None` for an error that is not about characters.
+pub fn character_problems(source: &[u8], error: &RenderError) -> Option<Vec<(Option<Pos>, String)>> {
+    match error {
+        RenderError::NoGlyph(missing) => Some(glyph_problems(source, missing)),
+        RenderError::LatexGlyph(c) => Some(vec![(
+            tegas_core::place_of(source, *c),
+            error.to_string(),
+        )]),
+        _ => None,
+    }
 }
 
 /// What to say about each of the `missing` characters of a

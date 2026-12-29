@@ -841,10 +841,7 @@ pub fn render_latex(
     out.tex.push_str("\\end{document}\n");
     // A character that the font lacks would vanish from the compiled PDF.
     if let Some(c) = out.tex.chars().find(|&c| !safe(c)) {
-        return Err(RenderError::Latex(format!(
-            "The LaTeX export cannot show `{c}` (U+{:04X}): its font does not have it. Change the text, or export a PDF",
-            u32::from(c)
-        )));
+        return Err(RenderError::LatexGlyph(c));
     }
     Ok(out)
 }
