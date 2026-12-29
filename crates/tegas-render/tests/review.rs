@@ -5,8 +5,8 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use tegas_render::{
-    append_signature_page, engine_version, render_html, render_pdf, Attachments, RenderError,
-    SignaturePage, Stamp,
+    append_signature_page, engine_version, glyph_problems, render_html, render_pdf, Attachments,
+    RenderError, SignaturePage, Stamp,
 };
 
 #[path = "common/cases.rs"]
@@ -326,4 +326,66 @@ fn the_pictures_of_a_document_have_at_most_220_million_pixels() {
     // 6 times 36 million, and 4 million or one row more.
     assert!(!too_large(666));
     assert!(too_large(667));
+}
+
+fn has_maths_font(pdf: &[u8]) -> bool {
+    String::from_utf8_lossy(pdf).contains("LibertinusMath")
+}
+
+#[test]
+fn the_maths_font_gives_the_characters_that_no_other_font_has() {
+    let body = "## A \u{2460}\n\n\u{2460} \u{2776}\n\n| \u{2460} |\n|---|\n| \u{2460} |\n";
+    let text = source(body).replace("title: A", "title: A \u{2460}");
+    let files = Attachments::new();
+    let report = cases::report(&text, &files);
+    assert!(!report.has_errors(), "{:?}", report.diagnostics);
+    let pdf = render_pdf(&report, &theme(), &files, &cases::stamp()).unwrap();
+    assert!(has_maths_font(&pdf));
+    assert!(pdf_text(&pdf).contains('\u{2776}'));
+
+    let page = SignaturePage {
+        title: "\u{2460}".into(),
+        ..SignaturePage::default()
+    };
+    assert!(signed(&page).contains('\u{2460}'));
+}
+
+/// No font holds these letters, but the shaper builds them, so the document
+/// prints as before and takes no other font.
+#[test]
+fn a_letter_built_from_marks_takes_no_other_font() {
+    let pdf = made("\u{1fa} \u{1e14} \u{1e7b}\n").unwrap();
+    assert!(!has_maths_font(&pdf));
+    assert!(!has_maths_font(&made("Body.\n").unwrap()));
+}
+
+#[test]
+fn a_character_that_no_font_has_is_named_with_its_place() {
+    // After an escape, with CRLF line ends and a letter that is not in NFC.
+    let body = "e\u{301} \\* \u{4e2d}\n\n\u{1fa} \u{1f600} \u{4e2d}\n";
+    let text = format!("\u{feff}{}", source(body).replace('\n', "\r\n"));
+    let files = Attachments::new();
+    let report = cases::report(&text, &files);
+    assert!(!report.has_errors(), "{:?}", report.diagnostics);
+    let error = render_pdf(&report, &theme(), &files, &cases::stamp()).unwrap_err();
+    let RenderError::NoGlyph(missing) = &error else {
+        panic!("{error}");
+    };
+    assert_eq!(missing, &['\u{4e2d}', '\u{1f600}']);
+    assert!(error.to_string().contains("U+4E2D, U+1F600"), "{error}");
+    let places: Vec<_> = glyph_problems(text.as_bytes(), missing)
+        .into_iter()
+        .map(|(at, what)| (at.map(|p| (p.line, p.column)), what))
+        .collect();
+    assert_eq!(places[0].0, Some((7, 6)), "{places:?}");
+    assert_eq!(places[1].0, Some((9, 3)), "{places:?}");
+    assert!(places[0].1.contains("U+4E2D. Change it"), "{places:?}");
+
+    // A character of a label or a theme is not in the source.
+    let other = glyph_problems(b"Body.\n", &['\u{4e2d}']);
+    assert_eq!(other[0].0, None);
+    assert!(
+        other[0].1.starts_with("The profile or theme uses"),
+        "{other:?}"
+    );
 }

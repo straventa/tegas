@@ -415,7 +415,13 @@ pub fn seal(args: &SealArgs, global: &Global) -> Result<Outcome, String> {
         },
         &Engine,
     )
-    .map_err(|p| p.to_string())?;
+    .map_err(|p| {
+        let attachments = args.attachments.as_deref();
+        (p.code == tegas_seal::Code::S3009)
+            .then(|| super::export::why_not_sealed(&args.file, attachments, global))
+            .flatten()
+            .unwrap_or_else(|| p.to_string())
+    })?;
     let net = Net::new(&args.net)?;
     let signed = sign_bytes(
         global,

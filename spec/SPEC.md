@@ -1515,7 +1515,7 @@ A layout changes only where things stand and which lines and colours are behind 
 
 An HTML or PDF export of a document without `lang` is tagged with `default-locale`, the language its values are written in.
 
-**Characters.** A character the fonts of a theme do not have is taken from the built-in symbols font, DejaVu Sans Mono, in a PDF. It has common marks such as `✓` and `✗`, and the currency signs of the table below. A character no built-in font has, such as Chinese or Japanese writing, passes the check, but the PDF export stops with an error.
+**Characters.** A character the fonts of a theme do not have is taken from the built-in symbols font, DejaVu Sans Mono, in a PDF. It has common marks such as `✓` and `✗`, and the currency signs of the table below. A character that these fonts do not have is taken from the built-in maths font, Libertinus Math, which has the circled digits such as `①`. A character no built-in font has, such as Chinese or Japanese writing, passes the check, but the PDF export and sealing stop with an error. The program names the character with its line and column.
 
 **Numbers.** `group` is put between groups of three digits before the decimal mark. It is empty, or one of `.`, `,`, `'`, a space, U+00A0, U+2009 or U+202F. `decimal` is `.` or `,` and differs from `group`. This is used for `count`, `number`, `percent`, `money`, `quantity` and `size`. Never for `port`, `id`, `version`, code or data sections.
 

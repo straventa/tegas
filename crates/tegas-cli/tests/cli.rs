@@ -446,3 +446,19 @@ fn one_error_and_the_excel_option() {
         "{told}"
     );
 }
+
+#[test]
+fn export_says_where_a_character_is_that_the_pdf_fonts_do_not_have() {
+    let dir = folder("glyph");
+    let source = format!("{GOOD}\nThe word \u{4e2d}.\n");
+    fs::write(dir.join("a.tegas"), &source).unwrap();
+    let o = tegas(&["export", "pdf", "a.tegas", "-o", "a.pdf"], &dir);
+    let said = String::from_utf8(o.stderr.clone()).expect("UTF-8");
+    assert_eq!(status(&o), 2, "{said}");
+    let line = source.lines().count();
+    let wanted = format!("a.tegas:{line}:10: The PDF fonts do not have the character U+4E2D.");
+    assert!(said.contains(&wanted), "{wanted}\n{said}");
+    assert!(!dir.join("a.pdf").exists());
+    let html = tegas(&["export", "html", "a.tegas", "-o", "a.html"], &dir);
+    assert_eq!(status(&html), 0);
+}

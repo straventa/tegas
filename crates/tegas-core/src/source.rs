@@ -127,6 +127,17 @@ fn region_start(lines: &[Vec<char>]) -> usize {
         .map_or(1, |i| i + 2)
 }
 
+/// The first place of `wanted` in the clean text of `input`, counted as in
+/// SPEC section 2.
+pub fn place_of(input: &[u8], wanted: char) -> Option<Pos> {
+    let text = std::str::from_utf8(input).ok()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    split(text).0.iter().enumerate().find_map(|(line, raw)| {
+        let column = nfc_line(raw).0.iter().position(|&c| c == wanted)?;
+        Some(pos(line + 1, column + 1))
+    })
+}
+
 /// Reads the bytes. A `None` result means that checking stops.
 pub(crate) fn read(input: &[u8], sink: &mut Sink) -> Option<Source> {
     if input.len() > MAX_BYTES {

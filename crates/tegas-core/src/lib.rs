@@ -40,7 +40,7 @@ use profile::Profile;
 
 pub use front::{front_value_of, set_front_value, FrontError};
 pub use names::{key_of, parse_key_path};
-pub use source::{MAX_BYTES, MAX_LINE};
+pub use source::{place_of, MAX_BYTES, MAX_LINE};
 
 macro_rules! builtin {
     ($($id:literal),+) => {

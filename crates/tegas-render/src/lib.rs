@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use sha2::{Digest, Sha256};
+use tegas_core::diag::Pos;
 
 mod html;
 mod latex;
@@ -82,6 +83,8 @@ pub enum RenderError {
     TooLarge(&'static str),
     /// Something does not fit on the page, so it would be cut off.
     DoesNotFit(&'static str),
+    /// Characters that no PDF font has. [`glyph_problems`] says where they are.
+    NoGlyph(Vec<char>),
     /// The LaTeX file would not show the whole document.
     Latex(String),
     /// The PDF engine refused.
@@ -107,6 +110,14 @@ impl fmt::Display for RenderError {
             BadInput(why) => f.write_str(why),
             TooLarge(why) => write!(f, "The document is too big for PDF export. {why}"),
             DoesNotFit(why) => write!(f, "The PDF cannot be made without losing content. {why}"),
+            NoGlyph(missing) => {
+                let all: Vec<String> = missing.iter().take(10).map(|&c| code_point(c)).collect();
+                write!(
+                    f,
+                    "The PDF fonts do not have: {}. Change the text, or export HTML or Word",
+                    all.join(", ")
+                )
+            }
             Engine(why) => write!(f, "The PDF cannot be made: {why}"),
             Latex(why) => f.write_str(why),
             Pdf(why) => write!(f, "The PDF cannot be read: {why}"),
@@ -115,6 +126,37 @@ impl fmt::Display for RenderError {
 }
 
 impl std::error::Error for RenderError {}
+
+fn code_point(c: char) -> String {
+    format!("U+{:04X}", u32::from(c))
+}
+
+/// What to say about each of the `missing` characters of a
+/// [`RenderError::NoGlyph`], with its first place in `source`, at most 10. A
+/// character that is not in the source has no place and comes last.
+pub fn glyph_problems(source: &[u8], missing: &[char]) -> Vec<(Option<Pos>, String)> {
+    let mut found: Vec<(Option<Pos>, char)> = missing
+        .iter()
+        .map(|&c| (tegas_core::place_of(source, c), c))
+        .collect();
+    found.sort_by_key(|(at, c)| (at.is_none(), at.map(|p| (p.line, p.column)), *c));
+    found
+        .into_iter()
+        .take(10)
+        .map(|(at, c)| {
+            let c = code_point(c);
+            let what = match at {
+                Some(_) => format!(
+                    "The PDF fonts do not have the character {c}. Change it, or export HTML or Word"
+                ),
+                None => format!(
+                    "The profile or theme uses the character {c}, which the PDF fonts do not have"
+                ),
+            };
+            (at, what)
+        })
+        .collect()
+}
 
 /// Raise this with every change that can give other PDF bytes for the same
 /// input: the template, the code that feeds it, value display, the fonts or the

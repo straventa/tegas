@@ -665,8 +665,84 @@ fn compile(
     .filter(|_| (1..=9999).contains(&stamp.year))
     .ok_or(RenderError::BadInput("The date is not a real date"))?;
 
-    let world = world(theme, data, maths);
-    let result = typst::compile::<PagedDocument>(&world)
+    let first = export(&world(theme, data.clone(), maths), stamp, date, standard);
+    if !lacks_glyph(&first) {
+        return first;
+    }
+    // The maths font has characters that no other one has, such as `①`. It is
+    // not there from the start, as that could change the bytes of a document
+    // that prints without it.
+    let again = if maths {
+        first
+    } else {
+        export(&world(theme, data.clone(), true), stamp, date, standard)
+    };
+    if !lacks_glyph(&again) {
+        return again;
+    }
+    let missing = missing_glyphs(theme, &data, stamp, date, standard);
+    if missing.is_empty() {
+        again
+    } else {
+        Err(RenderError::NoGlyph(missing))
+    }
+}
+
+/// Whether the engine stopped at a character that no font could show.
+fn lacks_glyph(made: &Result<Vec<u8>, RenderError>) -> bool {
+    matches!(made, Err(RenderError::Engine(why)) if why.contains("could not be displayed with"))
+}
+
+/// Every character of the strings in `value`.
+fn printed(value: &Value, out: &mut Vec<char>) {
+    match value {
+        Value::Str(s) => out.extend(s.as_str().chars()),
+        Value::Array(items) => items.iter().for_each(|v| printed(v, out)),
+        Value::Dict(members) => members.iter().for_each(|(_, v)| printed(v, out)),
+        _ => {}
+    }
+}
+
+/// The characters of `data` that no font can show. A letter that is in no font
+/// can still be built from its parts, so each such character is tried alone.
+fn missing_glyphs(
+    theme: &Theme,
+    data: &Value,
+    stamp: &Stamp,
+    date: Datetime,
+    standard: PdfStandard,
+) -> Vec<char> {
+    let mut all = Vec::new();
+    printed(data, &mut all);
+    let mut seen = BTreeSet::new();
+    let names = [&theme.text_font, &theme.code_font, &theme.heading_font];
+    let source = format!(
+        "#set text(font: (\"{}\", \"{}\", \"{}\"))\n#sys.inputs.doc",
+        names[0], names[1], names[2]
+    );
+    let fonts = world(theme, Value::None, true).fonts;
+    all.into_iter()
+        .filter(|&c| !c.is_ascii() && c != MARK && seen.insert(c))
+        .filter(|&c| {
+            !fonts
+                .iter()
+                .any(|f| f.info().coverage.contains(u32::from(c)))
+        })
+        .filter(|&c| {
+            let mut alone = world(theme, text(c), true);
+            alone.main = Source::detached(source.clone());
+            lacks_glyph(&export(&alone, stamp, date, standard))
+        })
+        .collect()
+}
+
+fn export(
+    world: &Memory,
+    stamp: &Stamp,
+    date: Datetime,
+    standard: PdfStandard,
+) -> Result<Vec<u8>, RenderError> {
+    let result = typst::compile::<PagedDocument>(world)
         .output
         .map_err(|e| match messages(&e) {
             why if why.contains("tegas-wide-formula") => RenderError::DoesNotFit(

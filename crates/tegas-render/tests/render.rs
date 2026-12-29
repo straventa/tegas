@@ -365,10 +365,10 @@ fn a_character_without_a_glyph_is_an_error() {
         "---\nformat: 1\nprofile: blank@1.0\ntitle: A\n---\n\n\u{65e5}\u{672c}\n",
         &files,
     );
-    assert!(matches!(
+    assert_eq!(
         render_pdf(&report, &theme(), &files, &cases::stamp()),
-        Err(RenderError::Engine(_))
-    ));
+        Err(RenderError::NoGlyph(vec!['\u{65e5}', '\u{672c}']))
+    );
 }
 
 #[test]

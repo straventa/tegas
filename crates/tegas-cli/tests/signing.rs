@@ -557,3 +557,39 @@ fn trust_and_keys() {
     assert_eq!(out.status.code(), Some(2));
     assert!(text(&out.stderr).contains("cannot reach"));
 }
+
+#[test]
+fn seal_says_where_a_character_is_that_the_pdf_fonts_do_not_have() {
+    let dir = folder("glyph");
+    let provider = Provider::start(&folder("glyph-provider"));
+    let home = home(&dir, &provider);
+    std::fs::create_dir(dir.join("profiles")).unwrap();
+    std::fs::write(dir.join("profiles/site-note@1.0.json"), PROFILE).unwrap();
+    let source = format!("{SOURCE}\nThe word \u{4e2d}.\n");
+    std::fs::write(dir.join("note.tegas"), &source).unwrap();
+    std::fs::write(dir.join("gate-01.txt"), "gate log, 3 seconds\n").unwrap();
+    let (note, sealed) = (dir.join("note.tegas"), dir.join("sealed.tegasx"));
+    let out = run(
+        &home,
+        &[
+            "seal",
+            s(&note),
+            "--profile-dir",
+            s(&dir.join("profiles")),
+            "--author",
+            &format!("Hana <{AUTHOR}>"),
+            "--signer",
+            "Budi <budi@client.example>",
+            "-o",
+            s(&sealed),
+        ],
+    );
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    let line = source.lines().count();
+    let wanted = format!(
+        "note.tegas:{line}:10: The PDF fonts do not have the character U+4E2D. Change it, or export HTML or Word"
+    );
+    assert!(said.contains(&wanted), "{wanted}\n{said}");
+    assert!(!sealed.exists());
+}
