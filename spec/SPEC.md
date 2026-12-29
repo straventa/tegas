@@ -1575,7 +1575,7 @@ A list nested too deep breaks its block like a T13xx error. A program must accep
 
 - the document has more than 10000 blocks, list items, table cells and line breaks in code, counted together,
 - it has more than 500000 characters of text,
-- its different pictures have more than 80 million pixels together,
+- its different pictures have more than 220 million pixels together,
 - a table is too wide, or
 - a formula is wider than its page, or
 - any text would be outside its page.

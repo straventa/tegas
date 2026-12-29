@@ -301,3 +301,29 @@ fn a_span_stays_on_one_line() {
         "{html}"
     );
 }
+
+#[test]
+fn the_pictures_of_a_document_have_at_most_220_million_pixels() {
+    // Only the header of each picture says how big it is.
+    let claims = |width: u32, height: u32| {
+        let mut png = cases::png(1, 1);
+        png[16..20].copy_from_slice(&width.to_be_bytes());
+        png[20..24].copy_from_slice(&height.to_be_bytes());
+        png
+    };
+    let body: String = (0..7).map(|i| format!("![A]({i}.png)\n\n")).collect();
+    let too_large = |last: u32| {
+        let files: Attachments = (0..7)
+            .map(|i| {
+                let png = claims(6000, if i < 6 { 6000 } else { last });
+                (format!("{i}.png"), png)
+            })
+            .collect();
+        let report = cases::report(&source(body.trim_end()), &files);
+        let made = render_pdf(&report, &theme(), &files, &cases::stamp());
+        matches!(made, Err(RenderError::TooLarge(why)) if why.contains("220 million"))
+    };
+    // 6 times 36 million, and 4 million or one row more.
+    assert!(!too_large(666));
+    assert!(too_large(667));
+}

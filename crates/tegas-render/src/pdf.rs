@@ -35,7 +35,7 @@ const MARK: char = '\u{fdd0}';
 /// PDF, and the most characters. Memory use grows with both.
 const MOST_PIECES: usize = 10_000;
 const MOST_CHARS: usize = 500_000;
-const MOST_PIXELS: u64 = 80_000_000;
+const MOST_PIXELS: u64 = 220_000_000;
 
 /// PDF/A-3b. An added signature page is not tagged, so no "a" level is claimed.
 const STANDARD: PdfStandard = PdfStandard::A_3b;
@@ -716,7 +716,7 @@ fn document_data(
     }
     if pixels > MOST_PIXELS {
         return Err(RenderError::TooLarge(
-            "Its pictures have more than 80 million pixels together. Make them smaller",
+            "Its pictures have more than 220 million pixels together. Make them smaller",
         ));
     }
     let (lang, region) = language(Some(&model.lang));
