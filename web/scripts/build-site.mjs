@@ -26,11 +26,13 @@ export const PAGES = [
   { url: "docs/export/", title: "Check, export, import", group: "Start", about: "One source, many files.", parts: [["README.md", "Check and export", "Import"]] },
   { url: "docs/sign/", title: "Sign", group: "Start", about: "Signatures are previews.", lead: "Signatures are previews.", parts: [["README.md", "Sign", "Keys and settings"]] },
   { url: "docs/guides/first-document/", title: "Write your first document", group: "Guides", about: "From an empty folder to a PDF.", parts: ["docs/guides/first-document.md"] },
+  { url: "docs/guides/paper-and-digital-signing/", title: "Sign on paper and by login", group: "Guides", about: "One record, signed with a pen or a login.", parts: ["docs/guides/paper-and-digital-signing.md"] },
   { url: "docs/guides/contract-signatures/", title: "Sign a contract", group: "Guides", about: "From a sample to a verified PDF, with two signers.", parts: ["docs/guides/contract-signatures.md"] },
   { url: "docs/guides/host-signing-page/", title: "Host the signing page", group: "Guides", about: "Your own page, with your own login.", parts: ["docs/guides/host-signing-page.md"] },
   { url: "docs/guides/invoice-to-pdf-and-excel/", title: "Invoice to PDF and Excel", group: "Guides", about: "Check, fix, export and import back.", parts: ["docs/guides/invoice-to-pdf-and-excel.md"] },
   { url: "docs/guides/check-in-github/", title: "Check in GitHub", group: "Guides", about: "Every pull request, or a hook before each commit.", parts: ["docs/guides/check-in-github.md"] },
   { url: "docs/guides/own-document-type/", title: "Your own document type", group: "Guides", about: "Write a profile and see its rules work.", parts: ["docs/guides/own-document-type.md"] },
+  { url: "docs/stability/", title: "Stability and exit", group: "Use", about: "What stays the same, and how to leave.", parts: ["docs/stability.md"] },
   { url: "docs/timestamps/", title: "Time stamps", group: "Use", about: "The optional time stamp of a signature.", parts: ["docs/timestamps.md"] },
   { url: "docs/e-meterai/", title: "e-Meterai", group: "Use", about: "Not tested with a real provider.", parts: ["docs/e-meterai.md"] },
   { url: "docs/host/", title: "Host the web pages", group: "Use", about: "The signing page and the editor on your own host.", parts: ["web/README.md"] },
@@ -520,9 +522,12 @@ async function gallery(engine, pdfjs) {
   const samples = JSON.parse(read("conformance/samples/samples.json"));
   const pictures = new Map();
   const cards = [];
-  for (const file of readdirSync(join(root, "profiles")).filter((n) => n.endsWith(".json")).sort()) {
+  const released = readdirSync(join(root, "profiles")).filter((n) => n.endsWith(".json")).sort();
+  for (const file of released) {
     const profile = JSON.parse(read(`profiles/${file}`));
     const id = file.slice(0, -".json".length);
+    // The name alone is the anchor of its highest version.
+    const older = released.some((other) => other > file && other.startsWith(`${profile.name}@`));
     const own = samples.filter((s) => s.profile === id);
     const sample = own.find((s) => s.language === "en") ?? own[0];
     if (!sample) throw new Error(`profile ${id} has no sample in conformance/samples/samples.json`);
@@ -535,7 +540,7 @@ async function gallery(engine, pdfjs) {
     pictures.set(id, { title: profile.title, width, height });
     cards.push(`<li>
 <a href="../assets/types/${id}.png"><img src="../assets/types/${id}.png" width="${width}" height="${height}" loading="lazy" alt="First page of the sample ${escape(profile.title)}"></a>
-<h2 id="${profile.name}">${escape(profile.title)}</h2>
+<h2 id="${older ? id : profile.name}">${escape(profile.title)}</h2>
 <p><code class="tag">${id}</code></p>
 <p><a href="${REPO}/blob/main/conformance/samples/${sample.file}">Read the source of this sample</a></p>
 </li>`);
