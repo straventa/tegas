@@ -129,6 +129,11 @@ test("tree, export, import and verify, as the command", () => {
   }
 });
 
+test("import with a profile", () => {
+  const answer = tegas.importFile("a.md", "## A\n\nText.\n", { profile: "uat@1.0" });
+  assert.match(answer.draft.toString(), /profile: uat@1\.0/);
+});
+
 test("verify: every sealed case, as the command", () => {
   const seal = path.join(conformance, "seal");
   const all = folders(path.join(seal, "cases")).sort();
