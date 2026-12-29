@@ -832,6 +832,32 @@ fn content_cases(out: &mut Vec<Case>) {
     c.fields = r#"{"profile":{"id":"acceptance-record@1.0","state":"custom","rules":"pass"},"pdf-matches-source":"yes"}"#;
     out.push(c);
 
+    // `contents` is a key of the format, but a profile may still declare it.
+    let source = SOURCE.replace("title: Gate check\n", "title: Gate check\ncontents: 12\n");
+    let own = PROFILE.replace(
+        "\"rules\": [",
+        "\"fields\": {\"contents\": \"count\"},\n  \"rules\": [",
+    );
+    let mut c = case(
+        "profile-own-contents",
+        "An older engine sealed a profile of the file's own with a field named `contents`",
+        "12.1",
+        &other_document(
+            &source,
+            ("site-note@1.0", &own),
+            "straventa@1.0",
+            &Says {
+                engine: "0.2.0".into(),
+                ..normal.clone()
+            },
+        ),
+        0,
+        &[],
+    );
+    c.same_bytes = true;
+    c.fields = r#"{"profile":{"id":"site-note@1.0","state":"custom","rules":"pass"},"pdf-matches-source":"yes"}"#;
+    out.push(c);
+
     let mut c = case(
         "no-engine",
         "The program has no PDF engine",

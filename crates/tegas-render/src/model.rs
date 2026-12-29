@@ -7,7 +7,7 @@ use tegas_core::ast::{
     Block as Source, BlockKind, Cell, CellContent, Column, Inline, InlineKind, RowKind, Table,
 };
 use tegas_core::math;
-use tegas_core::profile::{field_label, Profile};
+use tegas_core::profile::{contents_depth, contents_title, field_label, Profile};
 use tegas_core::value::TypeName;
 use tegas_core::Report;
 use tegas_theme::{Locale, Theme, DEFAULT_THEME};
@@ -44,6 +44,8 @@ pub(crate) enum Block {
     Heading {
         level: usize,
         content: Vec<Node>,
+        /// The place of the heading in the contents list, from 1.
+        listed: Option<usize>,
     },
     Paragraph(Vec<Node>),
     /// A formula on its own line.
@@ -81,12 +83,29 @@ pub(crate) struct Line {
     pub cells: Vec<Vec<Node>>,
 }
 
+/// The list of headings before the first block.
+pub(crate) struct Contents {
+    pub title: &'static str,
+    pub lines: Vec<Entry>,
+}
+
+/// One heading of the contents list. The first has the number 1.
+pub(crate) struct Entry {
+    /// The heading level, from 2.
+    pub level: usize,
+    /// How deep it stands in the nested lists, from 0.
+    pub depth: usize,
+    /// The heading without links.
+    pub content: Vec<Node>,
+}
+
 pub(crate) struct Model {
     pub title: String,
     /// The `lang` of the document, else the tag of the theme's default locale.
     pub lang: String,
     /// The other front matter fields: label and printed value.
     pub meta: Vec<(String, String)>,
+    pub contents: Option<Contents>,
     pub blocks: Vec<Block>,
     /// The document has a formula, so it needs the maths font.
     pub maths: bool,
@@ -395,6 +414,7 @@ impl<'a> Build<'a> {
                 Block::Heading {
                     level: h.level.clamp(2, 6),
                     content,
+                    listed: None,
                 }
             }
             BlockKind::Paragraph(content) => match content.as_slice() {
@@ -450,6 +470,57 @@ impl<'a> Build<'a> {
             BlockKind::Broken(_) => return Err(RenderError::HasErrors),
         })
     }
+}
+
+/// The text of a heading without its links and link targets.
+fn unlinked(nodes: &[Node]) -> Vec<Node> {
+    let mut out = Vec::new();
+    for node in nodes {
+        match node {
+            Node::Url(_, c) | Node::Jump(_, c) => out.extend(unlinked(c)),
+            Node::Anchor(_) => {}
+            Node::Emph(c) => out.push(Node::Emph(unlinked(c))),
+            Node::Strong(c) => out.push(Node::Strong(unlinked(c))),
+            Node::Keep(c) => out.push(Node::Keep(unlinked(c))),
+            Node::Mono(c) => out.push(Node::Mono(unlinked(c))),
+            Node::Text(_) | Node::Code(_) | Node::Math(_) => out.push(node.clone()),
+        }
+    }
+    out
+}
+
+/// Numbers the headings down to `deepest` and lists them. None if there is none.
+fn contents(blocks: &mut [Block], deepest: usize, lang: &str) -> Option<Contents> {
+    let mut lines: Vec<Entry> = Vec::new();
+    // The levels of the lists that are open.
+    let mut open = Vec::new();
+    for block in blocks {
+        let Block::Heading {
+            level,
+            content,
+            listed,
+        } = block
+        else {
+            continue;
+        };
+        if *level > deepest {
+            continue;
+        }
+        while open.last().is_some_and(|l| *l >= *level) {
+            open.pop();
+        }
+        lines.push(Entry {
+            level: *level,
+            depth: open.len(),
+            content: unlinked(content),
+        });
+        open.push(*level);
+        *listed = Some(lines.len());
+    }
+    (!lines.is_empty()).then(|| Contents {
+        title: contents_title(lang),
+        lines,
+    })
 }
 
 fn type_name(column: &Column) -> &str {
@@ -515,11 +586,13 @@ pub(crate) fn build(report: &Report, theme: &Theme) -> Result<Model, RenderError
     let profile = report.profile.as_ref();
     // A profile with titles has its line last, after the other facts.
     let line = profile.and_then(|p| p.line(&shown_lang));
+    let depth = contents_depth(document, profile);
     let mut meta = Vec::new();
     for field in &document.front {
         let key = field.key.as_str();
         if !matches!(key, "format" | "title" | "lang" | "theme")
             && !(key == "profile" && line.is_some())
+            && !(key == "contents" && depth.is_some())
         {
             let shown = front_value(key, &field.raw, profile, locale, &shown_lang)?;
             meta.push((field_label(profile, key, &shown_lang), shown));
@@ -546,6 +619,7 @@ pub(crate) fn build(report: &Report, theme: &Theme) -> Result<Model, RenderError
     for (block, data) in document.blocks.iter().zip(&flags) {
         blocks.push(build.block(block, *data)?);
     }
+    let contents = depth.and_then(|deepest| contents(&mut blocks, deepest, &shown_lang));
     Ok(Model {
         title: document
             .front_value("title")
@@ -553,6 +627,7 @@ pub(crate) fn build(report: &Report, theme: &Theme) -> Result<Model, RenderError
             .to_string(),
         lang: shown_lang.clone(),
         meta,
+        contents,
         blocks,
         maths: build.maths,
         pens: build.pens,

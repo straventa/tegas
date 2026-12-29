@@ -1,0 +1,10 @@
+{
+  "profile-format": 1,
+  "rule-set": 1,
+  "name": "contents-field",
+  "version": "1.0",
+  "title": "A field named contents, for tests",
+  "untagged-total": "error",
+  "fields": {"contents": "count"},
+  "rules": []
+}

@@ -947,6 +947,15 @@ pub(crate) fn front(front: &mut Front, enums: &Enums, sink: &mut Sink) {
                 value::check(TypeName::Language, &raw, None),
                 Some("language"),
             ),
+            // A profile that declares the field takes the key over (SPEC 4).
+            "contents"
+                if enums
+                    .profile
+                    .is_some_and(|p| !p.fields.contains_key("contents")) =>
+            {
+                let depth = matches!(raw.as_str(), "2" | "3" | "4" | "5" | "6");
+                (fits(depth), Some("contents"))
+            }
             key => match enums.profile.and_then(|p| p.fields.get(key)) {
                 Some((name, argument)) => {
                     list = argument.as_deref().and_then(|a| enums.get(a));
@@ -968,6 +977,9 @@ pub(crate) fn front(front: &mut Front, enums: &Enums, sink: &mut Sink) {
                         version, such as uat@1.0"
                         .into(),
                     ("1", _) => "This program knows only `format: 1`".into(),
+                    ("contents", _) => "Write the deepest heading level to list, a whole \
+                        number from 2 to 6"
+                        .into(),
                     _ => TypeName::from_name(kind)
                         .map(|ty| value::hint(ty, &raw, words))
                         .unwrap_or_default(),

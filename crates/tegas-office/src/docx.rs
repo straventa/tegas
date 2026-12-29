@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 use tegas_core::ast::{Block, BlockKind, CellContent, Column, Inline, InlineKind, RowKind, Table};
+use tegas_core::profile::contents_title;
 use tegas_core::value::TypeName;
 use tegas_theme::{
     Edge, Footer, Headings, Layout, Length, PageSize, Palette, Tables, Theme, Title, Unit,
@@ -158,6 +159,8 @@ struct Writer<'a> {
     rels: Vec<(String, String, String, bool)>,
     media: Vec<(String, Vec<u8>)>,
     bookmarks: HashMap<String, String>,
+    /// The deepest heading level of the contents list, if there is one.
+    contents: Option<usize>,
     /// One `w:num` for each numbered list, by level.
     numbered: Vec<usize>,
     pictures: usize,
@@ -269,12 +272,25 @@ impl Writer<'_> {
                 if let Some(name) = &name {
                     let _ = write!(runs, "<w:bookmarkStart w:id=\"{at}\" w:name=\"{name}\"/>");
                 }
+                // A listed heading has a second bookmark for the contents list,
+                // with an id that no first bookmark has.
+                let listed = self.contents.is_some_and(|deepest| h.level <= deepest);
+                if listed {
+                    let _ = write!(
+                        runs,
+                        "<w:bookmarkStart w:id=\"{}\" w:name=\"_Toc{at}\"/>",
+                        TOC_IDS + at
+                    );
+                }
                 let style = h.level.saturating_sub(1).clamp(1, 5);
                 self.on_accent = style == 1 && self.layout.headings == Headings::Band;
                 self.inlines(&mut runs, &h.content, Look::default(), verbatim)?;
                 self.on_accent = false;
                 if name.is_some() {
                     let _ = write!(runs, "<w:bookmarkEnd w:id=\"{at}\"/>");
+                }
+                if listed {
+                    let _ = write!(runs, "<w:bookmarkEnd w:id=\"{}\"/>", TOC_IDS + at);
                 }
                 self.paragraph(&format!("<w:pStyle w:val=\"Heading{style}\"/>"), &runs);
             }
@@ -344,6 +360,66 @@ impl Writer<'_> {
                 ))
             }
         }
+        Ok(())
+    }
+
+    /// The contents list: a Word field that already holds one line for each
+    /// heading. The page numbers are empty and the field is marked dirty, as
+    /// only Word knows its pages.
+    fn contents_list(&mut self, deepest: usize) -> Result<(), OfficeError> {
+        let document = &self.doc.document;
+        let mut sections = Sections::default();
+        let headings: Vec<_> = document
+            .blocks
+            .iter()
+            .filter_map(|block| {
+                let verbatim = sections.verbatim(block);
+                match &block.kind {
+                    BlockKind::Heading(h) if h.level <= deepest => {
+                        Some((h, block.span.start.line, verbatim))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        if headings.is_empty() {
+            return Ok(());
+        }
+        let lang = self.doc.shown_lang();
+        self.body.push_str(
+            "<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val=\"Table of Contents\"/>\
+             <w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>",
+        );
+        self.text_paragraph("TOCHeading", contents_title(lang));
+        let last = headings.len() - 1;
+        for (i, (h, at, verbatim)) in headings.into_iter().enumerate() {
+            let mut runs = String::new();
+            if i == 0 {
+                field_start(
+                    &mut runs,
+                    &format!("TOC \\o \"1-{}\" \\h \\z \\u", deepest - 1),
+                    " w:dirty=\"true\"",
+                );
+            }
+            let _ = write!(runs, "<w:hyperlink w:anchor=\"_Toc{at}\" w:history=\"1\">");
+            self.inlines(&mut runs, &h.content, Look::default(), verbatim)?;
+            runs.push_str("<w:r><w:tab/></w:r>");
+            field_start(&mut runs, &format!("PAGEREF _Toc{at} \\h"), "");
+            runs.push_str(FIELD_END);
+            runs.push_str("</w:hyperlink>");
+            if i == last {
+                runs.push_str(FIELD_END);
+            }
+            let properties = format!(
+                "<w:pStyle w:val=\"TOC{}\"/><w:tabs><w:tab w:val=\"right\" w:pos=\"{}\"/></w:tabs>",
+                h.level.saturating_sub(1).clamp(1, 5),
+                self.page.text
+            );
+            self.paragraph(&properties, &runs);
+        }
+        self.body.push_str("</w:sdtContent></w:sdt>");
+        // The body starts on a new page.
+        self.paragraph("", "<w:r><w:br w:type=\"page\"/></w:r>");
         Ok(())
     }
 
@@ -595,6 +671,22 @@ impl Writer<'_> {
     }
 }
 
+/// Bookmark ids of the contents list start here, above every line number.
+const TOC_IDS: usize = 20_000_000;
+
+/// The start of a field, up to its result.
+fn field_start(out: &mut String, instruction: &str, dirty: &str) {
+    let _ = write!(
+        out,
+        "<w:r><w:fldChar w:fldCharType=\"begin\"{dirty}/></w:r>\
+         <w:r><w:instrText xml:space=\"preserve\"> {} </w:instrText></w:r>\
+         <w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>",
+        esc(instruction)
+    );
+}
+
+const FIELD_END: &str = "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+
 /// The height and the least width of a place for a pen, in twips: 25 mm and
 /// 40 mm.
 const PEN_HEIGHT: u64 = 1417;
@@ -661,7 +753,7 @@ fn style(id: &str, name: &str, paragraph: &str, text: &str) -> String {
     )
 }
 
-fn styles(theme: &Theme, layout: Layout, lang: Option<&str>) -> String {
+fn styles(theme: &Theme, layout: Layout, lang: Option<&str>, contents: bool) -> String {
     let c = Palette::of(theme);
     let color = |value: &str, name: &str| {
         format!(
@@ -741,12 +833,24 @@ fn styles(theme: &Theme, layout: Layout, lang: Option<&str>) -> String {
             Headings::Centered if i < 2 => (String::new(), "<w:jc w:val=\"center\"/>"),
             _ => (String::new(), ""),
         };
+        let paragraph = format!(
+            "<w:keepNext/><w:keepLines/>{before}<w:spacing w:before=\"240\" w:after=\"120\"/>{after}"
+        );
+        let text = format!(
+            "{major}<w:b/>{}{}",
+            ink(on_band && i == 0),
+            size(half_points(heading))
+        );
         out.push_str(&style(
             &format!("Heading{n}"),
             &format!("heading {n}"),
-            &format!("<w:keepNext/><w:keepLines/>{before}<w:spacing w:before=\"240\" w:after=\"120\"/>{after}<w:outlineLvl w:val=\"{i}\"/>"),
-            &format!("{major}<w:b/>{}{}", ink(on_band && i == 0), size(half_points(heading))),
+            &format!("{paragraph}<w:outlineLvl w:val=\"{i}\"/>"),
+            &text,
         ));
+        // The title of the contents list looks like a heading and is not one.
+        if contents && i == 0 {
+            out.push_str(&style("TOCHeading", "TOC Heading", &paragraph, &text));
+        }
     }
     let table = size(half_points(&theme.sizes.table));
     let tight = "<w:spacing w:before=\"20\" w:after=\"20\" w:line=\"240\" w:lineRule=\"auto\"/>";
@@ -785,6 +889,20 @@ fn styles(theme: &Theme, layout: Layout, lang: Option<&str>) -> String {
             &format!("<w:ind w:left=\"{}\"/>", n * 720),
             "",
         ));
+    }
+    if contents {
+        for n in 1..=5 {
+            let bold = if n == 1 { "<w:b/>" } else { "" };
+            out.push_str(&style(
+                &format!("TOC{n}"),
+                &format!("toc {n}"),
+                &format!(
+                    "<w:spacing w:after=\"40\"/><w:ind w:left=\"{}\"/>",
+                    (n - 1) * 440
+                ),
+                bold,
+            ));
+        }
     }
     out.push_str(&style(
         "TegasCode",
@@ -1005,6 +1123,7 @@ pub(crate) fn write(doc: &Loaded, source: Option<&[u8]>) -> Result<Vec<u8>, Offi
         rels: Vec::new(),
         media: Vec::new(),
         bookmarks: bookmarks(&doc.document.blocks),
+        contents: doc.contents(),
         numbered: Vec::new(),
         pictures: 0,
         layout,
@@ -1023,6 +1142,9 @@ pub(crate) fn write(doc: &Loaded, source: Option<&[u8]>) -> Result<Vec<u8>, Offi
     }
     w.text_paragraph("Title", doc.title());
     w.fields(&fields)?;
+    if let Some(deepest) = w.contents {
+        w.contents_list(deepest)?;
+    }
     let mut sections = Sections::default();
     for block in &doc.document.blocks {
         let verbatim = sections.verbatim(block);
@@ -1099,7 +1221,10 @@ pub(crate) fn write(doc: &Loaded, source: Option<&[u8]>) -> Result<Vec<u8>, Offi
         text("docProps/core.xml", core_props(doc.title(), doc.lang())),
         text("word/document.xml", document),
         text("word/_rels/document.xml.rels", relationships(&w.rels)),
-        text("word/styles.xml", styles(&doc.theme, layout, doc.lang())),
+        text(
+            "word/styles.xml",
+            styles(&doc.theme, layout, doc.lang(), w.contents.is_some()),
+        ),
         text("word/numbering.xml", numbering(&w.numbered)),
         text(
             "word/settings.xml",

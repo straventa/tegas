@@ -419,7 +419,11 @@
 }
 
 #let render(n) = {
-  if n.k == "heading" { heading(level: n.level, inline(n.c)) }
+  if n.k == "heading" {
+    // A heading of the contents list has a label that its line links to.
+    if "id" in n [#heading(level: n.level, inline(n.c))#label(n.id)]
+    else { heading(level: n.level, inline(n.c)) }
+  }
   else if n.k == "par" { par(inline(n.c)) }
   else if n.k == "list" {
     let items = n.items.map(item => item.map(render).join())
@@ -546,8 +550,31 @@
   headings.join()
 }
 
+// The list of headings, after the facts. The body starts on a new page.
+#let contents(c) = {
+  heading(level: 1, outlined: false, bookmarked: false, c.title)
+  {
+    show underline: it => it.body
+    show link: set text(fill: th.text)
+    grid(
+      columns: (1fr, auto),
+      column-gutter: 1em,
+      row-gutter: 0.55em,
+      ..c.lines.map(l => {
+        let line = link(label(l.id), inline(l.c))
+        (
+          grid.cell(inset: (left: l.level * 1.2em), if l.level == 0 { strong(line) } else { line }),
+          grid.cell(align: bottom + right, context str(counter(page).at(label(l.id)).first())),
+        )
+      }).flatten(),
+    )
+  }
+  pagebreak(weak: true)
+}
+
 #if d.kind == "document" {
   opening()
+  if "contents" in d { contents(d.contents) }
   if lay.wide == "turn" { flow(d.blocks) } else { d.blocks.zip(lefts(d.blocks)).map(((n, left)) => placed(n, left: left)).join() }
 } else {
   title(d.shown)

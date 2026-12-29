@@ -294,3 +294,92 @@ fn a_total_row_has_no_box_for_a_pen() {
     assert_eq!(html.matches("<td class=\"pen\"></td>").count(), 1, "{html}");
     assert!(html.contains("td.pen{height:25mm"));
 }
+
+/// The text of each line of a page, from the top.
+fn lines(runs: &[Run]) -> Vec<String> {
+    let mut all: Vec<&Run> = runs.iter().collect();
+    all.sort_by(|a, b| {
+        (a.y.to_pt(), a.x.to_pt())
+            .partial_cmp(&(b.y.to_pt(), b.x.to_pt()))
+            .unwrap()
+    });
+    let mut out: Vec<(Abs, String)> = Vec::new();
+    for run in all {
+        match out.last_mut() {
+            Some((y, text)) if (run.y - *y).abs() < Abs::pt(2.0) => {
+                text.push_str(&run.item.text);
+            }
+            _ => out.push((run.y, run.item.text.to_string())),
+        }
+    }
+    out.into_iter().map(|line| line.1).collect()
+}
+
+#[test]
+fn the_contents_list_gives_the_page_of_each_heading() {
+    let long = "A line of text.\n\n".repeat(60);
+    let wide = money_table(12, "IDR 1500000000");
+    let wide = &wide[wide.find("| Item").unwrap()..];
+    let source = document(&format!(
+        "## First part\n\n{long}## Same name\n\n{long}### Run `make` [C-1]{{id}}\n\n{wide}\n## Same name\n\nText.\n"
+    ))
+    .replace("title: A\n", "title: A\nlang: en\ncontents: 3\n");
+    let cover = tegas_theme::Title::Cover;
+    for title in [None, Some(cover)] {
+        let report = cases::report(&source, &Default::default());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let mut theme = theme();
+        if let Some(title) = title {
+            theme.layout.title = title;
+        }
+        let (data, maths) = document_data(&report, &theme, &Default::default()).unwrap();
+        let document = typst::compile::<PagedDocument>(&world(&theme, data, maths))
+            .output
+            .unwrap_or_else(|e| panic!("{}", messages(&e)));
+        let pages: Vec<Vec<String>> = document
+            .pages()
+            .iter()
+            .map(|page| {
+                let mut all = Vec::new();
+                super::runs(&page.frame, Point::zero(), &mut all);
+                let all: Vec<Run> = all
+                    .into_iter()
+                    .map(|(at, item)| Run {
+                        x: at.x,
+                        y: at.y,
+                        item: item.clone(),
+                    })
+                    .collect();
+                lines(&all)
+            })
+            .collect();
+        let list = pages
+            .iter()
+            .position(|page| page.iter().any(|l| l == "Contents"))
+            .unwrap();
+        assert_eq!(list, usize::from(title.is_some()), "{pages:?}");
+        // The body starts after the page of the list.
+        let body = &pages[list + 1..];
+        assert!(body[0].contains(&"First part".to_string()), "{pages:?}");
+        let mut seen = 0;
+        for name in ["First part", "Same name", "Run make C-1", "Same name"] {
+            let squeeze = |s: &str| s.replace(' ', "");
+            let mut found = body
+                .iter()
+                .enumerate()
+                .flat_map(|(p, page)| page.iter().map(move |l| (p + list + 2, l)))
+                .filter(|(_, l)| squeeze(l) == squeeze(name))
+                .map(|(p, _)| p);
+            let page = found
+                .find(|p| *p >= seen)
+                .unwrap_or_else(|| panic!("{name}: {pages:?}"));
+            let line = format!("{}{page}", squeeze(name));
+            assert!(
+                pages[list].iter().any(|l| squeeze(l) == line),
+                "{line}: {pages:?}"
+            );
+            // The second `Same name` is on a later page than the first.
+            seen = if name == "Same name" { page + 1 } else { page };
+        }
+    }
+}

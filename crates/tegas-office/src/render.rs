@@ -1,7 +1,7 @@
 //! A checked document with its theme, and the text that both targets show.
 
 use tegas_core::ast::{self, Block, BlockKind, Cell, CellContent, Column, Document};
-use tegas_core::profile::{field_label, Profile};
+use tegas_core::profile::{contents_depth, field_label, Profile};
 use tegas_core::value::TypeName;
 use tegas_theme::Theme;
 
@@ -73,7 +73,7 @@ impl Loaded<'_> {
     }
 
     /// The language of the words and labels that are shown.
-    fn shown_lang(&self) -> &str {
+    pub fn shown_lang(&self) -> &str {
         self.lang().unwrap_or_else(|| self.theme.default_locale())
     }
 
@@ -83,6 +83,11 @@ impl Loaded<'_> {
         (ty == TypeName::Enum)
             .then(|| profile.shown_value(list?, raw, self.shown_lang()))
             .flatten()
+    }
+
+    /// The deepest heading level of the contents list, if there is one.
+    pub fn contents(&self) -> Option<usize> {
+        contents_depth(&self.document, self.profile.as_ref())
     }
 
     /// The line that says which profile was used, after the fields.
@@ -117,7 +122,8 @@ impl Loaded<'_> {
             if matches!(
                 field.key.as_str(),
                 "format" | "profile" | "title" | "lang" | "theme"
-            ) {
+            ) || (field.key == "contents" && self.contents().is_some())
+            {
                 continue;
             }
             let declared = self.profile.as_ref().and_then(|p| p.fields.get(&field.key));

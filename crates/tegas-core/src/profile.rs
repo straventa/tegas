@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sha2::{Digest, Sha256};
 
+use crate::ast::Document;
 use crate::ast::*;
 use crate::check::Facts;
 use crate::decimal::Decimal;
@@ -661,6 +662,25 @@ fn summed(table: &Table, key: &str, code: u16, sink: &mut Sink) -> bool {
     true
 }
 
+/// The deepest heading level of the contents list that a document asks for. A
+/// profile that declares the field `contents` takes the key over, and then
+/// there is no list (SPEC 4).
+pub fn contents_depth(document: &Document, profile: Option<&Profile>) -> Option<usize> {
+    if profile.is_some_and(|p| p.fields.contains_key("contents")) {
+        return None;
+    }
+    document.front_value("contents")?.parse().ok()
+}
+
+/// The title of the contents list, which only the language sets.
+pub fn contents_title(lang: &str) -> &'static str {
+    if lang.split('-').next() == Some("id") {
+        "Daftar isi"
+    } else {
+        "Contents"
+    }
+}
+
 /// The front matter and section rules of a profile (T20xx).
 pub(crate) fn check(
     profile: &Profile,
@@ -673,7 +693,8 @@ pub(crate) fn check(
         pos(f.span.start.line, f.span.end.column - f.raw.chars().count())
     });
     let close = pos(front.close, 1);
-    let core = ["format", "profile", "title", "lang", "theme"];
+    // A declared `contents` is found in `fields` and is then an ordinary key.
+    let core = ["format", "profile", "title", "lang", "theme", "contents"];
     for field in &front.fields {
         if !core.contains(&field.key.as_str()) && !profile.fields.contains_key(&field.key) {
             sink.add(

@@ -414,11 +414,19 @@ fn blocks(source: &[Block], attachments: &Attachments, depth: i64) -> Result<Val
     let mut out = Vec::new();
     for block in source {
         out.push(match block {
-            Block::Heading { level, content } => dict([
-                ("k", text("heading")),
-                ("level", Value::Int(*level as i64 - 1)),
-                ("c", inline(content, 24, Some(depth))),
-            ]),
+            Block::Heading {
+                level,
+                content,
+                listed,
+            } => {
+                let level = ("level", Value::Int(*level as i64 - 1));
+                let c = ("c", inline(content, 24, Some(depth)));
+                let k = ("k", text("heading"));
+                match listed {
+                    Some(n) => dict([k, level, c, ("id", text(format!("h{n}")))]),
+                    None => dict([k, level, c]),
+                }
+            }
             Block::Paragraph(c) => dict([("k", text("par")), ("c", inline(c, 40, Some(depth)))]),
             Block::Math(math) => dict([("k", text("block")), ("f", math_value(math, Some(depth)))]),
             Block::List {
@@ -489,6 +497,17 @@ fn blocks(source: &[Block], attachments: &Attachments, depth: i64) -> Result<Val
         });
     }
     Ok(list(out))
+}
+
+fn contents(source: &model::Contents, most: usize) -> Value {
+    let lines = source.lines.iter().enumerate().map(|(i, line)| {
+        dict([
+            ("level", Value::Int(line.level as i64 - 2)),
+            ("id", text(format!("h{}", i + 1))),
+            ("c", inline(&line.content, most, Some(0))),
+        ])
+    });
+    dict([("title", text(source.title)), ("lines", list(lines))])
 }
 
 /// The name the engine gives a theme font. It is not always the family name:
@@ -788,6 +807,9 @@ fn document_data(
         size.text(value);
     }
     size.blocks(&model.blocks);
+    // Each line of the contents list is a piece.
+    let lines = model.contents.as_ref().map_or(0, |c| c.lines.len());
+    size.pieces = size.pieces.saturating_add(lines);
     size.check()?;
     let mut shown = BTreeSet::new();
     pictures(&model.blocks, &mut shown);
@@ -806,7 +828,7 @@ fn document_data(
     // Narrow cells need more places where a long word may break.
     let narrow = layout.facts != Facts::List || layout.title == Title::Side;
     let [font, mono, display, lay] = style(theme, layout)?;
-    let data = dict([
+    let mut data = dict([
         ("kind", text("document")),
         title,
         shown,
@@ -830,6 +852,10 @@ fn document_data(
         ),
         ("blocks", blocks(&model.blocks, attachments, 0)?),
     ]);
+    // Only a document with a contents list has the member.
+    if let (Value::Dict(members), Some(list)) = (&mut data, &model.contents) {
+        members.insert(Str::from("contents"), contents(list, 24));
+    }
     Ok((data, model.maths))
 }
 

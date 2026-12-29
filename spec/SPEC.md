@@ -145,6 +145,11 @@ These keys belong to the format. A value of the wrong type is T1502.
 | `title` | text | yes |
 | `lang` | language | no |
 | `theme` | same shape as `profile` | no |
+| `contents` | a whole number from `2` to `6` | no |
+
+**Contents list.** `contents: N` asks for a list of the headings of levels 2 to N, also those of data and model sections, in document order. Each line is the text of the heading, without the links that its values make. The list stands after the title and the front matter and before the first block. In a PDF the body then starts on a new page. If no heading fits, nothing is shown. The list is not a section. It has no key and is not in the PDF bookmarks. The key is not shown among the front matter. PDF, HTML, Word, Markdown and LaTeX show the list. Excel, CSV and JSON do not.
+
+One exception keeps older files right: a profile may declare `contents` in `fields`. Then the key is an ordinary field of that profile, and there is no list. Released profiles do not do this. A `contents` value is not checked when the profile is not known (T2001), as no output is made then.
 
 All other keys come from the profile (section 14). A key that neither declares is T2012. The order of the other keys is free and is kept.
 
@@ -1398,7 +1403,7 @@ The JSON is strict: no repeated members, no unknown members, no numbers except i
 | `version` | yes | `int "." int` |
 | `title` | yes | text |
 | `untagged-total` | yes | `"error"` or `"warning"`, for T1603 |
-| `fields` | no | front matter keys and their types. Not one of the keys in section 4 |
+| `fields` | no | front matter keys and their types. Not one of the keys in section 4, except `contents` |
 | `enums` | no | enum lists: a `slug` and its values |
 | `columns` | no | for a section key, the column keys that have a fixed type |
 | `labels` | no | for a language tag, the words shown for front matter keys (14.4) |
@@ -1567,6 +1572,8 @@ So `IDR 1500000` prints as `Rp 1.500.000` here, and `IDR -500000.50` as `-Rp 500
 
 In data and model sections every value is printed as written.
 
+**Contents title.** The title of the contents list (section 4) is `Daftar isi` if the language of the document, or else of the default locale, is `id`. Else it is `Contents`. A theme has no setting for this.
+
 A theme cannot add, remove or rename any label or heading. Labels of front matter keys come from the profile (14.4). A theme file may be released in the same way as a profile (14.5). The released themes are in [`../themes`](../themes), with their hashes in [`../themes/SHA256SUMS`](../themes/SHA256SUMS). A file with a released name but another hash is wrong. A theme that a program does not know as released is shown as "custom".
 
 ## 16. Limits
@@ -1598,7 +1605,7 @@ A list nested too deep breaks its block like a T13xx error. A program must accep
 
 **PDF export.** A PDF takes much more memory than a check, so it has lower limits. A program stops with an error, and makes no PDF, when:
 
-- the document has more than 10000 blocks, list items, table cells and line breaks in code, counted together,
+- the document has more than 10000 blocks, list items, table cells, line breaks in code and lines of the contents list, counted together,
 - it has more than 500000 characters of text,
 - its different pictures have more than 220 million pixels together,
 - a table is too wide, or

@@ -89,8 +89,15 @@ fn blocks(
 ) -> Result<(), RenderError> {
     for block in source {
         match block {
-            Block::Heading { level, content } => {
-                let _ = write!(out, "<h{level}>");
+            Block::Heading {
+                level,
+                content,
+                listed,
+            } => {
+                let _ = match listed {
+                    Some(n) => write!(out, "<h{level} id=\"h{n}\">"),
+                    None => write!(out, "<h{level}>"),
+                };
                 inline(content, out);
                 let _ = writeln!(out, "</h{level}>");
             }
@@ -184,7 +191,37 @@ fn blocks(
     Ok(())
 }
 
-fn style(theme: &Theme, layout: Layout, maths: bool, pens: bool, out: &mut String) {
+/// The contents list as nested lists, with links to the headings.
+fn contents(list: &model::Contents, out: &mut String) {
+    let _ = write!(
+        out,
+        "<nav class=\"contents\" aria-labelledby=\"contents\">\n<h2 id=\"contents\">{}</h2>\n",
+        list.title
+    );
+    // The number of lists that are open.
+    let mut open = 0;
+    for (i, line) in list.lines.iter().enumerate() {
+        if line.depth >= open {
+            out.push_str("<ol>\n");
+            open += 1;
+        } else {
+            for _ in line.depth + 1..open {
+                out.push_str("</li>\n</ol>\n");
+            }
+            out.push_str("</li>\n");
+            open = line.depth + 1;
+        }
+        let _ = write!(out, "<li><a href=\"#h{}\">", i + 1);
+        inline(&line.content, out);
+        out.push_str("</a>");
+    }
+    for _ in 0..open {
+        out.push_str("</li>\n</ol>\n");
+    }
+    out.push_str("</nav>\n");
+}
+
+fn style(theme: &Theme, layout: Layout, maths: bool, pens: bool, contents: bool, out: &mut String) {
     let c = Palette::of(theme);
     let mut names = vec![&theme.text_font, &theme.code_font];
     if !names.contains(&&theme.heading_font) {
@@ -275,6 +312,9 @@ a.out::after{{content:\" (\" attr(href) \")\";overflow-wrap:anywhere}}
         math_style = if maths { MATH_STYLE } else { "" },
     );
     layout_style(theme, layout, &c, out);
+    if contents {
+        out.push_str(CONTENTS_STYLE);
+    }
     // Last, so that no table layout takes a side of the box away.
     if pens {
         let _ = writeln!(
@@ -350,6 +390,13 @@ fn layout_style(theme: &Theme, layout: Layout, c: &Palette, out: &mut String) {
     };
 }
 
+/// Only in a document with a contents list.
+const CONTENTS_STYLE: &str = ".contents ol{list-style:none;padding-left:0}
+.contents ol ol{padding-left:1.5em}
+.contents>ol>li>a{font-weight:700}
+@media print{.contents{break-after:page}}
+";
+
 /// Only in a document with a formula.
 const MATH_STYLE: &str = "math{font-family:\"Libertinus Math\",math}
 mtd.left{text-align:left}
@@ -378,7 +425,8 @@ pub fn render_html(
     let layout = theme.layout_for(&model.title, &model.meta);
     // A side column and a cover hold the title and the facts together.
     let header = matches!(layout.title, Title::Side | Title::Cover);
-    style(theme, layout, model.maths, model.pens, &mut out);
+    let listed = model.contents.is_some();
+    style(theme, layout, model.maths, model.pens, listed, &mut out);
     let _ = write!(
         out,
         "</style>\n</head>\n<body>\n<main>\n{}<h1>{}</h1>\n",
@@ -404,6 +452,9 @@ pub fn render_html(
     }
     if header {
         out.push_str("</header>\n");
+    }
+    if let Some(list) = &model.contents {
+        contents(list, &mut out);
     }
     blocks(&model.blocks, attachments, false, &mut out)?;
     out.push_str("</main>\n</body>\n</html>\n");
