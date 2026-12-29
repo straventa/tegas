@@ -392,3 +392,21 @@ fn a_character_that_no_font_has_is_named_with_its_place() {
         "{other:?}"
     );
 }
+
+/// Each character would cost a compile of its own, and only 10 are reported.
+#[test]
+fn many_characters_that_no_font_has_give_ten_names() {
+    let chars: Vec<char> = (0..3000)
+        .map(|i| char::from_u32(0x4e00 + i).unwrap())
+        .collect();
+    let body: Vec<String> = chars.chunks(100).map(String::from_iter).collect();
+    let text = source(&(body.join("\n\n") + "\n"));
+    let files = Attachments::new();
+    let report = cases::report(&text, &files);
+    let error = render_pdf(&report, &theme(), &files, &cases::stamp()).unwrap_err();
+    let RenderError::NoGlyph(missing) = &error else {
+        panic!("{error}");
+    };
+    assert_eq!(missing, &chars[..10]);
+    assert_eq!(glyph_problems(text.as_bytes(), &chars).len(), 10);
+}

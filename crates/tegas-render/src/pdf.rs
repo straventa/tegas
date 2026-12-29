@@ -711,7 +711,7 @@ fn compile(
     if !lacks_glyph(&again) {
         return again;
     }
-    let missing = missing_glyphs(theme, &data, stamp, date, standard);
+    let missing = missing_glyphs(theme, &data);
     if missing.is_empty() {
         again
     } else {
@@ -734,36 +734,53 @@ fn printed(value: &Value, out: &mut Vec<char>) {
     }
 }
 
-/// The characters of `data` that no font can show. A letter that is in no font
-/// can still be built from its parts, so each such character is tried alone.
-fn missing_glyphs(
-    theme: &Theme,
-    data: &Value,
-    stamp: &Stamp,
-    date: Datetime,
-    standard: PdfStandard,
-) -> Vec<char> {
+/// The most characters that are tried, and the most that are reported.
+const MOST_TRIED: usize = 1000;
+const MOST_MISSING: usize = 10;
+
+/// The first characters of `data` that no font can show. A letter that is in no
+/// font can still be built from its parts, so the engine sets each such
+/// character in a paragraph of its own, and one layout tries them all.
+fn missing_glyphs(theme: &Theme, data: &Value) -> Vec<char> {
     let mut all = Vec::new();
     printed(data, &mut all);
     let mut seen = BTreeSet::new();
-    let names = [&theme.text_font, &theme.code_font, &theme.heading_font];
-    let source = format!(
-        "#set text(font: (\"{}\", \"{}\", \"{}\"))\n#sys.inputs.doc",
-        names[0], names[1], names[2]
-    );
     let fonts = world(theme, Value::None, true).fonts;
-    all.into_iter()
+    let tried: Vec<char> = all
+        .into_iter()
         .filter(|&c| !c.is_ascii() && c != MARK && seen.insert(c))
         .filter(|&c| {
             !fonts
                 .iter()
                 .any(|f| f.info().coverage.contains(u32::from(c)))
         })
-        .filter(|&c| {
-            let mut alone = world(theme, text(c), true);
-            alone.main = Source::detached(source.clone());
-            lacks_glyph(&export(&alone, stamp, date, standard))
-        })
+        .take(MOST_TRIED)
+        .collect();
+    let names = [&theme.text_font, &theme.code_font, &theme.heading_font];
+    let alone = list(tried.iter().map(|&c| text(c)));
+    let mut world = world(theme, alone, true);
+    world.main = Source::detached(format!(
+        "#set text(font: (\"{}\", \"{}\", \"{}\"))\n#for c in sys.inputs.doc {{ c; parbreak() }}",
+        names[0], names[1], names[2]
+    ));
+    let mut lacking = BTreeSet::new();
+    if let Ok(document) = typst::compile::<PagedDocument>(&world).output {
+        for page in document.pages() {
+            let mut all = Vec::new();
+            runs(&page.frame, Point::zero(), &mut all);
+            for (_, run) in all {
+                // Glyph 0 stands for a character that the font does not have.
+                for glyph in run.glyphs.iter().filter(|g| g.id == 0) {
+                    lacking.extend(run.text[glyph.range()].chars());
+                }
+            }
+        }
+    }
+    comemo::evict(0);
+    tried
+        .into_iter()
+        .filter(|c| lacking.contains(c))
+        .take(MOST_MISSING)
         .collect()
 }
 

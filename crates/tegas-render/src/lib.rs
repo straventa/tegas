@@ -173,14 +173,15 @@ pub fn why_not_made(source: &[u8], error: &RenderError) -> String {
 /// [`RenderError::NoGlyph`], with its first place in `source`, at most 10. A
 /// character that is not in the source has no place and comes last.
 pub fn glyph_problems(source: &[u8], missing: &[char]) -> Vec<(Option<Pos>, String)> {
+    // Each place is a look through the whole source.
     let mut found: Vec<(Option<Pos>, char)> = missing
         .iter()
+        .take(10)
         .map(|&c| (tegas_core::place_of(source, c), c))
         .collect();
     found.sort_by_key(|(at, c)| (at.is_none(), at.map(|p| (p.line, p.column)), *c));
     found
         .into_iter()
-        .take(10)
         .map(|(at, c)| {
             let c = code_point(c);
             let what = match at {
