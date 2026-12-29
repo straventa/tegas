@@ -89,8 +89,15 @@ fn blocks(
 ) -> Result<(), RenderError> {
     for block in source {
         match block {
-            Block::Heading { level, content } => {
-                let _ = write!(out, "<h{level}>");
+            Block::Heading {
+                level,
+                content,
+                listed,
+            } => {
+                let _ = match listed {
+                    Some(n) => write!(out, "<h{level} id=\"h{n}\">"),
+                    None => write!(out, "<h{level}>"),
+                };
                 inline(content, out);
                 let _ = writeln!(out, "</h{level}>");
             }
@@ -147,6 +154,11 @@ fn blocks(
                     escaped(alt)
                 );
             }
+            Block::Note(inner) => {
+                out.push_str("<div class=\"note\" role=\"note\">\n");
+                blocks(inner, attachments, false, out)?;
+                out.push_str("</div>\n");
+            }
             Block::Table { columns, rows } => {
                 out.push_str("<div class=\"wide\" tabindex=\"0\">\n<table>\n<thead>\n<tr>");
                 let class = |right: bool| if right { " class=\"num\"" } else { "" };
@@ -166,7 +178,12 @@ fn blocks(
                         RowKind::Total => "<tr class=\"total\">",
                     });
                     for (cell, column) in row.cells.iter().zip(columns) {
-                        let _ = write!(out, "<td{}>", class(column.right));
+                        let class = if column.pen && row.kind == RowKind::Data {
+                            " class=\"pen\""
+                        } else {
+                            class(column.right)
+                        };
+                        let _ = write!(out, "<td{class}>");
                         inline(cell, out);
                         out.push_str("</td>");
                     }
@@ -179,7 +196,45 @@ fn blocks(
     Ok(())
 }
 
-fn style(theme: &Theme, layout: Layout, maths: bool, out: &mut String) {
+/// The contents list as nested lists, with links to the headings.
+fn contents(list: &model::Contents, out: &mut String) {
+    let _ = write!(
+        out,
+        "<nav class=\"contents\" aria-labelledby=\"contents\">\n<h2 id=\"contents\">{}</h2>\n",
+        list.title
+    );
+    // The number of lists that are open.
+    let mut open = 0;
+    for (i, line) in list.lines.iter().enumerate() {
+        if line.depth >= open {
+            out.push_str("<ol>\n");
+            open += 1;
+        } else {
+            for _ in line.depth + 1..open {
+                out.push_str("</li>\n</ol>\n");
+            }
+            out.push_str("</li>\n");
+            open = line.depth + 1;
+        }
+        let _ = write!(out, "<li><a href=\"#h{}\">", i + 1);
+        inline(&line.content, out);
+        out.push_str("</a>");
+    }
+    for _ in 0..open {
+        out.push_str("</li>\n</ol>\n");
+    }
+    out.push_str("</nav>\n");
+}
+
+fn style(
+    theme: &Theme,
+    layout: Layout,
+    maths: bool,
+    pens: bool,
+    contents: bool,
+    notes: bool,
+    out: &mut String,
+) {
     let c = Palette::of(theme);
     let mut names = vec![&theme.text_font, &theme.code_font];
     if !names.contains(&&theme.heading_font) {
@@ -270,6 +325,20 @@ a.out::after{{content:\" (\" attr(href) \")\";overflow-wrap:anywhere}}
         math_style = if maths { MATH_STYLE } else { "" },
     );
     layout_style(theme, layout, &c, out);
+    if contents {
+        out.push_str(CONTENTS_STYLE);
+    }
+    if notes {
+        note_style(layout, &c, out);
+    }
+    // Last, so that no table layout takes a side of the box away.
+    if pens {
+        let _ = writeln!(
+            out,
+            "td.pen{{height:25mm;width:40mm;min-width:40mm;border:1px solid {}}}",
+            c.muted
+        );
+    }
 }
 
 /// The families of a theme that this build has no files for. Its HTML names them
@@ -289,6 +358,20 @@ pub fn fonts_left_out(theme: &Theme) -> Vec<&str> {
 
 /// The rules for the heading font and the layout choices, after the others.
 /// Nothing for the default ones.
+/// Only in a document with a note.
+fn note_style(layout: Layout, c: &Palette, out: &mut String) {
+    let _ = writeln!(
+        out,
+        ".note{{margin:1em 0;padding:8pt;background:{};border-left:3pt solid {}}}\n\
+         .note>:first-child{{margin-top:0}}.note>:last-child{{margin-bottom:0}}",
+        c.fill, c.accent
+    );
+    // Text moves in with the other text in this layout.
+    if layout.headings == Headings::Hanging {
+        out.push_str("@media (min-width:44rem),print{main>.note{margin-left:20%}}\n");
+    }
+}
+
 fn layout_style(theme: &Theme, layout: Layout, c: &Palette, out: &mut String) {
     let (accent, bg, fill, line, text) = (&c.accent, &c.background, &c.fill, &c.line, &c.text);
     if theme.heading_font != theme.text_font {
@@ -337,6 +420,13 @@ fn layout_style(theme: &Theme, layout: Layout, c: &Palette, out: &mut String) {
     };
 }
 
+/// Only in a document with a contents list.
+const CONTENTS_STYLE: &str = ".contents ol{list-style:none;padding-left:0}
+.contents ol ol{padding-left:1.5em}
+.contents>ol>li>a{font-weight:700}
+@media print{.contents{break-after:page}}
+";
+
 /// Only in a document with a formula.
 const MATH_STYLE: &str = "math{font-family:\"Libertinus Math\",math}
 mtd.left{text-align:left}
@@ -365,7 +455,17 @@ pub fn render_html(
     let layout = theme.layout_for(&model.title, &model.meta);
     // A side column and a cover hold the title and the facts together.
     let header = matches!(layout.title, Title::Side | Title::Cover);
-    style(theme, layout, model.maths, &mut out);
+    let listed = model.contents.is_some();
+    let notes = model.blocks.iter().any(|b| matches!(b, Block::Note(_)));
+    style(
+        theme,
+        layout,
+        model.maths,
+        model.pens,
+        listed,
+        notes,
+        &mut out,
+    );
     let _ = write!(
         out,
         "</style>\n</head>\n<body>\n<main>\n{}<h1>{}</h1>\n",
@@ -391,6 +491,9 @@ pub fn render_html(
     }
     if header {
         out.push_str("</header>\n");
+    }
+    if let Some(list) = &model.contents {
+        contents(list, &mut out);
     }
     blocks(&model.blocks, attachments, false, &mut out)?;
     out.push_str("</main>\n</body>\n</html>\n");

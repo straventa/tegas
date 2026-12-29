@@ -1,0 +1,9 @@
+---
+format: 1
+profile: worded@1.0
+title: Test
+lang: id
+result: pass
+---
+
+The result is [fail]{enum:result}.

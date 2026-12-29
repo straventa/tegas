@@ -48,6 +48,12 @@ const STARTERS: &[&str] = samples![
     "payment-receipt-id.tegas",
     "expense-claim-perjalanan-id.tegas",
     "incident-review-checkout-en.tegas",
+    "uat-booking-en.tegas",
+    "uat-gudang-id.tegas",
+    "handover-signed-en.tegas",
+    "handover-signed-id.tegas",
+    "acceptance-booking-en.tegas",
+    "berita-acara-penerimaan-id.tegas",
 ];
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]

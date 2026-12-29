@@ -55,6 +55,8 @@ pub enum BlockKind {
         text: String,
     },
     Table(Table),
+    /// The blocks of a note: paragraphs, lists and pictures.
+    Note(Vec<Block>),
     /// A block with a syntax error, as its source lines.
     Broken(String),
 }
@@ -143,6 +145,13 @@ pub struct Column {
     pub source: String,
     /// Set for a header with a wrong shape, option or argument.
     pub problem: Option<HeaderProblem>,
+}
+
+impl Column {
+    /// Whether this column is a place to fill with a pen after printing.
+    pub fn is_handwritten(&self) -> bool {
+        self.ty.as_ref().and_then(TypeSpec::known) == Some(TypeName::Handwritten)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,6 +307,7 @@ fn referenced(blocks: &[Block], out: &mut std::collections::BTreeSet<String>) {
                     referenced(&item.blocks, out);
                 }
             }
+            BlockKind::Note(blocks) => referenced(blocks, out),
             BlockKind::Table(t) => {
                 for row in &t.rows {
                     for (cell, column) in row.cells.iter().zip(&t.columns) {

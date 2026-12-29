@@ -35,7 +35,7 @@ const MARK: char = '\u{fdd0}';
 /// PDF, and the most characters. Memory use grows with both.
 const MOST_PIECES: usize = 10_000;
 const MOST_CHARS: usize = 500_000;
-const MOST_PIXELS: u64 = 80_000_000;
+const MOST_PIXELS: u64 = 220_000_000;
 
 /// PDF/A-3b. An added signature page is not tagged, so no "a" level is claimed.
 const STANDARD: PdfStandard = PdfStandard::A_3b;
@@ -325,6 +325,7 @@ impl Size {
                         self.blocks(item);
                     }
                 }
+                Block::Note(blocks) => self.blocks(blocks),
                 Block::Code { text, .. } => self.text(text),
                 Block::Math(math) => self.formula(math),
                 Block::Image { alt, .. } => self.text(alt),
@@ -364,6 +365,7 @@ fn pictures<'a>(blocks: &'a [Block], out: &mut BTreeSet<&'a str>) {
                 out.insert(path);
             }
             Block::List { items, .. } => items.iter().for_each(|item| pictures(item, out)),
+            Block::Note(blocks) => pictures(blocks, out),
             _ => {}
         }
     }
@@ -414,11 +416,19 @@ fn blocks(source: &[Block], attachments: &Attachments, depth: i64) -> Result<Val
     let mut out = Vec::new();
     for block in source {
         out.push(match block {
-            Block::Heading { level, content } => dict([
-                ("k", text("heading")),
-                ("level", Value::Int(*level as i64 - 1)),
-                ("c", inline(content, 24, Some(depth))),
-            ]),
+            Block::Heading {
+                level,
+                content,
+                listed,
+            } => {
+                let level = ("level", Value::Int(*level as i64 - 1));
+                let c = ("c", inline(content, 24, Some(depth)));
+                let k = ("k", text("heading"));
+                match listed {
+                    Some(n) => dict([k, level, c, ("id", text(format!("h{n}")))]),
+                    None => dict([k, level, c]),
+                }
+            }
             Block::Paragraph(c) => dict([("k", text("par")), ("c", inline(c, 40, Some(depth)))]),
             Block::Math(math) => dict([("k", text("block")), ("f", math_value(math, Some(depth)))]),
             Block::List {
@@ -437,6 +447,11 @@ fn blocks(source: &[Block], attachments: &Attachments, depth: i64) -> Result<Val
                     ("items", list(all)),
                 ])
             }
+            // A formula in a note has the room of one list level less.
+            Block::Note(inner) => dict([
+                ("k", text("note")),
+                ("blocks", blocks(inner, attachments, depth + 1)?),
+            ]),
             Block::Code { language, text: t } => dict([
                 ("k", text("code")),
                 ("lang", text(language.clone())),
@@ -455,9 +470,14 @@ fn blocks(source: &[Block], attachments: &Attachments, depth: i64) -> Result<Val
                 ])
             }
             Block::Table { columns, rows } => {
-                let head = columns
-                    .iter()
-                    .map(|c| dict([("name", text(breakable(&c.name, 24)))]));
+                let head = columns.iter().map(|c| {
+                    let name = text(breakable(&c.name, 24));
+                    if c.pen {
+                        dict([("name", name), ("pen", Value::Bool(true))])
+                    } else {
+                        dict([("name", name)])
+                    }
+                });
                 let lines = rows.iter().map(|row| {
                     let cells: Vec<String> = row
                         .cells
@@ -484,6 +504,17 @@ fn blocks(source: &[Block], attachments: &Attachments, depth: i64) -> Result<Val
         });
     }
     Ok(list(out))
+}
+
+fn contents(source: &model::Contents, most: usize) -> Value {
+    let lines = source.lines.iter().enumerate().map(|(i, line)| {
+        dict([
+            ("level", Value::Int(line.level as i64 - 2)),
+            ("id", text(format!("h{}", i + 1))),
+            ("c", inline(&line.content, most, Some(0))),
+        ])
+    });
+    dict([("title", text(source.title)), ("lines", list(lines))])
 }
 
 /// The name the engine gives a theme font. It is not always the family name:
@@ -665,8 +696,101 @@ fn compile(
     .filter(|_| (1..=9999).contains(&stamp.year))
     .ok_or(RenderError::BadInput("The date is not a real date"))?;
 
-    let world = world(theme, data, maths);
-    let result = typst::compile::<PagedDocument>(&world)
+    let first = export(&world(theme, data.clone(), maths), stamp, date, standard);
+    if !lacks_glyph(&first) {
+        return first;
+    }
+    // The maths font has characters that no other one has, such as `①`. It is
+    // not there from the start, as that could change the bytes of a document
+    // that prints without it.
+    let again = if maths {
+        first
+    } else {
+        export(&world(theme, data.clone(), true), stamp, date, standard)
+    };
+    if !lacks_glyph(&again) {
+        return again;
+    }
+    let missing = missing_glyphs(theme, &data);
+    if missing.is_empty() {
+        again
+    } else {
+        Err(RenderError::NoGlyph(missing))
+    }
+}
+
+/// Whether the engine stopped at a character that no font could show.
+fn lacks_glyph(made: &Result<Vec<u8>, RenderError>) -> bool {
+    matches!(made, Err(RenderError::Engine(why)) if why.contains("could not be displayed with"))
+}
+
+/// Every character of the strings in `value`.
+fn printed(value: &Value, out: &mut Vec<char>) {
+    match value {
+        Value::Str(s) => out.extend(s.as_str().chars()),
+        Value::Array(items) => items.iter().for_each(|v| printed(v, out)),
+        Value::Dict(members) => members.iter().for_each(|(_, v)| printed(v, out)),
+        _ => {}
+    }
+}
+
+/// The most characters that are tried, and the most that are reported.
+const MOST_TRIED: usize = 1000;
+const MOST_MISSING: usize = 10;
+
+/// The first characters of `data` that no font can show. A letter that is in no
+/// font can still be built from its parts, so the engine sets each such
+/// character in a paragraph of its own, and one layout tries them all.
+fn missing_glyphs(theme: &Theme, data: &Value) -> Vec<char> {
+    let mut all = Vec::new();
+    printed(data, &mut all);
+    let mut seen = BTreeSet::new();
+    let fonts = world(theme, Value::None, true).fonts;
+    let tried: Vec<char> = all
+        .into_iter()
+        .filter(|&c| !c.is_ascii() && c != MARK && seen.insert(c))
+        .filter(|&c| {
+            !fonts
+                .iter()
+                .any(|f| f.info().coverage.contains(u32::from(c)))
+        })
+        .take(MOST_TRIED)
+        .collect();
+    let names = [&theme.text_font, &theme.code_font, &theme.heading_font];
+    let alone = list(tried.iter().map(|&c| text(c)));
+    let mut world = world(theme, alone, true);
+    world.main = Source::detached(format!(
+        "#set text(font: (\"{}\", \"{}\", \"{}\"))\n#for c in sys.inputs.doc {{ c; parbreak() }}",
+        names[0], names[1], names[2]
+    ));
+    let mut lacking = BTreeSet::new();
+    if let Ok(document) = typst::compile::<PagedDocument>(&world).output {
+        for page in document.pages() {
+            let mut all = Vec::new();
+            runs(&page.frame, Point::zero(), &mut all);
+            for (_, run) in all {
+                // Glyph 0 stands for a character that the font does not have.
+                for glyph in run.glyphs.iter().filter(|g| g.id == 0) {
+                    lacking.extend(run.text[glyph.range()].chars());
+                }
+            }
+        }
+    }
+    comemo::evict(0);
+    tried
+        .into_iter()
+        .filter(|c| lacking.contains(c))
+        .take(MOST_MISSING)
+        .collect()
+}
+
+fn export(
+    world: &Memory,
+    stamp: &Stamp,
+    date: Datetime,
+    standard: PdfStandard,
+) -> Result<Vec<u8>, RenderError> {
+    let result = typst::compile::<PagedDocument>(world)
         .output
         .map_err(|e| match messages(&e) {
             why if why.contains("tegas-wide-formula") => RenderError::DoesNotFit(
@@ -707,6 +831,9 @@ fn document_data(
         size.text(value);
     }
     size.blocks(&model.blocks);
+    // Each line of the contents list is a piece.
+    let lines = model.contents.as_ref().map_or(0, |c| c.lines.len());
+    size.pieces = size.pieces.saturating_add(lines);
     size.check()?;
     let mut shown = BTreeSet::new();
     pictures(&model.blocks, &mut shown);
@@ -716,7 +843,7 @@ fn document_data(
     }
     if pixels > MOST_PIXELS {
         return Err(RenderError::TooLarge(
-            "Its pictures have more than 80 million pixels together. Make them smaller",
+            "Its pictures have more than 220 million pixels together. Make them smaller",
         ));
     }
     let (lang, region) = language(Some(&model.lang));
@@ -725,7 +852,7 @@ fn document_data(
     // Narrow cells need more places where a long word may break.
     let narrow = layout.facts != Facts::List || layout.title == Title::Side;
     let [font, mono, display, lay] = style(theme, layout)?;
-    let data = dict([
+    let mut data = dict([
         ("kind", text("document")),
         title,
         shown,
@@ -749,6 +876,10 @@ fn document_data(
         ),
         ("blocks", blocks(&model.blocks, attachments, 0)?),
     ]);
+    // Only a document with a contents list has the member.
+    if let (Value::Dict(members), Some(list)) = (&mut data, &model.contents) {
+        members.insert(Str::from("contents"), contents(list, 24));
+    }
     Ok((data, model.maths))
 }
 

@@ -1,0 +1,12 @@
+{
+  "profile-format": 1,
+  "rule-set": 1,
+  "name": "bad-words-format",
+  "version": "1.0",
+  "title": "Words in format 1",
+  "untagged-total": "error",
+  "enums": {"result": ["pass", "fail"]},
+  "fields": {"result": "enum:result"},
+  "words": {"id": {"result": {"pass": "Lulus", "fail": "Gagal"}}},
+  "rules": []
+}

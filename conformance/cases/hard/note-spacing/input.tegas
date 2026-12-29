@@ -1,0 +1,25 @@
+---
+format: 1
+profile: blank@1.0
+title: Test
+---
+
+Text.
+> one
+>two
+> - a
+>   b
+
+- x
+> y
+
+  >  z
+> - a
+> 1. b
+> ![A](a.png)
+After the picture.
+> [`x`]{math:block}
+After the formula.
+> a
+>
+After a blank line of the note.

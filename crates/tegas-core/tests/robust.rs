@@ -94,6 +94,11 @@ fn piece() -> impl Strategy<Value = String> {
         "1. ",
         "2. ",
         "> ",
+        "\n> ",
+        "\n> ",
+        "\n>\n> ",
+        "> - ",
+        "[`x`]{math:block}",
         "---",
         "===",
         "```",
@@ -173,6 +178,38 @@ proptest! {
     }
 }
 
+/// Documents that are mostly notes, which few documents of pieces are.
+fn notes() -> impl Strategy<Value = String> {
+    let start = prop::sample::select(vec![
+        "> ", "> ", "> ", ">", "> - ", ">   ", "> 1. ", "  > ", "- ", "",
+    ]);
+    let text = prop::sample::select(vec![
+        "a",
+        "b *c*",
+        "",
+        "",
+        "![A](a.png)",
+        "[`x`]{math:block}",
+        "# h",
+        "> d",
+        "2. e",
+        "[1]{count}",
+    ]);
+    prop::collection::vec((start, text), 1..8).prop_map(|lines| {
+        let body: String = lines.iter().map(|(s, t)| format!("{s}{t}\n")).collect();
+        format!("{FRONT}{body}")
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(20000))]
+
+    #[test]
+    fn notes_keep_their_meaning(input in notes()) {
+        exercise(input.as_bytes())?;
+    }
+}
+
 /// Every conformance input, cut and joined at any place.
 fn corpus() -> Vec<String> {
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/cases");
@@ -241,6 +278,7 @@ fn a_private_key_is_found_in_every_spelling() {
         ("é <BEGIN PRIVATE KEY-----\n", 0, 3),
         ("\\<BEGIN  EC PRIVATE KEY\\-----\n", 0, 2),
         ("a\n<BEGIN\nPRIVATE KEY-----\n", 1, 1),
+        ("> <BEGIN PRIVATE\n>   KEY-----\n", 0, 3),
         ("a \\ é\\  b\\<BEGIN PRIVATE KEY-----\n", 0, 11),
     ] {
         let body = hyphens(body);

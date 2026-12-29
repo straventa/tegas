@@ -1,0 +1,9 @@
+{
+  "profile-format": 2,
+  "rule-set": 1,
+  "name": "bad-pen-count",
+  "version": "1.0",
+  "title": "A count of places to write by hand",
+  "untagged-total": "error",
+  "rules": [{"kind": "min-count", "type": "handwritten", "min": 1}]
+}

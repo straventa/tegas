@@ -34,6 +34,7 @@ The examples show only the lines that matter. Complete files are in [`../conform
 | [T1305](#t1305-list-number) | list-number | error | meaning change |
 | [T1306](#t1306-code-block) | code-block | error | meaning change |
 | [T1307](#t1307-table-shape) | table-shape | error | meaning change |
+| [T1308](#t1308-note-shape) | note-shape | error | meaning change |
 | [T1401](#t1401-stray-mark) | stray-mark | error | meaning change |
 | [T1402](#t1402-bad-escape) | bad-escape | error | meaning change |
 | [T1403](#t1403-html) | html | error | meaning change |
@@ -308,7 +309,7 @@ Bad:
 
 ### T1301 block-not-allowed
 
-A block that is not in the format: quote, horizontal line, underlined heading, indented code.
+A block that is not in the format: horizontal line, underlined heading, indented code.
 
 Severity: error. Repair: meaning change.
 
@@ -321,7 +322,7 @@ Note: read this first.
 Bad:
 
 ```text
-> Note: read this first.
+***
 ```
 
 ### T1302 heading-syntax
@@ -446,6 +447,25 @@ Bad:
 | A | B |
 |---|---|
 | 1 |
+```
+
+### T1308 note-shape
+
+A note holds a block that it cannot hold, holds nothing, or is followed by a text line without `>`.
+
+Severity: error. Repair: meaning change.
+
+Good:
+
+```text
+> Only an admin sees this tab.
+```
+
+Bad:
+
+```text
+> Only an admin
+sees this tab.
 ```
 
 ## Inline content
@@ -580,7 +600,7 @@ Bad:
 
 ### T1502 bad-value
 
-The text does not fit its type. The message names the type and shows a right example. In a list, a comma inside an item needs inline code around the item.
+The text does not fit its type. The message names the type and shows a right example. In a list, a comma inside an item needs inline code around the item. A cell of a `handwritten` column must be empty.
 
 Severity: error. Repair: meaning change.
 
@@ -612,7 +632,7 @@ The area is [`\pi r^2 \def`]{math}.
 
 ### T1503 bad-type-use
 
-A known type with a wrong option or argument, or in a place where it is not allowed.
+A known type with a wrong option or argument, or in a place where it is not allowed. `handwritten` is only the type of a column, without option or argument.
 
 Severity: error. Repair: meaning change.
 

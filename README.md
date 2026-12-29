@@ -104,6 +104,7 @@ cargo install --path crates/tegas-cli
 ## Guides
 
 - [Write your first document](docs/guides/first-document.md)
+- [Sign on paper and by login](docs/guides/paper-and-digital-signing.md)
 - [Sign a contract with several people](docs/guides/contract-signatures.md)
 - [Host the signing page for your company](docs/guides/host-signing-page.md)
 - [Make an invoice as PDF and Excel](docs/guides/invoice-to-pdf-and-excel.md)
@@ -204,7 +205,7 @@ The exit code of `verify` is 0 if everything passed, 1 if something failed, 2 if
 
 Try it: <https://straventa.github.io/tegas/app/> (a demo with no login set up, so do not sign there). The [web site](https://straventa.github.io/tegas/) around it is made from the Markdown of this repository.
 
-A static web app, with no server of ours, has two pages. The signing page opens, reads, signs, merges, checks and finalizes sealed files. The editor checks a `.tegas` text as you type, previews it and exports one block, or the whole document as Markdown or LaTeX. Both speak English and Indonesian; the checker's own messages are in English. No login registration is built in, so read [web/README.md](web/README.md) to build and host it.
+A static web app, with no server of ours, has two pages. The signing page opens, reads, signs, merges, checks and finalizes sealed files. The editor checks a `.tegas` text as you type, previews it and exports one block, or the whole document as Markdown or LaTeX. Your own profile works there too: attach its file `name@version.json`. Both speak English and Indonesian; the checker's own messages are in English. No login registration is built in, so read [web/README.md](web/README.md) to build and host it.
 
 ## e-Meterai
 
@@ -248,6 +249,21 @@ Tegas itself uses the network only in `seal`, `sign`, `reject`, `trust add` and 
 
 ## Release notes
 
+0.4.0:
+
+- New profiles `uat@1.1`, `handover@1.1` and `acceptance-record@1.0`. They show a word for each value in English and Indonesian, name the document type in words, and have places to sign by pen. See [Sign on paper and by login](docs/guides/paper-and-digital-signing.md). `tegas new uat` and `tegas new handover` now give version 1.1. Version 1.0 stays as it is.
+- A new column type `handwritten`: a box that is filled with a pen after printing. It is not a signature.
+- Lines that start with `>` make a note, and `contents: N` in the front matter lists the headings before the text.
+- A profile of your own can give words for its values and titles, with `profile-format: 2`.
+- The PDF export takes up to 220 million pixels of pictures, up from 80 million.
+- Import reads contents lists, notes and picture captions from Word, and quotes in Markdown become notes. Import keeps the profile and the embedded source of your own profiles.
+- The name `acceptance-record` is now a released name. A file that engine 0.2.0 or older sealed with your own profile of this name stays `custom`. Give new ones another name. The same holds for your own `uat@1.1` or `handover@1.1`: give it another name.
+- The engine is now 0.3.0. It prints every document that 0.2.0 could print with the same bytes, so this version still checks, signs and finalizes files that 0.2.0 sealed.
+- An installed Tegas 0.3.0 does not know the new things. Update it first:
+  - `check` of a `.tegas` file reports the new profiles as not known (T2001), a note as a block that is not in the format (T1301), and `handwritten` as not a type (T1501).
+  - `verify` of a file that 0.4.0 sealed never checks its PDF (S3007). With `uat@1.1` or `handover@1.1` the profile is newer (S3003). With `acceptance-record@1.0` it wrongly says that the profile cannot be trusted (S3002). With a note, or another new part of the format, it wrongly reports problems in the document (S3001).
+  - A final PDF made by 0.4.0 is not checked (S7004), also for a file that 0.2.0 sealed.
+
 0.3.0:
 
 - `tegas new TYPE` writes a starter document, and `tegas profiles NAME` shows what a type needs. A new guide goes [from an empty folder to a PDF](docs/guides/first-document.md).
@@ -273,6 +289,7 @@ Tegas itself uses the network only in `seal`, `sign`, `reject`, `trust add` and 
 
 ## Read more
 
+- [Stability and exit](docs/stability.md): what stays the same, and how to leave with your content
 - [Design](docs/specs/2026-12-23-tegas-design.md)
 - [Scope update](docs/specs/2026-12-24-scope-update.md)
 - [Format](spec/SPEC.md), [sealed files](spec/SEAL.md), [target files](spec/TARGETS.md)

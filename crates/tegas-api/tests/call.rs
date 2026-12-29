@@ -154,3 +154,77 @@ fn a_wide_formula_is_warned_at_latex_export() {
     };
     assert!(!warnings.is_empty(), "{answer:?}");
 }
+
+/// The answer of an operation that must run.
+fn done(request: &str) -> Json {
+    let answer = ask(request);
+    assert_eq!(code(&answer), "0", "{}", answer.to_compact());
+    answer
+}
+
+fn bytes(answer: &Json, name: &str) -> Vec<u8> {
+    let text = answer.get(name).and_then(Json::as_str).unwrap();
+    STANDARD.decode(text).unwrap()
+}
+
+#[test]
+fn an_import_takes_a_profile_and_uses_the_source() {
+    let profile = STANDARD.encode(
+        r#"{"profile-format":1,"rule-set":1,"name":"own","version":"1.0","title":"Own","untagged-total":"warning","fields":{"period":"period"},"labels":{"id":{"profile":"Profil","period":"Masa"}},"rules":[]}"#,
+    );
+    let source = "---\nformat: 1\nprofile: own@1.0\ntitle: A\nlang: id\nperiod: 2026-12-01/2026-12-04\n---\n\n![A dot](a.png)\n";
+    let exported = done(&format!(
+        r#"{{"op":"export","to":"docx","document":"{}","embed-source":true,"profiles":{{"own@1.0":"{profile}"}},"attachments":{{"a.png":"{DOT}"}}}}"#,
+        STANDARD.encode(source)
+    ));
+    let file = STANDARD.encode(bytes(&exported, "output"));
+    let import = format!(r#""op":"import","name":"a.docx","file":"{file}""#);
+
+    let draft = done(&format!("{{{import}}}"));
+    assert!(matches!(draft.get("files"), Some(Json::Array(l)) if l.len() == 1));
+    let used = done(&format!(
+        r#"{{{import},"use-source":true,"profiles":{{"own@1.0":"{profile}"}}}}"#
+    ));
+    assert_eq!(bytes(&used, "draft"), source.as_bytes());
+    assert_eq!(used.get("files"), Some(&Json::Array(Vec::new())));
+    assert_eq!(
+        code(&ask(&format!(r#"{{{import},"use-source":true}}"#))),
+        "2"
+    );
+
+    let markdown = STANDARD.encode("## A\n");
+    let draft = done(&format!(
+        r#"{{"op":"import","name":"a.md","file":"{markdown}","profile":"own@1.0","profiles":{{"own@1.0":"{profile}"}}}}"#
+    ));
+    assert!(String::from_utf8_lossy(&bytes(&draft, "draft")).contains("\nprofile: own@1.0\n"));
+    for wrong in [
+        r#""name":"a.md","profile":"none@1.0""#,
+        r#""name":"a.json","profile":"own@1.0""#,
+    ] {
+        let answer = ask(&format!(r#"{{"op":"import","file":"{markdown}",{wrong}}}"#));
+        assert_eq!(code(&answer), "2", "{wrong}");
+    }
+}
+
+#[test]
+fn a_character_that_the_fonts_do_not_have_is_named_with_its_place() {
+    let profile = blank();
+    let document = document("The word \u{4e2d}.");
+    for (to, said) in [
+        (
+            "pdf",
+            "line 7, column 10: The PDF fonts do not have the character U+4E2D.",
+        ),
+        ("latex", "line 7, column 10: The LaTeX export cannot show"),
+    ] {
+        let answer = ask(&format!(
+            r#"{{"op":"export","to":"{to}","document":"{document}","profiles":{{"blank@1.0":"{profile}"}}}}"#
+        ));
+        assert_eq!(code(&answer), "2", "{to}");
+        assert!(
+            answer.to_compact().contains(said),
+            "{}",
+            answer.to_compact()
+        );
+    }
+}

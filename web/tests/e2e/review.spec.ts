@@ -304,6 +304,13 @@ test("the document can be read as text, in its own language", async ({ page }) =
   await expect(text).toHaveAttribute("lang", /^(en|id)$/);
 });
 
+test("an older file with its own acceptance record profile is read as text", async ({ page }) => {
+  await page.goto("/");
+  await open(page, `${cases}/profile-own-new-name/sealed.tegasx`);
+  await page.getByRole("button", { name: "Read as text" }).click();
+  await expect(page.getByRole("region", { name: "Text view" }).getByRole("heading").first()).toBeVisible();
+});
+
 test("focus stays, and forms keep their values", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Start a signing round" }).press("Enter");

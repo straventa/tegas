@@ -18,7 +18,7 @@ pub struct Exportable {
 }
 
 /// The whole document, made by `Preview::document`.
-const DOCUMENT: &[&str] = &["md", "latex"];
+const DOCUMENT: &[&str] = &["pdf", "docx", "md", "latex"];
 const TABLE: &[&str] = &["csv", "xlsx", "json", "yaml"];
 const RECORD: &[&str] = &["json-schema", "openapi", "openapi-yaml", "proto"];
 const OPERATION: &[&str] = &["openapi", "openapi-yaml"];
@@ -56,6 +56,11 @@ pub fn list(report: &Report) -> Vec<Exportable> {
             formats,
         })
     };
+    // First, so that the Export tab opens on the whole document.
+    if let Some(document) = report.document.as_ref().filter(|_| !report.has_errors()) {
+        let title = document.front_value("title").unwrap_or_default();
+        add("document:".into(), title.into(), 1, DOCUMENT);
+    }
     for (n, (heading, line, _)) in tables(report).into_iter().enumerate() {
         add(format!("table:{n}"), heading, line, TABLE);
     }
@@ -79,10 +84,6 @@ pub fn list(report: &Report) -> Vec<Exportable> {
     }
     for s in report.data.iter().flatten() {
         add(format!("data:{}", s.key), s.title.clone(), 0, DATA);
-    }
-    if let Some(document) = report.document.as_ref().filter(|_| !report.has_errors()) {
-        let title = document.front_value("title").unwrap_or_default();
-        add("document:".into(), title.into(), 1, DOCUMENT);
     }
     out
 }
@@ -175,6 +176,7 @@ fn yaml_rows(head: &[String], rows: &[Vec<String>]) -> String {
 pub fn export(
     source: &[u8],
     names: &str,
+    profiles: &dyn Fn(&str) -> Option<Vec<u8>>,
     mut report: Report,
     id: &str,
     format: &str,
@@ -191,6 +193,7 @@ pub fn export(
             // A table shows the name of a file, never its content.
             let files: Vec<_> = names.lines().map(|n| (n.into(), Vec::new())).collect();
             let options = tegas_office::ExportOptions {
+                profiles,
                 files: &files,
                 ..Default::default()
             };
@@ -265,7 +268,8 @@ mod tests {
 
     fn run(source: &str, id: &str, format: &str) -> Result<String, String> {
         let report = tegas_core::check(source.as_bytes(), &Default::default());
-        export(source.as_bytes(), "", report, id, format, &[])
+        let profiles = &tegas_core::builtin_profile;
+        export(source.as_bytes(), "", profiles, report, id, format, &[])
             .map(|b| String::from_utf8_lossy(&b).into_owned())
     }
 
@@ -282,6 +286,7 @@ mod tests {
         let csv = export(
             TABLE_DOC.as_bytes(),
             "",
+            &tegas_core::builtin_profile,
             report,
             "table:0",
             "csv",
@@ -297,6 +302,14 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_document_comes_first_and_as_pdf() {
+        let report = tegas_core::check(TABLE_DOC.as_bytes(), &Default::default());
+        let blocks = list(&report);
+        assert_eq!(blocks[0].id, "document:");
+        assert_eq!(blocks[0].formats, ["pdf", "docx", "md", "latex"]);
+    }
+
+    #[test]
     fn a_table_of_a_document_with_attachments_becomes_an_excel_file() {
         let source = include_bytes!("../../../conformance/samples/uat-payment-page-en.tegas");
         let names = "login.png\npay-card.png\npay-transfer.png\nrefund.png\nexpired.log";
@@ -305,7 +318,8 @@ mod tests {
             ..Default::default()
         };
         let report = tegas_core::check(source, &options);
-        let file = export(source, names, report, "table:1", "xlsx", &[]).unwrap();
+        let profiles = &tegas_core::builtin_profile;
+        let file = export(source, names, profiles, report, "table:1", "xlsx", &[]).unwrap();
         assert!(file.starts_with(b"PK"));
     }
 

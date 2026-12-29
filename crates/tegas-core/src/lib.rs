@@ -40,7 +40,7 @@ use profile::Profile;
 
 pub use front::{front_value_of, set_front_value, FrontError};
 pub use names::{key_of, parse_key_path};
-pub use source::{MAX_BYTES, MAX_LINE};
+pub use source::{place_of, MAX_BYTES, MAX_LINE};
 
 macro_rules! builtin {
     ($($id:literal),+) => {
@@ -52,6 +52,7 @@ macro_rules! builtin {
 }
 
 builtin!(
+    "acceptance-record@1.0",
     "api@1.0",
     "change-request@1.0",
     "config@1.0",
@@ -59,6 +60,7 @@ builtin!(
     "deliverable@1.0",
     "expense-claim@1.0",
     "handover@1.0",
+    "handover@1.1",
     "incident-review@1.0",
     "invoice@1.0",
     "minutes@1.0",
@@ -69,6 +71,7 @@ builtin!(
     "sprint@1.0",
     "statement-of-work@1.0",
     "uat@1.0",
+    "uat@1.1",
     "user-guide@1.0"
 );
 
@@ -254,19 +257,27 @@ fn difference(source: &source::Source, formatted: &str) -> Option<diag::Pos> {
 }
 
 /// The profile named in the front matter, or why it cannot be used.
-fn load_profile(id: &str, options: &Options) -> Result<Profile, (u16, String)> {
+fn load_profile(id: &str, options: &Options, parse: ReadProfile) -> Result<Profile, (u16, String)> {
     let bytes =
         (options.profiles)(id).ok_or_else(|| (2001, format!("The profile `{id}` is not known")))?;
-    Profile::parse(id, &bytes).map_err(|why| (2002, format!("The profile `{id}` is wrong: {why}")))
+    parse(id, &bytes).map_err(|why| (2002, format!("The profile `{id}` is wrong: {why}")))
 }
 
 /// Checks a document in the four stages of section 2.
 pub fn check(input: &[u8], options: &Options) -> Report {
-    run(input, options).0
+    run(input, options, Profile::parse).0
 }
 
+/// As [`check`], for the document of a file that an engine before 0.3.0
+/// sealed: its profile is read by [`Profile::parse_sealed`].
+pub fn check_sealed(input: &[u8], options: &Options) -> Report {
+    run(input, options, Profile::parse_sealed).0
+}
+
+type ReadProfile = fn(&str, &[u8]) -> Result<Profile, &'static str>;
+
 /// The report, and the model also when there are errors.
-fn run(input: &[u8], options: &Options) -> (Report, Model) {
+fn run(input: &[u8], options: &Options, parse: ReadProfile) -> (Report, Model) {
     let mut sink = Sink::default();
     let Some(Read {
         mut document,
@@ -291,7 +302,7 @@ fn run(input: &[u8], options: &Options) -> (Report, Model) {
                     .is_some_and(|(a, b)| value::is_int(a) && value::is_int(b))
         })
     });
-    let (profile, profile_fault) = match well_named.map(|id| load_profile(id, options)) {
+    let (profile, profile_fault) = match well_named.map(|id| load_profile(id, options, parse)) {
         Some(Ok(profile)) => (Some(profile), None),
         Some(Err(fault)) => (None, Some(fault)),
         None => (None, None),
@@ -349,6 +360,7 @@ fn run(input: &[u8], options: &Options) -> (Report, Model) {
                     baseline: None,
                     ..*options
                 },
+                parse,
             );
             // Only the model is compared, so a file that is gone does not matter.
             let fault = older

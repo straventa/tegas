@@ -1,0 +1,5 @@
+{
+  "about": "A note in a file with CRLF has the positions of its LF copy.",
+  "spec": "2",
+  "format": "changed"
+}

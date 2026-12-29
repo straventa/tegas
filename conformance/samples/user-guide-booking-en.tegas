@@ -1,0 +1,40 @@
+---
+format: 1
+profile: user-guide@1.0
+title: Room booking user guide
+lang: en
+contents: 3
+product: Room booking
+version: 1.4
+---
+
+## Overview
+
+Room booking shows which rooms are free and lets you book one.
+
+## Getting started
+
+Sign in with your work email. The calendar opens on today.
+
+### Book a room
+
+1. Choose a free hour.
+2. Give the meeting a name.
+3. Press **Book**.
+
+> **Note.** A booking is held for 10 minutes before payment.
+>
+> - Pay within that time.
+> - After that, the room is free again.
+
+### Cancel a booking
+
+Open the booking and press **Cancel**.
+
+> **Warning.** A cancelled booking cannot be restored.
+
+## Troubleshooting
+
+### The calendar is empty
+
+Check the date at the top of the page.

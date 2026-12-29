@@ -264,8 +264,8 @@ fn export(request: &Request) -> Result<Json, String> {
             .map_err(|e| e.to_string())?
             .into_bytes(),
         (None, "latex") => {
-            let latex =
-                tegas_render::render_latex(&report, &look()?, &files).map_err(|e| e.to_string())?;
+            let latex = tegas_render::render_latex(&report, &look()?, &files)
+                .map_err(|e| tegas_render::why_not_made(&source, &e))?;
             beside = latex.files;
             warnings = latex.warnings;
             latex.tex.into_bytes()
@@ -279,7 +279,7 @@ fn export(request: &Request) -> Result<Json, String> {
             &files,
             &engine::stamp(engine::hex(&source)),
         )
-        .map_err(|e| e.to_string())?,
+        .map_err(|e| tegas_render::why_not_made(&source, &e))?,
         (None, _) => {
             let profiles = |id: &str| profile(&own_profiles, id);
             let themes = |id: &str| theme(&own_themes, id);
@@ -346,6 +346,8 @@ fn import(request: &Request) -> Result<Json, String> {
     let title = request.text("title")?;
     let use_source = request.flag("use-source", false)?;
     let own = request.files("themes")?;
+    let own_profiles = request.files("profiles")?;
+    let chosen = request.text("profile")?;
     request.done()?;
     if bytes.len() > MAX_ATTACHMENTS {
         return Err("the file is too large".into());
@@ -355,9 +357,17 @@ fn import(request: &Request) -> Result<Json, String> {
     let mut notes = Vec::new();
     let mut files = Vec::new();
     let mut source = "none";
+    let themes = |id: &str| theme(&own, id);
+    let profiles = |id: &str| profile(&own_profiles, id);
+    let mut options = ImportOptions {
+        themes: &themes,
+        profiles: &profiles,
+        ..ImportOptions::default()
+    };
+    if let Some(profile) = chosen {
+        options.profile = profile;
+    }
     let draft = if name.ends_with(".docx") || name.ends_with(".xlsx") {
-        let themes = |id: &str| theme(&own, id);
-        let options = ImportOptions { themes: &themes };
         let import = if name.ends_with(".docx") {
             tegas_office::import_docx(&bytes, &options)
         } else {
@@ -401,14 +411,22 @@ fn import(request: &Request) -> Result<Json, String> {
         }
         match (use_source, embedded) {
             (false, _) => import.tegas.into_bytes(),
-            (true, Some(bytes)) => bytes,
+            (true, Some(bytes)) => {
+                if !files.is_empty() {
+                    notes.push(
+                        "The pictures were not written. The source names its own files.".into(),
+                    );
+                    files.clear();
+                }
+                bytes
+            }
             (true, None) => return Err("there is no source to use".into()),
         }
     } else if name.ends_with(".md") {
         if use_source {
             return Err("`use-source` is only for Word and Excel files".into());
         }
-        let import = tegas_office::import_md(&bytes).map_err(|e| e.to_string())?;
+        let import = tegas_office::import_md(&bytes, &options).map_err(|e| e.to_string())?;
         dropped = import.report.dropped;
         for guess in import.report.guesses {
             guesses.push(office_guess(guess));
@@ -419,6 +437,9 @@ fn import(request: &Request) -> Result<Json, String> {
             .ok_or("`name` must end in .docx, .xlsx, .md, .yaml, .yml, .json or .toml")?;
         if use_source {
             return Err("`use-source` is only for Word and Excel files".into());
+        }
+        if chosen.is_some() {
+            return Err("`profile` is only for Word, Excel and Markdown files".into());
         }
         // The name of the file as given, without its folder and ending.
         let title = match title {

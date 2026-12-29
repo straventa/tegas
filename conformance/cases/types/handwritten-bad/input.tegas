@@ -1,0 +1,33 @@
+---
+format: 1
+profile: blank@1.0
+title: Test
+---
+
+| Name {text} | Signature {handwritten} |
+|-------------|-------------------------|
+| Rina        | signed                  |
+
+| Name {text} | Signature {handwritten list} |
+|-------------|------------------------------|
+| Rina        |                              |
+
+| Name {text} | Signature {handwritten sum} |
+|-------------|-----------------------------|
+| Rina        |                             |
+
+| Name {text} | Signature {handwritten optional} |
+|-------------|----------------------------------|
+| Rina        |                                  |
+
+| Name {text} | Signature {handwritten:pen} |
+|-------------|-----------------------------|
+| Rina        |                             |
+
+[x]{handwritten}
+
+## Data {data}
+
+| Key       | Type        | Value |
+|-----------|-------------|-------|
+| signature | handwritten | x     |

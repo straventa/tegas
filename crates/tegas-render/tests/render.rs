@@ -4,7 +4,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use tegas_core::ast::{Block, BlockKind, CellContent, Inline, InlineKind};
-use tegas_core::profile::field_label;
+use tegas_core::profile::{field_label, Profile};
 use tegas_core::value::TypeName;
 use tegas_render::{
     append_signature_page, engine_version, render_html, render_pdf, Attachments, RenderError,
@@ -45,6 +45,8 @@ fn packed(text: &str) -> String {
 /// The texts a reader must find, worked out from the document tree alone.
 struct Expected<'a> {
     locale: &'a Locale,
+    profile: Option<&'a Profile>,
+    lang: &'a str,
     words: Vec<String>,
     /// A formula is set as maths, not as its source. HTML keeps the source.
     formulas: Vec<String>,
@@ -100,6 +102,7 @@ impl Expected<'_> {
                         self.blocks(&item.blocks, data);
                     }
                 }
+                BlockKind::Note(blocks) => self.blocks(blocks, data),
                 BlockKind::Code { text, .. } => self.text(text),
                 BlockKind::Table(table) => {
                     for column in &table.columns {
@@ -108,13 +111,24 @@ impl Expected<'_> {
                     for row in &table.rows {
                         for (cell, column) in row.cells.iter().zip(&table.columns) {
                             let ty = column.ty.as_ref().map_or("", |t| t.name.as_str());
+                            // A value of a list of the profile is shown by
+                            // its word (SPEC 14.4).
+                            let list = column.ty.as_ref().and_then(|t| t.argument.as_deref());
+                            let (profile, lang) = (self.profile, self.lang);
+                            let word = |raw: &str| profile?.shown_value(list?, raw, lang);
                             match &cell.content {
                                 CellContent::Blank => {}
                                 CellContent::Rich(c) => self.inline(c, data),
-                                CellContent::Value { raw, .. } => self.value(ty, raw, data),
+                                CellContent::Value { raw, .. } => match word(raw) {
+                                    Some(word) if !data => self.text(&word),
+                                    _ => self.value(ty, raw, data),
+                                },
                                 CellContent::List(items) => {
                                     for item in items {
-                                        self.value(ty, &item.raw, data);
+                                        match word(&item.raw) {
+                                            Some(word) if !data => self.text(&word),
+                                            _ => self.value(ty, &item.raw, data),
+                                        }
                                     }
                                 }
                                 CellContent::Marker { label } => self.text(label),
@@ -138,6 +152,10 @@ fn every_sample_shows_all_its_text() {
         let document = report.document.as_ref().unwrap();
         let mut expected = Expected {
             locale: theme.locale(document.front_value("lang")),
+            profile: report.profile.as_ref(),
+            lang: document
+                .front_value("lang")
+                .unwrap_or_else(|| theme.default_locale()),
             words: Vec::new(),
             formulas: Vec::new(),
         };
@@ -365,10 +383,10 @@ fn a_character_without_a_glyph_is_an_error() {
         "---\nformat: 1\nprofile: blank@1.0\ntitle: A\n---\n\n\u{65e5}\u{672c}\n",
         &files,
     );
-    assert!(matches!(
+    assert_eq!(
         render_pdf(&report, &theme(), &files, &cases::stamp()),
-        Err(RenderError::Engine(_))
-    ));
+        Err(RenderError::NoGlyph(vec!['\u{65e5}', '\u{672c}']))
+    );
 }
 
 #[test]

@@ -1,0 +1,5 @@
+{
+  "about": "The shape of a note is checked before its inline content, and a note has one error.",
+  "spec": "5.8",
+  "format": "refused"
+}

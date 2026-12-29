@@ -11,14 +11,24 @@ use tegas_theme::Theme;
 
 use crate::{error, export};
 
-/// `names` is one attached file name on each line.
-fn check_with(source: &[u8], names: &str) -> Report {
+/// The bytes of the profile `name@version`: an attached file
+/// `name@version.json`, or else a released one, as `--profile-dir` does.
+fn profile_of(files: &BTreeMap<String, Vec<u8>>, id: &str) -> Option<Vec<u8>> {
+    let own = files.get(&format!("{id}.json")).cloned();
+    own.or_else(|| tegas_core::builtin_profile(id))
+}
+
+/// `names` is one attached file name on each line. `files` holds the bytes of
+/// the attached files that may be profiles.
+fn check_with(source: &[u8], names: &str, files: &BTreeMap<String, Vec<u8>>) -> Report {
     let names: Vec<String> = names.lines().map(String::from).collect();
+    let profiles = |id: &str| profile_of(files, id);
     tegas_core::check(
         source,
         &Options {
+            profiles: &profiles,
             attachments: &names,
-            ..Options::default()
+            baseline: None,
         },
     )
 }
@@ -27,7 +37,10 @@ fn check_with(source: &[u8], names: &str) -> Report {
 /// the names of the files that the document points at.
 #[wasm_bindgen]
 pub fn check(source: &[u8], names: &str) -> String {
-    let report = check_with(source, names);
+    Preview::new().check(source, names)
+}
+
+fn answer(report: Report) -> String {
     let diagnostics = report.diagnostics.iter().map(|d| d.to_json()).collect();
     let blocks = export::list(&report)
         .into_iter()
@@ -114,7 +127,8 @@ pub fn set_theme(source: &str, id: &str) -> Result<String, String> {
     tegas_core::set_front_value(source, "theme", id, &["lang", "title"]).map_err(broken)
 }
 
-/// One HTML page of a document without errors. Images are the attached files.
+/// One HTML page of a document without errors. Images and own profiles are the
+/// attached files.
 #[wasm_bindgen]
 pub struct Preview {
     names: BTreeMap<String, Vec<u8>>,
@@ -146,18 +160,54 @@ impl Preview {
         Ok(tegas_render::fonts_left_out(&theme).join("\n"))
     }
 
-    /// The whole document as `md` or `latex`. LaTeX with pictures is a zip of
-    /// the .tex file and the pictures.
+    /// As `check`, with the attached profile files.
+    pub fn check(&self, source: &[u8], names: &str) -> String {
+        answer(check_with(source, names, &self.names))
+    }
+
+    /// As `export_block`, with the attached profile files.
+    pub fn export_block(
+        &self,
+        source: &[u8],
+        names: &str,
+        block: &str,
+        format: &str,
+        allow: &str,
+    ) -> Result<Vec<u8>, String> {
+        let allow: Vec<_> = allow
+            .lines()
+            .filter_map(tegas_data::Loss::from_name)
+            .collect();
+        let report = check_with(source, names, &self.names);
+        let profiles = |id: &str| profile_of(&self.names, id);
+        export::export(source, names, &profiles, report, block, format, &allow)
+            .map_err(|e| error(None, &e))
+    }
+
+    /// The whole document as `pdf`, `docx`, `md` or `latex`. LaTeX with
+    /// pictures is a zip of the .tex file and the pictures. Only the module with
+    /// the PDF engine makes a PDF.
     pub fn document(&self, source: &[u8], format: &str) -> Result<Vec<u8>, String> {
         let (report, theme) = self.open(source)?;
         let fail = |e: tegas_render::RenderError| error(None, &e.to_string());
         match format {
+            "pdf" => self.pdf(source, &report, &theme),
+            "docx" => {
+                let files: Vec<_> = self.names.clone().into_iter().collect();
+                let profiles = |id: &str| profile_of(&self.names, id);
+                let options = tegas_office::ExportOptions {
+                    profiles: &profiles,
+                    files: &files,
+                    ..Default::default()
+                };
+                tegas_office::export_docx(source, &options).map_err(|e| error(None, &e.message))
+            }
             "md" => tegas_render::render_markdown(&report, &theme)
                 .map(String::into_bytes)
                 .map_err(fail),
             "latex" => {
-                let made =
-                    tegas_render::render_latex(&report, &theme, &self.names).map_err(fail)?;
+                let made = tegas_render::render_latex(&report, &theme, &self.names)
+                    .map_err(|e| error(None, &tegas_render::why_not_made(source, &e)))?;
                 if made.files.is_empty() {
                     return Ok(made.tex.into_bytes());
                 }
@@ -171,9 +221,22 @@ impl Preview {
 }
 
 impl Preview {
+    /// The same call as `tegas export pdf`, so the bytes are the same.
+    #[cfg(feature = "engine")]
+    fn pdf(&self, source: &[u8], report: &Report, theme: &Theme) -> Result<Vec<u8>, String> {
+        let stamp = crate::engine::stamp(crate::engine::hex(source));
+        tegas_render::render_pdf(report, theme, &self.names, &stamp)
+            .map_err(|e| error(None, &tegas_render::why_not_made(source, &e)))
+    }
+
+    #[cfg(not(feature = "engine"))]
+    fn pdf(&self, _: &[u8], _: &Report, _: &Theme) -> Result<Vec<u8>, String> {
+        Err(error(None, "The PDF needs the PDF engine."))
+    }
+
     fn open(&self, source: &[u8]) -> Result<(Report, Theme), String> {
         let names: Vec<&str> = self.names.keys().map(String::as_str).collect();
-        let report = check_with(source, &names.join("\n"));
+        let report = check_with(source, &names.join("\n"), &self.names);
         let id = report
             .document
             .as_ref()
@@ -195,12 +258,7 @@ pub fn export_block(
     format: &str,
     allow: &str,
 ) -> Result<Vec<u8>, String> {
-    let allow: Vec<_> = allow
-        .lines()
-        .filter_map(tegas_data::Loss::from_name)
-        .collect();
-    let report = check_with(source, names);
-    export::export(source, names, report, block, format, &allow).map_err(|e| error(None, &e))
+    Preview::new().export_block(source, names, block, format, allow)
 }
 
 #[cfg(test)]
@@ -211,6 +269,46 @@ mod tests {
 
     fn set(text: &str, id: &str) -> String {
         set_theme(text, id).unwrap()
+    }
+
+    #[test]
+    fn an_attached_profile_file_is_used_for_check_and_exports() {
+        const OWN: &[u8] = include_bytes!("../../../conformance/profiles/blank@1.0.json");
+        const DOC: &[u8] = b"---\nformat: 1\nprofile: blank@1.0\ntitle: T\nlang: en\n---\n\n\
+            ## Items\n\n| Item {text} |\n|---|\n| A |\n";
+        let mut preview = Preview::new();
+        assert!(preview
+            .check(DOC, "")
+            .contains("The profile `blank@1.0` is not known"));
+        preview.attach("blank@1.0.json".into(), OWN.to_vec());
+        let checked = preview.check(DOC, "blank@1.0.json");
+        assert!(checked.contains(r#""errors":0"#), "{checked}");
+        preview.html(DOC).unwrap();
+        for format in ["docx", "md", "latex"] {
+            preview.document(DOC, format).unwrap();
+        }
+        let sheet = preview.export_block(DOC, "blank@1.0.json", "table:0", "xlsx", "");
+        assert!(sheet.unwrap().starts_with(b"PK"));
+        // A changed copy of a released profile is refused.
+        let mut preview = Preview::new();
+        preview.attach("record@1.0.json".into(), b"{}".to_vec());
+        let doc = String::from_utf8_lossy(DOC).replace("blank@1.0", "record@1.0");
+        let checked = preview.check(doc.as_bytes(), "");
+        assert!(
+            checked.contains("changed copy of a released profile"),
+            "{checked}"
+        );
+    }
+
+    #[test]
+    fn latex_names_the_line_of_a_character_that_it_lacks() {
+        let text = "---\nformat: 1\nprofile: record@1.0\ntitle: T\nlang: en\ndate: 2026-12-07\n\
+             owner: Ana\nstatus: accepted\n---\n\n## Context\n\nA \u{1f600}\n\n## Decision\n\nB.\n\n\
+             ## Consequences\n\nC.\n";
+        let why = Preview::new()
+            .document(text.as_bytes(), "latex")
+            .unwrap_err();
+        assert!(why.contains("line 13, column 3"), "{why}");
     }
 
     #[test]
@@ -294,6 +392,27 @@ mod tests {
                 let named = left.lines().any(|name| name == font);
                 assert!(carried != named, "{id}: {font}");
             }
+        }
+    }
+
+    #[test]
+    fn the_whole_document_as_word_and_pdf() {
+        let source = include_bytes!("../../../conformance/samples/quotation-booking-en.tegas");
+        let preview = Preview::new();
+        let word = preview.document(source, "docx").unwrap();
+        assert!(word.starts_with(b"PK"));
+        #[cfg(not(feature = "engine"))]
+        assert!(preview
+            .document(source, "pdf")
+            .unwrap_err()
+            .contains("needs the PDF engine"));
+        #[cfg(feature = "engine")]
+        {
+            let (report, theme) = preview.open(source).unwrap();
+            let stamp = crate::engine::stamp(crate::engine::hex(source));
+            let command =
+                tegas_render::render_pdf(&report, &theme, &Default::default(), &stamp).unwrap();
+            assert_eq!(preview.document(source, "pdf").unwrap(), command);
         }
     }
 

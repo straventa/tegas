@@ -302,9 +302,16 @@
 #let data-table(n, lead: none) = context {
   let base = th.table
   let width(body) = measure(in-table(base, body)).width
-  let cells = n.rows.map(row => row.cells.map(cell => {
-    let body = inline(cell)
-    if row.total { strong(body) } else { body }
+  // A column with a place for a pen. Each cell of a data row is a box of at
+  // least 40 mm by 25 mm, and smaller letters do not make it smaller.
+  let pens = n.head.map(h => h.at("pen", default: false))
+  let boxed-cell(row, i) = pens.at(i) and not row.total
+  let cells = n.rows.map(row => row.cells.enumerate().map(((i, cell)) => {
+    if boxed-cell(row, i) { block(width: 0pt, height: 25mm, breakable: false) }
+    else {
+      let body = inline(cell)
+      if row.total { strong(body) } else { body }
+    }
   }))
   let narrow = n.head.map(h => calc.max(0pt, ..units(h.name).map(u => width(strong(u)))))
   let wide = n.head.map(h => width(strong(h.name)))
@@ -330,7 +337,7 @@
     }
   }
   let count = n.head.len()
-  let scaled(all, t) = all.map(w => w * (t.size / base) + 2 * t.inset + 0.2pt)
+  let scaled(all, t) = all.enumerate().map(((i, w)) => calc.max(w * (t.size / base) + 2 * t.inset + 0.2pt, if pens.at(i) { 40mm } else { 0pt }))
   let choice = tries.find(t => scaled(narrow, t).sum() <= t.room)
   if choice == none { panic("tegas-too-wide") }
   let low = scaled(narrow, choice)
@@ -379,8 +386,10 @@
       // Text on the accent colour is in the background colour.
       if lay.tables == "stripes" { text(fill: th.background, strong(h.name)) } else { strong(h.name) }
     })),
-    ..n.rows.enumerate().map(((r, row)) => cells.at(r).map(body => {
-      if row.total {
+    ..n.rows.enumerate().map(((r, row)) => cells.at(r).enumerate().map(((i, body)) => {
+      if boxed-cell(row, i) {
+        table.cell(breakable: not whole.at(r), stroke: 0.5pt + th.muted, body)
+      } else if row.total {
         table.cell(breakable: not whole.at(r), stroke: (top: 1pt + th.accent, bottom: 1pt + th.accent), body)
       } else {
         table.cell(breakable: not whole.at(r), body)
@@ -410,7 +419,11 @@
 }
 
 #let render(n) = {
-  if n.k == "heading" { heading(level: n.level, inline(n.c)) }
+  if n.k == "heading" {
+    // A heading of the contents list has a label that its line links to.
+    if "id" in n [#heading(level: n.level, inline(n.c))#label(n.id)]
+    else { heading(level: n.level, inline(n.c)) }
+  }
   else if n.k == "par" { par(inline(n.c)) }
   else if n.k == "list" {
     let items = n.items.map(item => item.map(render).join())
@@ -425,6 +438,9 @@
       stroke: if lay.tables in ("open", "grid") { 0.5pt + th.line },
       raw(n.t, block: true, lang: if n.lang == "" { none } else { n.lang }),
     )
+  }
+  else if n.k == "note" {
+    block(width: 100%, fill: th.fill, stroke: (left: 3pt + th.accent), inset: 8pt, n.blocks.map(render).join())
   }
   else if n.k == "image" { picture(n) }
   else if n.k == "block" { formula(n.f, true) }
@@ -502,7 +518,7 @@
 // A lower heading that leads straight into a table, code or a picture stands at
 // the left with it.
 #let placed(n, left: false) = {
-  if lay.headings == "hanging" and n.k in ("par", "list") {
+  if lay.headings == "hanging" and n.k in ("par", "list", "note") {
     let gap = th.leading + 0.6em
     block(width: 100%, inset: (left: 20%), above: gap, below: gap, render(n))
   } else if left {
@@ -537,8 +553,31 @@
   headings.join()
 }
 
+// The list of headings, after the facts. The body starts on a new page.
+#let contents(c) = {
+  heading(level: 1, outlined: false, bookmarked: false, c.title)
+  {
+    show underline: it => it.body
+    show link: set text(fill: th.text)
+    grid(
+      columns: (1fr, auto),
+      column-gutter: 1em,
+      row-gutter: 0.55em,
+      ..c.lines.map(l => {
+        let line = link(label(l.id), inline(l.c))
+        (
+          grid.cell(inset: (left: l.level * 1.2em), if l.level == 0 { strong(line) } else { line }),
+          grid.cell(align: bottom + right, context str(counter(page).at(label(l.id)).first())),
+        )
+      }).flatten(),
+    )
+  }
+  pagebreak(weak: true)
+}
+
 #if d.kind == "document" {
   opening()
+  if "contents" in d { contents(d.contents) }
   if lay.wide == "turn" { flow(d.blocks) } else { d.blocks.zip(lefts(d.blocks)).map(((n, left)) => placed(n, left: left)).join() }
 } else {
   title(d.shown)

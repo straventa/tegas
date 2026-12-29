@@ -161,6 +161,10 @@ class Other(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(ours["draft"], draft.read_bytes())
 
+    def test_import_with_a_profile(self):
+        ours = tegas.import_file("a.md", "## A\n\nText.\n", profile="uat@1.0")
+        self.assertIn(b"profile: uat@1.0", ours["draft"])
+
     def test_verify(self):
         """Every sealed case, with its final PDF, newer files and roots."""
         seal = CONFORMANCE / "seal"

@@ -36,6 +36,12 @@ const titles: Record<string, [string, string]> = {
   "payment-receipt": ["Payment receipt", "Kuitansi pembayaran"],
   "expense-claim-perjalanan": ["Expense claim: travel", "Klaim biaya: perjalanan"],
   "incident-review-checkout": ["Incident review: checkout", "Tinjauan insiden: pembayaran toko"],
+  "uat-booking": ["User acceptance test: room booking", "Uji penerimaan pengguna: pemesanan ruang"],
+  "uat-gudang": ["User acceptance test: warehouse app", "Uji penerimaan pengguna: aplikasi gudang"],
+  "handover-signed": ["Handover record: signed by pen", "Berita acara serah terima: tanda tangan basah"],
+  "acceptance-booking": ["Acceptance record: room booking", "Berita acara penerimaan: pemesanan ruang"],
+  "berita-acara-penerimaan": ["Acceptance record: warehouse", "Berita acara penerimaan: gudang"],
+  "user-guide-booking": ["User guide: room booking", "Panduan pengguna: pemesanan ruang"],
 };
 
 /** What the document is written in. */

@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use sha2::{Digest, Sha256};
+use tegas_core::diag::Pos;
 
 mod html;
 mod latex;
@@ -82,8 +83,12 @@ pub enum RenderError {
     TooLarge(&'static str),
     /// Something does not fit on the page, so it would be cut off.
     DoesNotFit(&'static str),
+    /// Characters that no PDF font has. [`glyph_problems`] says where they are.
+    NoGlyph(Vec<char>),
     /// The LaTeX file would not show the whole document.
     Latex(String),
+    /// A character that the font of the LaTeX file does not have.
+    LatexGlyph(char),
     /// The PDF engine refused.
     Engine(String),
     /// The PDF to add a page to cannot be read.
@@ -107,8 +112,21 @@ impl fmt::Display for RenderError {
             BadInput(why) => f.write_str(why),
             TooLarge(why) => write!(f, "The document is too big for PDF export. {why}"),
             DoesNotFit(why) => write!(f, "The PDF cannot be made without losing content. {why}"),
+            NoGlyph(missing) => {
+                let all: Vec<String> = missing.iter().take(10).map(|&c| code_point(c)).collect();
+                write!(
+                    f,
+                    "The PDF fonts do not have: {}. Change the text, or export HTML or Word",
+                    all.join(", ")
+                )
+            }
             Engine(why) => write!(f, "The PDF cannot be made: {why}"),
             Latex(why) => f.write_str(why),
+            LatexGlyph(c) => write!(
+                f,
+                "The LaTeX export cannot show `{c}` ({}): its font does not have it. Change the text, or export a PDF",
+                code_point(*c)
+            ),
             Pdf(why) => write!(f, "The PDF cannot be read: {why}"),
         }
     }
@@ -116,10 +134,73 @@ impl fmt::Display for RenderError {
 
 impl std::error::Error for RenderError {}
 
+fn code_point(c: char) -> String {
+    format!("U+{:04X}", u32::from(c))
+}
+
+/// What to say about the characters that stopped an export, with their places
+/// in `source`; `None` for an error that is not about characters.
+pub fn character_problems(
+    source: &[u8],
+    error: &RenderError,
+) -> Option<Vec<(Option<Pos>, String)>> {
+    match error {
+        RenderError::NoGlyph(missing) => Some(glyph_problems(source, missing)),
+        RenderError::LatexGlyph(c) => {
+            Some(vec![(tegas_core::place_of(source, *c), error.to_string())])
+        }
+        _ => None,
+    }
+}
+
+/// Why a PDF or LaTeX file was not made, as one text. A character that the
+/// fonts do not have is named with its line and column, one on each line.
+pub fn why_not_made(source: &[u8], error: &RenderError) -> String {
+    let Some(problems) = character_problems(source, error) else {
+        return error.to_string();
+    };
+    let lines: Vec<String> = problems
+        .into_iter()
+        .map(|(at, what)| match at {
+            Some(at) => format!("line {}, column {}: {what}", at.line, at.column),
+            None => what,
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// What to say about each of the `missing` characters of a
+/// [`RenderError::NoGlyph`], with its first place in `source`, at most 10. A
+/// character that is not in the source has no place and comes last.
+pub fn glyph_problems(source: &[u8], missing: &[char]) -> Vec<(Option<Pos>, String)> {
+    // Each place is a look through the whole source.
+    let mut found: Vec<(Option<Pos>, char)> = missing
+        .iter()
+        .take(10)
+        .map(|&c| (tegas_core::place_of(source, c), c))
+        .collect();
+    found.sort_by_key(|(at, c)| (at.is_none(), at.map(|p| (p.line, p.column)), *c));
+    found
+        .into_iter()
+        .map(|(at, c)| {
+            let c = code_point(c);
+            let what = match at {
+                Some(_) => format!(
+                    "The PDF fonts do not have the character {c}. Change it, or export HTML or Word"
+                ),
+                None => format!(
+                    "The profile or theme uses the character {c}, which the PDF fonts do not have"
+                ),
+            };
+            (at, what)
+        })
+        .collect()
+}
+
 /// Raise this with every change that can give other PDF bytes for the same
 /// input: the template, the code that feeds it, value display, the fonts or the
 /// engine. The test `golden_pdf_layout` fails until it is raised.
-const LAYOUT: u32 = 8;
+const LAYOUT: u32 = 9;
 
 /// Names what made a PDF. Another value may give other bytes for the same
 /// input. It holds the layout number and a hash of the template and the fonts.

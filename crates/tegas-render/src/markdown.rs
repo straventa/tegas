@@ -141,7 +141,7 @@ fn table(columns: &[Head], rows: &[Line], out: &mut String) {
 fn block(block: &Block) -> String {
     let mut out = String::new();
     match block {
-        Block::Heading { level, content } => {
+        Block::Heading { level, content, .. } => {
             let _ = write!(out, "{} {}", "#".repeat(*level), text_of(content).trim());
         }
         Block::Paragraph(content) => out = line_start(&text_of(content)),
@@ -198,6 +198,19 @@ fn block(block: &Block) -> String {
             out.push(')');
         }
         Block::Table { columns, rows } => table(columns, rows, &mut out),
+        Block::Note(blocks) => {
+            let parts: Vec<String> = blocks.iter().map(self::block).collect();
+            for (n, line) in parts.join("\n\n").split('\n').enumerate() {
+                if n > 0 {
+                    out.push('\n');
+                }
+                out.push('>');
+                if !line.is_empty() {
+                    out.push(' ');
+                    out.push_str(line);
+                }
+            }
+        }
     }
     out
 }
@@ -218,6 +231,14 @@ pub fn render_markdown(report: &Report, theme: &Theme) -> Result<String, RenderE
     }
     if !model.meta.is_empty() {
         out.push('\n');
+    }
+    if let Some(list) = &model.contents {
+        let _ = write!(out, "\n**{}**\n\n", list.title);
+        for line in &list.lines {
+            let indent = "  ".repeat(line.depth);
+            let text = line_start(&text_of(&line.content));
+            let _ = writeln!(out, "{indent}- {text}");
+        }
     }
     for one in &model.blocks {
         out.push('\n');

@@ -53,4 +53,6 @@ pub use trust::{
     company_file_address, CompanyFile, Entry, ProviderKind, Source, TrustedList, GOOGLE,
     PUBLIC_MAIL_DOMAINS,
 };
-pub use verify::{verify, PersonReport, Report, SealedReport, UnconfirmedReport, VerifyOptions};
+pub use verify::{
+    before_0_3_0, verify, PersonReport, Report, SealedReport, UnconfirmedReport, VerifyOptions,
+};

@@ -239,6 +239,14 @@ impl Walk<'_, '_> {
                         );
                         continue;
                     }
+                    if v.type_name == "handwritten" {
+                        self.sink.add(
+                            1503,
+                            v.type_pos,
+                            "`handwritten` is only the type of a column",
+                        );
+                        continue;
+                    }
                     let resolved = resolve(
                         &v.type_name,
                         v.argument.as_deref(),
@@ -350,6 +358,7 @@ impl Walk<'_, '_> {
                         self.blocks(&mut item.blocks, tag);
                     }
                 }
+                BlockKind::Note(blocks) => self.blocks(blocks, tag),
                 BlockKind::ValueText { raw, span, .. } => {
                     if let Some(h) = tag.as_ref() {
                         self.list_value(h, raw, span.start);
@@ -505,6 +514,16 @@ impl Walk<'_, '_> {
                         .add(1503, ty.pos, "Write `{math}`, with no argument or `list`");
                     return None;
                 }
+                if ty.name == "handwritten"
+                    && (ty.argument.is_some() || c.list || c.sum || c.optional)
+                {
+                    self.sink.add(
+                        1503,
+                        ty.pos,
+                        "Write `{handwritten}`, with no argument or option",
+                    );
+                    return None;
+                }
                 resolve(
                     &ty.name,
                     ty.argument.as_deref(),
@@ -632,7 +651,9 @@ impl Walk<'_, '_> {
                         self.rich(content);
                     }
                 } else if row.kind == RowKind::Data {
-                    self.typed_cell(cell, &types[n], c.list, c.optional, true);
+                    // A place for a pen is blank in the source.
+                    let optional = c.optional || c.is_handwritten();
+                    self.typed_cell(cell, &types[n], c.list, optional, true);
                 } else if !cell.is_blank() {
                     self.typed_cell(cell, &types[n], c.list, true, true);
                 }
@@ -927,6 +948,15 @@ pub(crate) fn front(front: &mut Front, enums: &Enums, sink: &mut Sink) {
                 value::check(TypeName::Language, &raw, None),
                 Some("language"),
             ),
+            // A profile that declares the field takes the key over (SPEC 4).
+            "contents"
+                if enums
+                    .profile
+                    .is_some_and(|p| !p.fields.contains_key("contents")) =>
+            {
+                let depth = matches!(raw.as_str(), "2" | "3" | "4" | "5" | "6");
+                (fits(depth), Some("contents"))
+            }
             key => match enums.profile.and_then(|p| p.fields.get(key)) {
                 Some((name, argument)) => {
                     list = argument.as_deref().and_then(|a| enums.get(a));
@@ -948,6 +978,9 @@ pub(crate) fn front(front: &mut Front, enums: &Enums, sink: &mut Sink) {
                         version, such as uat@1.0"
                         .into(),
                     ("1", _) => "This program knows only `format: 1`".into(),
+                    ("contents", _) => "Write the deepest heading level to list, a whole \
+                        number from 2 to 6"
+                        .into(),
                     _ => TypeName::from_name(kind)
                         .map(|ty| value::hint(ty, &raw, words))
                         .unwrap_or_default(),
@@ -1076,7 +1109,11 @@ pub(crate) fn holds_private_key(text: &str) -> bool {
 pub(crate) fn private_keys(lines: &[crate::source::Line], sink: &mut Sink) {
     let chars = || {
         counted(lines.iter().enumerate().flat_map(|(n, line)| {
-            let chars = line.chars.iter().chain(&[' ']).enumerate();
+            // The `>` of a note is not part of its text.
+            let indent = line.indent();
+            let noted = !line.content && line.chars.get(indent) == Some(&'>');
+            let skip = if noted { indent + 1 } else { 0 };
+            let chars = line.chars.iter().chain(&[' ']).enumerate().skip(skip);
             chars.map(move |(i, &c)| (c, pos(n + 1, i + 1)))
         }))
     };

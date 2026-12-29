@@ -238,7 +238,8 @@ impl Writer<'_> {
         let ty = column.ty.as_ref().and_then(TypeSpec::known);
         Ok(match (&cell.content, ty) {
             (CellContent::Blank, _) => Out::Blank,
-            (CellContent::Value { raw, .. }, Some(ty)) if !verbatim => {
+            // A value of a list is text, and may be shown by a word of the profile.
+            (CellContent::Value { raw, .. }, Some(ty)) if !verbatim && ty != TypeName::Enum => {
                 self.typed(ty, raw, place)?
             }
             _ => Out::Text(self.doc.cell_text(cell, column, verbatim)?),

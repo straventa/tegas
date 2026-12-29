@@ -7,7 +7,7 @@ use tegas_core::ast::{
     Block as Source, BlockKind, Cell, CellContent, Column, Inline, InlineKind, RowKind, Table,
 };
 use tegas_core::math;
-use tegas_core::profile::{field_label, Profile};
+use tegas_core::profile::{contents_depth, contents_title, field_label, Profile};
 use tegas_core::value::TypeName;
 use tegas_core::Report;
 use tegas_theme::{Locale, Theme, DEFAULT_THEME};
@@ -44,6 +44,8 @@ pub(crate) enum Block {
     Heading {
         level: usize,
         content: Vec<Node>,
+        /// The place of the heading in the contents list, from 1.
+        listed: Option<usize>,
     },
     Paragraph(Vec<Node>),
     /// A formula on its own line.
@@ -66,17 +68,36 @@ pub(crate) enum Block {
         columns: Vec<Head>,
         rows: Vec<Line>,
     },
+    Note(Vec<Block>),
 }
 
 pub(crate) struct Head {
     pub name: String,
     /// Numbers align right.
     pub right: bool,
+    /// A place for a pen: each cell of a data row is a box.
+    pub pen: bool,
 }
 
 pub(crate) struct Line {
     pub kind: RowKind,
     pub cells: Vec<Vec<Node>>,
+}
+
+/// The list of headings before the first block.
+pub(crate) struct Contents {
+    pub title: &'static str,
+    pub lines: Vec<Entry>,
+}
+
+/// One heading of the contents list. The first has the number 1.
+pub(crate) struct Entry {
+    /// The heading level, from 2.
+    pub level: usize,
+    /// How deep it stands in the nested lists, from 0.
+    pub depth: usize,
+    /// The heading without links.
+    pub content: Vec<Node>,
 }
 
 pub(crate) struct Model {
@@ -85,13 +106,18 @@ pub(crate) struct Model {
     pub lang: String,
     /// The other front matter fields: label and printed value.
     pub meta: Vec<(String, String)>,
+    pub contents: Option<Contents>,
     pub blocks: Vec<Block>,
     /// The document has a formula, so it needs the maths font.
     pub maths: bool,
+    /// The document has a place for a pen.
+    pub pens: bool,
 }
 
 struct Build<'a> {
     locale: &'a Locale,
+    profile: Option<&'a Profile>,
+    lang: &'a str,
     /// Explicit heading ids, `id` and `term` values.
     names: HashMap<String, usize>,
     /// The explicit heading ids. These are section keys, as `keys` are.
@@ -104,6 +130,7 @@ struct Build<'a> {
     placed: HashSet<usize>,
     next: usize,
     maths: bool,
+    pens: bool,
 }
 
 /// True for each top-level block inside a tagged data or model section, where
@@ -172,6 +199,10 @@ impl<'a> Build<'a> {
                         self.collect(&item.blocks, Some(&flags));
                     }
                 }
+                BlockKind::Note(blocks) => {
+                    let flags = vec![data; blocks.len()];
+                    self.collect(blocks, Some(&flags));
+                }
                 BlockKind::Table(table) if !data => {
                     for row in &table.rows {
                         for (cell, column) in row.cells.iter().zip(&table.columns) {
@@ -213,14 +244,23 @@ impl<'a> Build<'a> {
         }
     }
 
-    fn value(&mut self, ty: &str, raw: &str, data: bool) -> Result<Vec<Node>, RenderError> {
+    fn value(
+        &mut self,
+        ty: &str,
+        list: Option<&str>,
+        raw: &str,
+        data: bool,
+    ) -> Result<Vec<Node>, RenderError> {
         use TypeName::*;
         let ty = TypeName::from_name(ty);
         if ty == Some(Math) && !data {
             return Ok(vec![Node::Math(Box::new(self.formula(raw)?))]);
         }
         let shown = match ty {
-            Some(ty) if !data => self.locale.display(ty, raw).map_err(RenderError::Value)?,
+            Some(ty) if !data => match word(self.profile, ty, list, raw, self.lang) {
+                Some(word) => word,
+                None => self.locale.display(ty, raw).map_err(RenderError::Value)?,
+            },
             _ => raw.to_string(),
         };
         let length = shown.chars().count();
@@ -305,7 +345,10 @@ impl<'a> Build<'a> {
                         None => out.extend(body),
                     }
                 }
-                InlineKind::Value(v) => out.extend(self.value(&v.type_name, &v.raw, data)?),
+                InlineKind::Value(v) => {
+                    let list = v.argument.as_deref();
+                    out.extend(self.value(&v.type_name, list, &v.raw, data)?);
+                }
             }
         }
         Ok(out)
@@ -315,14 +358,17 @@ impl<'a> Build<'a> {
         Ok(match &cell.content {
             CellContent::Blank => Vec::new(),
             CellContent::Rich(content) => self.inline(content, data)?,
-            CellContent::Value { raw, .. } => self.value(type_name(column), raw, data)?,
+            CellContent::Value { raw, .. } => {
+                self.value(type_name(column), list_name(column), raw, data)?
+            }
             CellContent::List(items) => {
                 let mut out = Vec::new();
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {
                         out.push(Node::Text(", ".into()));
                     }
-                    out.extend(self.value(type_name(column), &item.raw, data)?);
+                    let (ty, list) = (type_name(column), list_name(column));
+                    out.extend(self.value(ty, list, &item.raw, data)?);
                 }
                 out
             }
@@ -337,12 +383,14 @@ impl<'a> Build<'a> {
             .iter()
             .map(|c| Head {
                 name: c.name.clone(),
+                pen: c.is_handwritten(),
                 right: matches!(
                     TypeName::from_name(type_name(c)),
                     Some(Count | Number | Percent | Money | Quantity | Size | Duration | Port)
                 ),
             })
             .collect();
+        self.pens |= table.columns.iter().any(Column::is_handwritten);
         let mut rows = Vec::new();
         for row in &table.rows {
             let mut cells = Vec::new();
@@ -371,6 +419,7 @@ impl<'a> Build<'a> {
                 Block::Heading {
                     level: h.level.clamp(2, 6),
                     content,
+                    listed: None,
                 }
             }
             BlockKind::Paragraph(content) => match content.as_slice() {
@@ -423,13 +472,87 @@ impl<'a> Build<'a> {
                 text: text.clone(),
             },
             BlockKind::Table(table) => self.table(table, data)?,
+            BlockKind::Note(blocks) => Block::Note(
+                blocks
+                    .iter()
+                    .map(|b| self.block(b, data))
+                    .collect::<Result<_, _>>()?,
+            ),
             BlockKind::Broken(_) => return Err(RenderError::HasErrors),
         })
     }
 }
 
+/// The text of a heading without its links and link targets.
+fn unlinked(nodes: &[Node]) -> Vec<Node> {
+    let mut out = Vec::new();
+    for node in nodes {
+        match node {
+            Node::Url(_, c) | Node::Jump(_, c) => out.extend(unlinked(c)),
+            Node::Anchor(_) => {}
+            Node::Emph(c) => out.push(Node::Emph(unlinked(c))),
+            Node::Strong(c) => out.push(Node::Strong(unlinked(c))),
+            Node::Keep(c) => out.push(Node::Keep(unlinked(c))),
+            Node::Mono(c) => out.push(Node::Mono(unlinked(c))),
+            Node::Text(_) | Node::Code(_) | Node::Math(_) => out.push(node.clone()),
+        }
+    }
+    out
+}
+
+/// Numbers the headings down to `deepest` and lists them. None if there is none.
+fn contents(blocks: &mut [Block], deepest: usize, lang: &str) -> Option<Contents> {
+    let mut lines: Vec<Entry> = Vec::new();
+    // The levels of the lists that are open.
+    let mut open = Vec::new();
+    for block in blocks {
+        let Block::Heading {
+            level,
+            content,
+            listed,
+        } = block
+        else {
+            continue;
+        };
+        if *level > deepest {
+            continue;
+        }
+        while open.last().is_some_and(|l| *l >= *level) {
+            open.pop();
+        }
+        lines.push(Entry {
+            level: *level,
+            depth: open.len(),
+            content: unlinked(content),
+        });
+        open.push(*level);
+        *listed = Some(lines.len());
+    }
+    (!lines.is_empty()).then(|| Contents {
+        title: contents_title(lang),
+        lines,
+    })
+}
+
 fn type_name(column: &Column) -> &str {
     column.ty.as_ref().map_or("", |t| t.name.as_str())
+}
+
+fn list_name(column: &Column) -> Option<&str> {
+    column.ty.as_ref()?.argument.as_deref()
+}
+
+/// The word of the profile for a value of one of its lists.
+fn word(
+    profile: Option<&Profile>,
+    ty: TypeName,
+    list: Option<&str>,
+    raw: &str,
+    lang: &str,
+) -> Option<String> {
+    (ty == TypeName::Enum)
+        .then(|| profile?.shown_value(list?, raw, lang))
+        .flatten()
 }
 
 fn front_value(
@@ -437,13 +560,17 @@ fn front_value(
     raw: &str,
     profile: Option<&Profile>,
     locale: &Locale,
+    lang: &str,
 ) -> Result<String, RenderError> {
-    match profile
-        .and_then(|p| p.fields.get(key))
-        .and_then(|(name, _)| TypeName::from_name(name))
-    {
-        Some(ty) => locale.display(ty, raw).map_err(RenderError::Value),
-        None => Ok(raw.to_string()),
+    let Some((name, list)) = profile.and_then(|p| p.fields.get(key)) else {
+        return Ok(raw.to_string());
+    };
+    let Some(ty) = TypeName::from_name(name) else {
+        return Ok(raw.to_string());
+    };
+    match word(profile, ty, list.as_deref(), raw, lang) {
+        Some(word) => Ok(word),
+        None => locale.display(ty, raw).map_err(RenderError::Value),
     }
 }
 
@@ -467,17 +594,27 @@ pub(crate) fn build(report: &Report, theme: &Theme) -> Result<Model, RenderError
     let shown_lang = lang
         .clone()
         .unwrap_or_else(|| theme.default_locale().to_string());
+    let profile = report.profile.as_ref();
+    // A profile with titles has its line last, after the other facts.
+    let line = profile.and_then(|p| p.line(&shown_lang));
+    let depth = contents_depth(document, profile);
     let mut meta = Vec::new();
     for field in &document.front {
-        if !matches!(field.key.as_str(), "format" | "title" | "lang" | "theme") {
-            let shown = front_value(&field.key, &field.raw, report.profile.as_ref(), locale)?;
-            let label = field_label(report.profile.as_ref(), &field.key, &shown_lang);
-            meta.push((label, shown));
+        let key = field.key.as_str();
+        if !matches!(key, "format" | "title" | "lang" | "theme")
+            && !(key == "profile" && line.is_some())
+            && !(key == "contents" && depth.is_some())
+        {
+            let shown = front_value(key, &field.raw, profile, locale, &shown_lang)?;
+            meta.push((field_label(profile, key, &shown_lang), shown));
         }
     }
+    meta.extend(line);
 
     let mut build = Build {
         locale,
+        profile,
+        lang: &shown_lang,
         names: HashMap::new(),
         ids: HashMap::new(),
         keys: HashMap::new(),
@@ -485,6 +622,7 @@ pub(crate) fn build(report: &Report, theme: &Theme) -> Result<Model, RenderError
         placed: HashSet::new(),
         next: 0,
         maths: false,
+        pens: false,
     };
     let flags = tagged(&document.blocks);
     build.collect(&document.blocks, Some(&flags));
@@ -492,15 +630,18 @@ pub(crate) fn build(report: &Report, theme: &Theme) -> Result<Model, RenderError
     for (block, data) in document.blocks.iter().zip(&flags) {
         blocks.push(build.block(block, *data)?);
     }
+    let contents = depth.and_then(|deepest| contents(&mut blocks, deepest, &shown_lang));
     Ok(Model {
         title: document
             .front_value("title")
             .unwrap_or_default()
             .to_string(),
-        lang: shown_lang,
+        lang: shown_lang.clone(),
         meta,
+        contents,
         blocks,
         maths: build.maths,
+        pens: build.pens,
     })
 }
 

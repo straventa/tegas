@@ -22,6 +22,11 @@ struct Draft {
     files: Vec<(String, Vec<u8>)>,
     level: usize,
     tables: usize,
+    /// The characters before each line: those of the marks of a note.
+    indent: usize,
+    title: String,
+    /// The pictures that the draft names and does not hold.
+    pictures: Vec<String>,
 }
 
 /// The most entries in the list of what was dropped.
@@ -29,7 +34,7 @@ const MAX_NOTES: usize = 200;
 
 /// One line of text that the format can hold, in NFC. NFC comes first: it can
 /// make a character that needs an escape.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.nfc()
         .filter_map(|c| match c {
             '\t' | '\n' | '\r' | '\u{A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' => Some(' '),
@@ -100,10 +105,10 @@ fn words(text: &str) -> Vec<&str> {
 /// A paragraph after `first`, the indentation and list marker. It is one line,
 /// unless that is over the limit of the format: then it breaks at spaces,
 /// where a line break means the same (SPEC 5.2).
-fn paragraph(first: &str, text: String) -> String {
+fn paragraph(first: &str, text: String, limit: usize) -> String {
     let text = line_start(text);
     let mut out = format!("{first}{text}");
-    if out.chars().count() <= tegas_core::MAX_LINE {
+    if out.chars().count() <= limit {
         return out;
     }
     let indent = " ".repeat(first.len());
@@ -111,7 +116,7 @@ fn paragraph(first: &str, text: String) -> String {
     let mut length = first.len();
     for (i, word) in words(&text).into_iter().enumerate() {
         let size = word.chars().count();
-        if i > 0 && length + 1 + size > tegas_core::MAX_LINE {
+        if i > 0 && length + 1 + size > limit {
             let word = line_start(word.to_string());
             length = indent.len() + word.chars().count();
             let _ = write!(out, "\n{indent}{word}");
@@ -511,7 +516,14 @@ impl Draft {
         self.body.push('\n');
     }
 
-    fn finish(mut self, title: &str, lang: Option<&str>, source: EmbeddedSource) -> Import {
+    fn finish(
+        mut self,
+        profile: &str,
+        title: &str,
+        lang: Option<&str>,
+        fields: &[(String, String)],
+        source: EmbeddedSource,
+    ) -> Import {
         let title = clean(title).trim().to_string();
         let title = if title.is_empty() {
             self.drop_note("There was no title. Write one");
@@ -522,8 +534,9 @@ impl Draft {
         let lang = lang
             .filter(|l| value::check(TypeName::Language, l, None).is_some())
             .map_or(String::new(), |l| format!("lang: {l}\n"));
+        let fields: String = fields.iter().map(|(k, v)| format!("{k}: {v}\n")).collect();
         let mut tegas = format!(
-            "---\nformat: 1\nprofile: record@1.0\ntitle: {title}\n{lang}---\n\n{}",
+            "---\nformat: 1\nprofile: {profile}\ntitle: {title}\n{lang}{fields}---\n\n{}",
             self.body.trim_end()
         );
         tegas.truncate(tegas.trim_end().len());
@@ -597,30 +610,55 @@ fn fence(text: &str) -> String {
     "`".repeat((longest + 1).max(3))
 }
 
-pub(crate) fn from_docx(read: Docx, source: EmbeddedSource) -> Import {
-    let mut draft = Draft::default();
-    let lang = read.lang;
-    let mut title = String::new();
+/// The one note for all pictures that the draft names and does not hold.
+fn not_copied(paths: &[String]) -> Option<String> {
+    let first = paths.first()?;
+    Some(match paths.len() {
+        1 => format!("1 picture is not copied. Attach its file under the name in the draft: {first}"),
+        n => format!("{n} pictures are not copied. Attach their files under the names in the draft. The first is {first}"),
+    })
+}
+
+/// The blocks of a file, or of one note, as the body of the draft.
+fn write_blocks(draft: &mut Draft, blocks: Vec<Block>, lang: Option<&str>) {
+    let limit = tegas_core::MAX_LINE - draft.indent;
     let mut code: Vec<String> = Vec::new();
     // Open list markers: their width, for the indentation of what follows.
     let mut list: Vec<usize> = Vec::new();
     let mut in_list = false;
     // The last number at each level of the list that is open.
     let mut numbers: Vec<u32> = Vec::new();
-    let flush = |draft: &mut Draft, code: &mut Vec<String>| {
+    let mut language = String::new();
+    let flush = |draft: &mut Draft, code: &mut Vec<String>, language: &mut String| {
+        let language = std::mem::take(language);
         if code.is_empty() {
             return;
         }
         let text = code.join("\n");
         let fence = fence(&text);
-        draft.block(&format!("{fence}\n{text}\n{fence}"));
+        draft.block(&format!("{fence}{language}\n{text}\n{fence}"));
         code.clear();
     };
-    for block in read.blocks {
+    for block in blocks {
         if !matches!(&block, Block::Paragraph(Kind::Code, _)) {
-            flush(&mut draft, &mut code);
+            flush(draft, &mut code, &mut language);
         }
         match block {
+            Block::Language(of_next) => language = of_next,
+            Block::Note(blocks) => {
+                in_list = false;
+                let body = std::mem::take(&mut draft.body);
+                draft.indent += 2;
+                write_blocks(draft, blocks, lang);
+                draft.indent -= 2;
+                let inner = std::mem::replace(&mut draft.body, body);
+                let lines: Vec<String> = inner
+                    .trim_end()
+                    .lines()
+                    .map(|l| format!("> {l}").trim_end().to_string())
+                    .collect();
+                draft.block(&lines.join("\n"));
+            }
             Block::Code { language, text } => {
                 in_list = false;
                 let text: String = text
@@ -634,8 +672,8 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource) -> Import {
             Block::Picture { alt, path } => {
                 in_list = false;
                 let alt = draft.description(&alt);
-                draft.drop_note(format!("A picture is not copied. Attach its file: {path}"));
                 draft.block(&format!("![{}]({path})", escape(&alt)));
+                draft.pictures.push(path);
             }
             Block::Paragraph(Kind::Code, runs) => {
                 in_list = false;
@@ -647,9 +685,9 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource) -> Import {
                         .collect::<String>()
                 }));
             }
-            Block::Paragraph(Kind::Title, runs) if title.is_empty() => {
+            Block::Paragraph(Kind::Title, runs) if draft.title.is_empty() => {
                 // A title is plain text: it holds no formula and no line.
-                title = draft.flat(&runs, "the title", false);
+                draft.title = draft.flat(&runs, "the title", false);
             }
             Block::Paragraph(Kind::Title, runs) => {
                 let text = draft.inline(&runs, false, false);
@@ -664,7 +702,7 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource) -> Import {
             }
             Block::Paragraph(kind @ (Kind::Bullet(_) | Kind::Number(..)), runs) => {
                 let (level, number) = match kind {
-                    Kind::Number(l, n) => (l, Some(n)),
+                    Kind::Number(l, n, line) => (l, Some((n, line))),
                     Kind::Bullet(l) => (l, None),
                     _ => (0, None),
                 };
@@ -682,11 +720,15 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource) -> Import {
                 numbers.resize(level + 1, 0);
                 let marker = match number {
                     // A numbered list starts at 1 and counts up (T1305).
-                    Some(wanted) => {
+                    Some((wanted, line)) => {
                         numbers[level] = numbers[level].saturating_add(1);
                         if numbers[level] != wanted {
+                            let at = match line {
+                                0 => String::new(),
+                                line => format!(" (line {line})"),
+                            };
                             draft.drop_note(format!(
-                                "A numbered list was numbered again from 1: {wanted} became {}",
+                                "A numbered list was numbered again from 1: {wanted} became {}{at}",
                                 numbers[level]
                             ));
                         }
@@ -700,7 +742,7 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource) -> Import {
                 list.push(marker.len());
                 in_list = true;
                 let first = format!("{}{marker}", " ".repeat(indent));
-                draft.block(&paragraph(&first, text));
+                draft.block(&paragraph(&first, text, limit));
             }
             Block::Paragraph(kind, runs) => {
                 let text = draft.inline(&runs, true, false);
@@ -713,11 +755,11 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource) -> Import {
                         list.truncate(level);
                         numbers.truncate(level);
                         let indent: usize = list.iter().sum();
-                        draft.block(&paragraph(&" ".repeat(indent), text));
+                        draft.block(&paragraph(&" ".repeat(indent), text, limit));
                     }
                     _ => {
                         in_list = false;
-                        draft.block(&paragraph("", text));
+                        draft.block(&paragraph("", text, limit));
                     }
                 }
             }
@@ -761,6 +803,12 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource) -> Import {
                     (names.collect(), &rows[1..])
                 };
                 names.resize(width, String::new());
+                if width == 2 && names.iter().all(|n| clean(n).trim().is_empty()) {
+                    draft.drop_note(
+                        "A table with an empty header row got the column names `Field` and `Value`",
+                    );
+                    names = vec!["Field".into(), "Value".into()];
+                }
                 let mut shown = Vec::new();
                 let mut rich = Vec::new();
                 for row in body {
@@ -784,18 +832,26 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource) -> Import {
                             .collect::<Vec<_>>(),
                     );
                 }
-                draft.table(
-                    &names,
-                    &shown,
-                    &rich,
-                    &[],
-                    &BTreeMap::new(),
-                    lang.as_deref(),
-                );
+                draft.table(&names, &shown, &rich, &[], &BTreeMap::new(), lang);
             }
         }
     }
-    flush(&mut draft, &mut code);
+    flush(draft, &mut code, &mut language);
+}
+
+pub(crate) fn from_docx(read: Docx, source: EmbeddedSource, profile: &str) -> Import {
+    let mut draft = Draft::default();
+    let lang = read.lang;
+    let mut fields = read.fields;
+    if let Some(contents) = &read.contents {
+        let line = ("contents".to_string(), contents.deepest.to_string());
+        draft.drop_note(format!(
+            "Contents list: it became `contents: {}` in the front matter",
+            line.1
+        ));
+        fields.push(line);
+    }
+    write_blocks(&mut draft, read.blocks, lang.as_deref());
     for (what, text) in &read.around {
         draft.drop_note(format!("Text of a {what} was left out: {text}"));
     }
@@ -806,7 +862,12 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource) -> Import {
     for odd in &read.odd {
         draft.drop_note(format!("Left out: {odd}"));
     }
-    draft.finish(&title, lang.as_deref(), source)
+    // First in the list, and also there when the list is full.
+    if let Some(note) = not_copied(&draft.pictures) {
+        draft.report.dropped.insert(0, note);
+    }
+    let title = std::mem::take(&mut draft.title);
+    draft.finish(profile, &title, lang.as_deref(), &fields, source)
 }
 
 /// The text of a date for the number Excel keeps.
@@ -1017,7 +1078,7 @@ fn sheet_table(draft: &mut Draft, sheet: &Sheet) {
     draft.table(&header, &rows, &[], &known, &marks, None);
 }
 
-pub(crate) fn from_xlsx(read: Xlsx, source: EmbeddedSource) -> Import {
+pub(crate) fn from_xlsx(read: Xlsx, source: EmbeddedSource, profile: &str) -> Import {
     let mut draft = Draft::default();
     let title = read
         .sheets
@@ -1038,7 +1099,7 @@ pub(crate) fn from_xlsx(read: Xlsx, source: EmbeddedSource) -> Import {
     for odd in &read.odd {
         draft.drop_note(format!("Left out: {odd}"));
     }
-    draft.finish(&title, None, source)
+    draft.finish(profile, &title, None, &[], source)
 }
 
 #[cfg(test)]
@@ -1053,13 +1114,13 @@ mod tests {
             hidden,
             ..Run::default()
         };
-        let item = |n| Block::Paragraph(Kind::Number(0, n), vec![run(false)]);
+        let item = |n| Block::Paragraph(Kind::Number(0, n, 0), vec![run(false)]);
         let hidden = Block::Paragraph(Kind::Text, vec![run(true)]);
         let read = Docx {
             blocks: vec![item(1), hidden, item(2)],
             ..Docx::default()
         };
-        let import = from_docx(read, EmbeddedSource::None);
+        let import = from_docx(read, EmbeddedSource::None, "record@1.0");
         assert!(import.tegas.contains("2. a"), "{}", import.tegas);
     }
 
@@ -1088,7 +1149,7 @@ mod tests {
                 blocks: vec![block],
                 ..Docx::default()
             };
-            let import = from_docx(read, EmbeddedSource::None);
+            let import = from_docx(read, EmbeddedSource::None, "record@1.0");
             assert!(!import.tegas.contains("secret"), "{}", import.tegas);
             let dropped = import.report.dropped.join("\n");
             assert!(dropped.contains("Hidden text"), "{dropped}");

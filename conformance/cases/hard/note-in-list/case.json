@@ -1,0 +1,5 @@
+{
+  "about": "A `>` line inside a list item is T1304.",
+  "spec": "5.4",
+  "format": "refused"
+}

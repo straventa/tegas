@@ -1,5 +1,5 @@
 ---
-source-hash: a20f51fa64d1a6b7
+source-hash: bb63c84e545fbed2
 title: Tegas: format dokumen yang diperiksa dan bisa ditandatangani
 description: Tegas adalah format dokumen bertipe yang ketat dan terbaca seperti Markdown. Diperiksa sekali, diekspor ke banyak format, dan ditandatangani dengan login Anda sendiri.
 headline: Satu sumber yang diperiksa untuk semua keluaran, dan bisa ditandatangani.
@@ -81,7 +81,7 @@ Ini contoh dengan orang rekaan. Tidak ada pendaftaran login bawaan: seseorang ha
 
 ## Di peramban
 
-Halaman tanda tangan membuka, membaca, menandatangani, menggabungkan, memeriksa, dan memfinalkan berkas tersegel. Editor memeriksa teks `.tegas` saat Anda mengetik, menampilkan pratinjau, dan mengekspor satu blok. Tidak ada berkas yang diunggah dan tidak ada analitik. Demo di sini belum punya login, jadi jangan menandatangani di situ.
+Halaman tanda tangan membuka, membaca, menandatangani, menggabungkan, memeriksa, dan memfinalkan berkas tersegel. Editor memeriksa teks `.tegas` saat Anda mengetik, menampilkan pratinjau, dan mengekspor satu blok. Profil Anda sendiri juga bisa dipakai di sana: lampirkan berkasnya, `name@version.json`. Tidak ada berkas yang diunggah dan tidak ada analitik. Demo di sini belum punya login, jadi jangan menandatangani di situ.
 
 ## Yang tidak diklaim Tegas
 

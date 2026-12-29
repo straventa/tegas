@@ -135,8 +135,13 @@ def export(
     return answer
 
 
-def import_file(name, content, title=None, use_source=False, themes=None):
-    """A draft from a .docx, .xlsx, .md, .yaml, .json or .toml file. Check it."""
+def import_file(
+    name, content, title=None, use_source=False, themes=None, profile=None, profiles=None
+):
+    """A draft from a .docx, .xlsx, .md, .yaml, .json or .toml file. Check it.
+
+    `profile` is the `name@version` of the draft of a Word, Excel or Markdown
+    file. `profiles`: name to content."""
     answer = _call(
         "import",
         name=name,
@@ -144,6 +149,8 @@ def import_file(name, content, title=None, use_source=False, themes=None):
         title=title,
         use_source=use_source,
         themes=_files(themes),
+        profile=profile,
+        profiles=_files(profiles),
     )
     answer["draft"] = base64.b64decode(answer["draft"])
     for item in answer["files"]:

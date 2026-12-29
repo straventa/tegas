@@ -13,11 +13,17 @@
 mod commands;
 mod context;
 mod engine;
+// Not in `engine.rs`, which other crates also build.
+#[cfg(test)]
+mod frozen_tests;
 mod login;
 mod net;
 mod state;
 
 use std::process::ExitCode;
+// The made-up samples of the frozen test name these from the root.
+#[cfg(test)]
+use tegas_render::{Attachments, SignaturePage, Stamp};
 
 use clap::{Parser, Subcommand};
 

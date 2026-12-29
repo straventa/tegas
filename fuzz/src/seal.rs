@@ -20,11 +20,15 @@ struct Engine {
 
 impl Renderer for Engine {
     fn version(&self) -> &str {
-        "0.3.0"
+        "90.0.0"
     }
 
     fn released(&self) -> &[&str] {
-        &["0.2.0", "0.3.0"]
+        &["0.2.0", "90.0.0"]
+    }
+
+    fn same_bytes(&self) -> &[&str] {
+        &[]
     }
 
     fn render(&self, _: &RenderInput) -> Result<Vec<u8>, String> {
@@ -374,7 +378,7 @@ pub fn final_pdf(data: &[u8]) {
 
 /// A final PDF with one PDF signature that holds `der`.
 fn signed(pdf: &[u8], der: &[u8]) -> Vec<u8> {
-    let mut out = [pdf, b"\n%tegas-final 1-preview engine=0.3.0 attach=no\n"].concat();
+    let mut out = [pdf, b"\n%tegas-final 1-preview engine=90.0.0 attach=no\n"].concat();
     let hex: String = der.iter().map(|b| format!("{b:02x}")).collect();
     let line = |b: usize, c: usize| format!("/ByteRange [0 {b:010} {c:010} 0]");
     let start = out.len() + line(0, 0).len();

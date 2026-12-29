@@ -1,0 +1,29 @@
+---
+format: 1
+profile: acceptance-record@1.0
+title: Test
+number: 1
+client: Example Client
+vendor: Sample Vendor
+project: Shop
+phase: 1
+agreement: A-1
+---
+
+## Parties
+
+| Organisation {text} | Role {enum:party-role} |
+|---------------------|------------------------|
+| Example Client      | accepts                |
+| Sample Vendor       | delivers               |
+
+## Statement
+
+The work is accepted.
+
+## Signers
+
+| Organisation {text} | Signature {handwritten} |
+|---------------------|-------------------------|
+| Example Client      | Rina                    |
+| Sample Vendor       | Rina                    |

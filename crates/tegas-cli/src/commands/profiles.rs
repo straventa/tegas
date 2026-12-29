@@ -350,6 +350,8 @@ fn show(global: &Global, name: &str) -> Result<Outcome, String> {
     }
     let roles = profile.enums.get("signer-role");
     let rules = sentences(&profile);
+    // Language tag, list and the word for each value, in the order of the file.
+    let words = json.get("words").filter(|_| !profile.words.is_empty());
 
     if global.format == Format::Json {
         let list = |all: &[Item], name: &str| {
@@ -370,7 +372,7 @@ fn show(global: &Global, name: &str) -> Result<Outcome, String> {
             ])
         });
         let strings = |all: &[String]| Json::Array(all.iter().map(Json::str).collect());
-        let out = Json::Object(vec![
+        let mut out = vec![
             ("name".into(), Json::str(id.as_str())),
             ("title".into(), Json::str(profile.title.as_str())),
             ("released".into(), Json::Bool(profile.released)),
@@ -381,8 +383,9 @@ fn show(global: &Global, name: &str) -> Result<Outcome, String> {
                 strings(roles.map_or(&[], Vec::as_slice)),
             ),
             ("rules".into(), strings(&rules)),
-        ]);
-        context::print(&format!("{}\n", out.to_pretty()))?;
+        ];
+        out.extend(words.map(|w| ("words".into(), w.clone())));
+        context::print(&format!("{}\n", Json::Object(out).to_pretty()))?;
         return Ok(Outcome::Right);
     }
 
@@ -419,6 +422,25 @@ fn show(global: &Global, name: &str) -> Result<Outcome, String> {
     if let Some(roles) = roles {
         lines.push(String::new());
         lines.push(format!("Signer roles: {}", roles.join(", ")));
+    }
+    if let Some(Json::Object(tags)) = words {
+        lines.push(String::new());
+        lines.push("Words shown for values".into());
+        for (tag, lists) in tags {
+            let Json::Object(lists) = lists else {
+                continue;
+            };
+            for (list, words) in lists {
+                let Json::Object(words) = words else {
+                    continue;
+                };
+                let words: Vec<String> = words
+                    .iter()
+                    .filter_map(|(value, word)| Some(format!("{value} = {}", word.as_str()?)))
+                    .collect();
+                lines.push(format!("  {list} ({tag}): {}", words.join(", ")));
+            }
+        }
     }
     lines.push(String::new());
     lines.push("Rules".into());

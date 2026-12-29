@@ -1,0 +1,24 @@
+---
+format: 1
+profile: blank@1.0
+title: Test
+---
+
+> **Note.** Only an admin sees this tab,
+> and only after a login.
+>
+> - First point
+> - Second point
+>   on two lines
+
+> 1. One
+>
+>    More of one.
+>
+> 2. Two
+
+> ![A screen](screen.png)
+>
+> [`x^2`]{math:block}
+
+\> This line is text.

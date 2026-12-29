@@ -30,6 +30,7 @@ fn list(json: &Json, name: &str) -> Vec<String> {
 struct Engine {
     version: String,
     released: Vec<String>,
+    same_bytes: Vec<String>,
     /// `None` if the engine fails.
     pdf: Option<Vec<u8>>,
     made: Option<Vec<u8>>,
@@ -41,6 +42,10 @@ impl Engine {
         Engine {
             version: text("version").unwrap().into(),
             released: list(json, "released"),
+            same_bytes: match json.get("same-bytes") {
+                Some(_) => list(json, "same-bytes"),
+                None => Vec::new(),
+            },
             pdf: text("pdf").map(read),
             made: text("final").map(read),
         }
@@ -48,7 +53,7 @@ impl Engine {
 }
 
 /// A `Renderer` must lend its versions as `&[&str]`.
-struct Lent<'a>(&'a Engine, Vec<&'a str>);
+struct Lent<'a>(&'a Engine, Vec<&'a str>, Vec<&'a str>);
 
 impl Renderer for Lent<'_> {
     fn version(&self) -> &str {
@@ -57,6 +62,10 @@ impl Renderer for Lent<'_> {
 
     fn released(&self) -> &[&str] {
         &self.1
+    }
+
+    fn same_bytes(&self) -> &[&str] {
+        &self.2
     }
 
     fn render(&self, _: &RenderInput) -> std::result::Result<Vec<u8>, String> {
@@ -74,6 +83,10 @@ impl Renderer for Lent<'_> {
             .clone()
             .ok_or("the case has no final PDF".into())
     }
+}
+
+fn lend(all: &[String]) -> Vec<&str> {
+    all.iter().map(String::as_str).collect()
 }
 
 #[test]
@@ -97,7 +110,7 @@ fn cases() {
             .map(Engine::new);
         let lent = engine
             .as_ref()
-            .map(|e| Lent(e, e.released.iter().map(String::as_str).collect()));
+            .map(|e| Lent(e, lend(&e.released), lend(&e.same_bytes)));
         let mut roots = Roots::default();
         for (usage, name) in [
             (RootUse::Timestamp, "timestamp"),

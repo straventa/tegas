@@ -1,0 +1,25 @@
+---
+format: 1
+profile: uat@1.1
+title: Test
+client: Example Client
+project: Shop
+version: 1.0
+date: 2026-11-20
+---
+
+## Summary
+
+Done.
+
+## Results
+
+| ID {id} | Scenario | Expected | Actual | Result {enum:result} | Note |
+|---------|----------|----------|--------|----------------------|------|
+| T-1     | A        | B        | C      | pass                 |      |
+
+## Signers
+
+| Name {text} | Organisation {text} | Signature {handwritten} |
+|-------------|---------------------|-------------------------|
+| Rina Sample | Example Client      |                         |

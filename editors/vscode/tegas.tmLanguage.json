@@ -5,6 +5,7 @@
     { "include": "#front" },
     { "include": "#code-block" },
     { "include": "#heading" },
+    { "include": "#note" },
     { "include": "#table-rule" },
     { "include": "#image" },
     { "match": "^\\s*([-*+]|[0-9]{1,9}[.)])(?=\\s)", "name": "punctuation.definition.list.tegas" },
@@ -45,6 +46,16 @@
       "beginCaptures": { "1": { "name": "punctuation.definition.heading.tegas" } },
       "name": "markup.heading.tegas entity.name.section.tegas",
       "patterns": [{ "include": "#tags" }, { "include": "#inline" }]
+    },
+    "note": {
+      "begin": "^(>)",
+      "end": "$",
+      "beginCaptures": { "1": { "name": "punctuation.definition.quote.tegas" } },
+      "name": "markup.quote.tegas",
+      "patterns": [
+        { "match": "\\G\\s*([-*+]|[0-9]{1,9}[.)])(?=\\s)", "name": "punctuation.definition.list.tegas" },
+        { "include": "#inline" }
+      ]
     },
     "table-rule": {
       "match": "^\\|[-| ]*\\|\\s*$",

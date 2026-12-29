@@ -1,0 +1,9 @@
+{
+  "about": "Positions of a note with a list, an emoji, a picture and a formula, also after indentation.",
+  "spec": "2",
+  "format": "unchanged",
+  "attachments": [
+    "a.png"
+  ],
+  "tree-positions": true
+}

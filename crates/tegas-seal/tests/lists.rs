@@ -235,7 +235,7 @@ proptest! {
         sig.timestamp = Some(junk.clone());
         files.add(sig.bytes());
         let pdf = files.0[2].1.clone();
-        let marker = b"\n%tegas-final 1-preview engine=0.3.0 attach=no\n".to_vec();
+        let marker = b"\n%tegas-final 1-preview engine=90.0.0 attach=no\n".to_vec();
         let last = [&pdf[..], &marker, b"/ByteRange", &junk].concat();
         prop_assert_eq!(verify(&files.zip(), &options(&trusted, &keys, &last)).exit_code(), 1);
         let mut zip = files.zip();
@@ -253,7 +253,7 @@ proptest! {
         let root = Authority::new("Fake Meterai Root", Use::Root, None);
         let signer = Authority::new("Fake e-Meterai Service", Use::Document, Some(&root));
         let files = Files::normal(&[BUDI]).signed(&[HANA, BUDI]);
-        let base = [&files.0[2].1[..], b"\n%tegas-final 1-preview engine=0.3.0 attach=no\n"].concat();
+        let base = [&files.0[2].1[..], b"\n%tegas-final 1-preview engine=90.0.0 attach=no\n"].concat();
         let good = signer.sign_pdf(&base, NOW);
         let find = |byte: &[u8]| (base.len()..good.len()).find(|i| good[*i..].starts_with(byte)).unwrap();
         let value = find(b"/Contents <") + 11..find(b"> >>");

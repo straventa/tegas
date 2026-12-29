@@ -1,0 +1,10 @@
+{
+  "profile-format": 2,
+  "rule-set": 1,
+  "name": "bad-pen-field",
+  "version": "1.0",
+  "title": "A place to write by hand in the front matter",
+  "untagged-total": "error",
+  "fields": {"signature": "handwritten"},
+  "rules": []
+}

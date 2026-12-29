@@ -26,6 +26,8 @@ struct Case {
     trusted: Option<String>,
     keys: Option<String>,
     engine: Option<Engine>,
+    /// Earlier versions that the engine makes the same bytes as.
+    same_bytes: bool,
     roots: [Vec<Vec<u8>>; 3],
     final_pdf: Option<Vec<u8>>,
     others: Vec<Vec<u8>>,
@@ -53,6 +55,7 @@ fn case(
         trusted: None,
         keys: None,
         engine: Some((engine::VERSION, Some(engine_pdf(files)), None)),
+        same_bytes: false,
         roots: Default::default(),
         final_pdf: None,
         others: vec![],
@@ -743,7 +746,7 @@ fn content_cases(out: &mut Vec<Case>) {
         (
             "engine-newer",
             "The PDF was made by a later engine",
-            "0.4.0",
+            "91.0.0",
             3,
             "S3007",
         ),
@@ -776,6 +779,107 @@ fn content_cases(out: &mut Vec<Case>) {
             &[code],
         ));
     }
+    let mut files = Files::normal(&[BUDI]);
+    files.state(&Says {
+        engine: "0.2.0".into(),
+        ..normal.clone()
+    });
+    let mut c = case(
+        "engine-same-bytes",
+        "The PDF was made by an older engine whose PDFs the verifier makes byte for byte the same",
+        "12.1",
+        &files.signed(&[HANA, BUDI]),
+        0,
+        &[],
+    );
+    c.same_bytes = true;
+    c.fields = r#"{"pdf-matches-source":"yes","complete":true}"#;
+    out.push(c);
+
+    let newer = PROFILE.replace("\"profile-format\": 1", "\"profile-format\": 3");
+    let files = other_document(SOURCE, ("site-note@1.0", &newer), "straventa@1.0", &normal);
+    let mut c = case(
+        "profile-format-newer",
+        "A profile with a higher `profile-format` than the program knows, whatever its name",
+        "12.1",
+        &files,
+        3,
+        &["S3003", "S3007"],
+    );
+    c.fields = r#"{"profile":{"id":"site-note@1.0","state":"unknown","rules":"not-checked"}}"#;
+    out.push(c);
+
+    // The name was first released with engine 0.3.0.
+    let source = SOURCE.replace("site-note@1.0", "acceptance-record@1.0");
+    let own = PROFILE.replace("site-note", "acceptance-record");
+    let mut c = case(
+        "profile-own-new-name",
+        "An older engine sealed a profile of the file's own under a name that is released now",
+        "12.1",
+        &other_document(
+            &source,
+            ("acceptance-record@1.0", &own),
+            "straventa@1.0",
+            &Says {
+                engine: "0.2.0".into(),
+                ..normal.clone()
+            },
+        ),
+        0,
+        &[],
+    );
+    c.same_bytes = true;
+    c.fields = r#"{"profile":{"id":"acceptance-record@1.0","state":"custom","rules":"pass"},"pdf-matches-source":"yes"}"#;
+    out.push(c);
+
+    // Such a file is not the released profile, whatever it is called.
+    let mut c = case(
+        "profile-own-new-name-required",
+        "The user asked for a released profile, and the file holds its own profile of that name",
+        "12.1",
+        &other_document(
+            &source,
+            ("acceptance-record@1.0", &own),
+            "straventa@1.0",
+            &Says {
+                engine: "0.2.0".into(),
+                ..normal.clone()
+            },
+        ),
+        1,
+        &["S3010"],
+    );
+    c.same_bytes = true;
+    c.require_profile = Some("acceptance-record@1.0");
+    c.fields = r#"{"profile":{"id":"acceptance-record@1.0","state":"custom","rules":"pass"},"pdf-matches-source":"yes"}"#;
+    out.push(c);
+
+    // `contents` is a key of the format, but a profile may still declare it.
+    let source = SOURCE.replace("title: Gate check\n", "title: Gate check\ncontents: 12\n");
+    let own = PROFILE.replace(
+        "\"rules\": [",
+        "\"fields\": {\"contents\": \"count\"},\n  \"rules\": [",
+    );
+    let mut c = case(
+        "profile-own-contents",
+        "An older engine sealed a profile of the file's own with a field named `contents`",
+        "12.1",
+        &other_document(
+            &source,
+            ("site-note@1.0", &own),
+            "straventa@1.0",
+            &Says {
+                engine: "0.2.0".into(),
+                ..normal.clone()
+            },
+        ),
+        0,
+        &[],
+    );
+    c.same_bytes = true;
+    c.fields = r#"{"profile":{"id":"site-note@1.0","state":"custom","rules":"pass"},"pdf-matches-source":"yes"}"#;
+    out.push(c);
+
     let mut c = case(
         "no-engine",
         "The program has no PDF engine",
@@ -1646,10 +1750,33 @@ fn final_cases(out: &mut Vec<Case>) {
             signers: vec![page("Budi", BUDI, CLIENT_ISSUER, "Signed")],
             notes: vec![],
         };
-        FakeEngine { version }
-            .add_signature_page(&base, &page, attach.then(|| files.zip()).as_deref())
-            .unwrap()
+        FakeEngine {
+            version,
+            ..FakeEngine::default()
+        }
+        .add_signature_page(&base, &page, attach.then(|| files.zip()).as_deref())
+        .unwrap()
     };
+    let mut older = Files::normal(&[BUDI]);
+    older.state(&Says {
+        engine: "0.2.0".into(),
+        ..Says::new(&[BUDI])
+    });
+    let older = older.signed(&[HANA, BUDI]);
+    let made = make(&older, "0.2.0", false);
+    let mut c = case(
+        "final-same-bytes",
+        "The final PDF of an older engine whose PDFs the verifier makes byte for byte the same",
+        "12.2",
+        &older,
+        0,
+        &[],
+    );
+    c.same_bytes = true;
+    c.engine.as_mut().unwrap().2 = Some(made.clone());
+    c.final_pdf = Some(made);
+    c.fields = r#"{"final-pdf":"matches","pdf-matches-source":"yes"}"#;
+    out.push(c);
     let good = make(&files, engine::VERSION, false);
     let mut asked = Vec::new();
     let sealed_pdf = files.0[2].1.clone();
@@ -1889,7 +2016,7 @@ fn final_cases(out: &mut Vec<Case>) {
         (
             "final-engine-newer",
             "The final PDF was made by a later engine",
-            "0.4.0",
+            "91.0.0",
             3,
             "S7004",
         ),
@@ -2007,7 +2134,7 @@ fn final_cases(out: &mut Vec<Case>) {
         3,
         &["S7004"],
     );
-    c.final_pdf = Some(make(&inner, "0.4.0", true));
+    c.final_pdf = Some(make(&inner, "91.0.0", true));
     c.fields = r#"{"final-pdf":"not-checked","pdf-signatures":[]}"#;
     out.push(c);
 
@@ -2026,7 +2153,7 @@ fn final_cases(out: &mut Vec<Case>) {
     // Nobody compared this `document.pdf`, so no page is added to it.
     let mut later = Files::normal(&[BUDI]);
     later.state(&Says {
-        engine: "0.4.0".into(),
+        engine: "91.0.0".into(),
         ..Says::new(&[BUDI])
     });
     let later = later.signed(&[HANA, BUDI]);
@@ -2519,6 +2646,11 @@ fn build() -> BTreeMap<String, Vec<u8>> {
             .final_pdf
             .clone()
             .map_or("null".into(), |f| put("final.pdf", None, f));
+        let same = if c.same_bytes {
+            r#" "same-bytes": ["0.2.0"],"#
+        } else {
+            ""
+        };
         let engine = c.engine.map_or("null".into(), |(version, pdf, made)| {
             let pdf = pdf.map_or("null".into(), |pdf| put("engine.pdf", Some("common/engine.pdf"), pdf));
             let made = made.map_or("null".into(), |made| {
@@ -2528,7 +2660,7 @@ fn build() -> BTreeMap<String, Vec<u8>> {
                     put("engine-final.pdf", None, made)
                 }
             });
-            format!("{{\"version\": \"{version}\", \"released\": [\"0.2.0\", \"0.3.0\"], \"pdf\": {pdf}, \"final\": {made}}}")
+            format!("{{\"version\": \"{version}\", \"released\": [\"0.2.0\", \"90.0.0\"],{same} \"pdf\": {pdf}, \"final\": {made}}}")
         });
         let mut root = |i: usize, name: &str| {
             let paths: Vec<String> = c.roots[i]

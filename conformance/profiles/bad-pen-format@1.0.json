@@ -1,0 +1,10 @@
+{
+  "profile-format": 1,
+  "rule-set": 1,
+  "name": "bad-pen-format",
+  "version": "1.0",
+  "title": "A place to write by hand in format 1",
+  "untagged-total": "error",
+  "columns": {"parties": {"signature": "handwritten"}},
+  "rules": []
+}

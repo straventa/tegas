@@ -557,3 +557,63 @@ fn trust_and_keys() {
     assert_eq!(out.status.code(), Some(2));
     assert!(text(&out.stderr).contains("cannot reach"));
 }
+
+#[test]
+fn seal_says_where_a_character_is_that_the_pdf_fonts_do_not_have() {
+    let dir = folder("glyph");
+    let provider = Provider::start(&folder("glyph-provider"));
+    let home = home(&dir, &provider);
+    std::fs::create_dir(dir.join("profiles")).unwrap();
+    std::fs::write(dir.join("profiles/site-note@1.0.json"), PROFILE).unwrap();
+    let source = format!("{SOURCE}\nThe word \u{4e2d}.\n");
+    std::fs::write(dir.join("note.tegas"), &source).unwrap();
+    std::fs::write(dir.join("gate-01.txt"), "gate log, 3 seconds\n").unwrap();
+    let (note, sealed) = (dir.join("note.tegas"), dir.join("sealed.tegasx"));
+    let out = run(
+        &home,
+        &[
+            "seal",
+            s(&note),
+            "--profile-dir",
+            s(&dir.join("profiles")),
+            "--author",
+            &format!("Hana <{AUTHOR}>"),
+            "--signer",
+            "Budi <budi@client.example>",
+            "-o",
+            s(&sealed),
+        ],
+    );
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    let line = source.lines().count();
+    let wanted = format!(
+        "note.tegas:{line}:10: The PDF fonts do not have the character U+4E2D. Change it, or export HTML or Word"
+    );
+    assert!(said.contains(&wanted), "{wanted}\n{said}");
+    assert!(!sealed.exists());
+}
+
+#[test]
+fn a_paper_with_blank_places_for_a_pen_is_sealed_signed_and_finalized() {
+    let source = format!(
+        "{SOURCE}\n| Party {{text}} | Signature {{handwritten}} | Date {{handwritten}} |\n|--------------|-------------------------|--------------------|\n| Client       |                         |                    |\n| Vendor       |                         |                    |\n"
+    );
+    let (round, provider) = Round::seal_source("pens", "pens-provider", &source);
+    let copies = round.copies(&provider);
+    let merged = round.dir.join("merged.tegasx");
+    let mut args = vec!["merge", "--check-logins", "-o", s(&merged)];
+    args.extend(copies.iter().map(|c| s(c)));
+    ok(&run(&round.home, &args));
+    let path = round.dir.join("final.pdf");
+    ok(&run(&round.home, &["finalize", s(&merged), "-o", s(&path)]));
+    let (code, report) = round.verify(&[&path, &merged]);
+    assert_eq!(code, 0, "{report}");
+    for wanted in [
+        r#""complete": true"#,
+        r#""pdf-matches-source": "yes""#,
+        r#""final-pdf": "matches""#,
+    ] {
+        assert!(report.contains(wanted), "{wanted}\n{report}");
+    }
+}

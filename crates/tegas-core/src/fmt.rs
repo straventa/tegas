@@ -242,6 +242,7 @@ fn wrong_headers(columns: &[Column]) -> Vec<bool> {
                 t.known().is_some_and(|ty| {
                     (ty == TypeName::Enum) != t.argument.is_some()
                         || (ty == TypeName::Math && c.list)
+                        || (ty == TypeName::Handwritten && (c.list || c.optional))
                         || ty.is_data_only()
                         || (c.sum && (n == 0 || !ty.can_sum()))
                 })
@@ -483,6 +484,22 @@ fn block(b: &Block) -> Result<Vec<String>, TooBig> {
             out
         }
         BlockKind::Table(t) => table(t)?,
+        BlockKind::Note(blocks) => {
+            let mut out = Vec::new();
+            for (n, inner) in blocks.iter().enumerate() {
+                if n > 0 {
+                    out.push(">".to_string());
+                }
+                for line in block(inner)? {
+                    out.push(if line.is_empty() {
+                        ">".to_string()
+                    } else {
+                        format!("> {line}")
+                    });
+                }
+            }
+            out
+        }
         BlockKind::Broken(text) => text.split('\n').map(String::from).collect(),
     })
 }

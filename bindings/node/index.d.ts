@@ -77,7 +77,13 @@ export { exportTo as export };
 export function importFile(
   name: string,
   content: Content,
-  options?: { title?: string; useSource?: boolean; themes?: Files },
+  options?: {
+    title?: string;
+    useSource?: boolean;
+    themes?: Files;
+    profile?: string;
+    profiles?: Files;
+  },
 ): Answer<{
   draft: Buffer;
   guesses: Record<string, unknown>[];

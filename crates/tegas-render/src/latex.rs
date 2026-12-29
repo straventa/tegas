@@ -6,6 +6,7 @@ use std::fmt::Write;
 use sha2::{Digest, Sha256};
 use tegas_core::ast::RowKind;
 use tegas_core::math::{self, Accent, Node as Math, Space, Style};
+use tegas_core::profile::contents_depth;
 use tegas_core::Report;
 use tegas_theme::Theme;
 
@@ -639,6 +640,10 @@ fn table(columns: &[Head], rows: &[Line], out: &mut String) -> Result<(), Render
             if row.kind != RowKind::Data {
                 text = format!(r"\textbf{{{text}}}");
             }
+            if column.pen && row.kind == RowKind::Data {
+                // A strut, so that there is room to write.
+                text.push_str(r"\rule{0pt}{25mm}");
+            }
             cell(column, &text, out);
         }
         out.push_str(" \\\\\n");
@@ -649,13 +654,18 @@ fn table(columns: &[Head], rows: &[Line], out: &mut String) -> Result<(), Render
 
 fn blocks(
     source: &[Block],
+    contents: Option<&model::Contents>,
     attachments: &Attachments,
     depth: usize,
     out: &mut Latex,
 ) -> Result<(), RenderError> {
     for block in source {
         match block {
-            Block::Heading { level, content } => {
+            Block::Heading {
+                level,
+                content,
+                listed,
+            } => {
                 // A link target stays out of the title of the heading.
                 for node in content {
                     if let Node::Anchor(n) = node {
@@ -663,12 +673,22 @@ fn blocks(
                     }
                 }
                 out.tex.push_str(match level {
-                    2 => r"\section*{",
-                    3 => r"\subsection*{",
-                    4 => r"\subsubsection*{",
-                    5 => r"\paragraph*{",
-                    _ => r"\subparagraph*{",
+                    2 => r"\section",
+                    3 => r"\subsection",
+                    4 => r"\subsubsection",
+                    5 => r"\paragraph",
+                    _ => r"\subparagraph",
                 });
+                // Without a number. A listed heading gives the contents list
+                // its text without links.
+                match listed.and_then(|n| contents?.lines.get(n - 1)) {
+                    Some(line) => {
+                        out.tex.push_str("[{");
+                        inline(&line.content, &mut out.tex);
+                        out.tex.push_str("}]{");
+                    }
+                    None => out.tex.push_str("*{"),
+                }
                 for node in content {
                     if !matches!(node, Node::Anchor(_)) {
                         inline(std::slice::from_ref(node), &mut out.tex);
@@ -702,7 +722,7 @@ fn blocks(
                 }
                 for item in items {
                     out.tex.push_str(r"\item{} ");
-                    self::blocks(item, attachments, level, out)?;
+                    self::blocks(item, contents, attachments, level, out)?;
                 }
                 out.tex.push_str("\\end{list}\n\n");
             }
@@ -760,6 +780,18 @@ fn blocks(
                 }
             }
             Block::Table { columns, rows } => table(columns, rows, &mut out.tex)?,
+            Block::Note(inner) => {
+                // LaTeX counts a `quote` as a list level. Give the level back,
+                // so that lists in a note nest as deep as elsewhere.
+                let level = |by: &str| {
+                    format!("\\global\\advance\\csname @listdepth\\endcsname{by}\\relax\n")
+                };
+                out.tex.push_str("\\begin{quote}\n\\hrule\\medskip\n");
+                out.tex.push_str(&level("-1"));
+                self::blocks(inner, contents, attachments, depth, out)?;
+                out.tex.push_str(&level("1"));
+                out.tex.push_str("\\medskip\\hrule\n\\end{quote}\n\n");
+            }
         }
     }
     Ok(())
@@ -773,6 +805,10 @@ pub fn render_latex(
     attachments: &Attachments,
 ) -> Result<Latex, RenderError> {
     let model = model::build(report, theme)?;
+    let deepest = report
+        .document
+        .as_ref()
+        .and_then(|d| contents_depth(d, report.profile.as_ref()));
     let maths = if model.maths { MATHS } else { "" };
     let mut out = Latex {
         tex: format!("{PREAMBLE}{maths}\\begin{{document}}\n"),
@@ -790,14 +826,22 @@ pub fn render_latex(
         out.tex.push_str("\\par\n");
     }
     out.tex.push('\n');
-    blocks(&model.blocks, attachments, 0, &mut out)?;
+    let contents = model.contents.as_ref();
+    if let (Some(list), Some(deepest)) = (contents, deepest) {
+        // Level 2 is a `section`, which LaTeX counts as depth 1.
+        let _ = writeln!(
+            out.tex,
+            "\\renewcommand{{\\contentsname}}{{{}}}\n\\setcounter{{secnumdepth}}{{0}}\n\
+             \\setcounter{{tocdepth}}{{{}}}\n\\tableofcontents\n\\newpage\n",
+            list.title,
+            deepest - 1
+        );
+    }
+    blocks(&model.blocks, contents, attachments, 0, &mut out)?;
     out.tex.push_str("\\end{document}\n");
     // A character that the font lacks would vanish from the compiled PDF.
     if let Some(c) = out.tex.chars().find(|&c| !safe(c)) {
-        return Err(RenderError::Latex(format!(
-            "The LaTeX export cannot show `{c}` (U+{:04X}): its font does not have it. Change the text, or export a PDF",
-            u32::from(c)
-        )));
+        return Err(RenderError::LatexGlyph(c));
     }
     Ok(out)
 }

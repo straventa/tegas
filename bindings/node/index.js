@@ -80,7 +80,7 @@ exports.export = (document, to, options = {}) => {
   return answer;
 };
 
-exports.importFile = (name, content, { title, useSource, themes } = {}) => {
+exports.importFile = (name, content, { title, useSource, themes, profile, profiles } = {}) => {
   const answer = call({
     op: "import",
     name,
@@ -88,6 +88,8 @@ exports.importFile = (name, content, { title, useSource, themes } = {}) => {
     title,
     "use-source": useSource,
     themes: map(themes, encode),
+    profile,
+    profiles: map(profiles, encode),
   });
   answer.draft = decode(answer.draft);
   for (const item of answer.files) item.data = decode(item.data);

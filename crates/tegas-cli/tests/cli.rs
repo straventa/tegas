@@ -106,7 +106,7 @@ fn fmt_changes_the_file_and_check_does_not() {
         "a temporary file stays"
     );
 
-    let broken = format!("{GOOD}\n> quote\n");
+    let broken = format!("{GOOD}\n***\n");
     fs::write(dir.join("b.tegas"), &broken).unwrap();
     assert_eq!(status(&tegas(&["fmt", "b.tegas"], &dir)), 1);
     assert_eq!(fs::read_to_string(dir.join("b.tegas")).unwrap(), broken);
@@ -304,7 +304,6 @@ fn a_wide_formula_is_said_at_latex_export() {
 /// language, and each starter checks clean once the files it names are there.
 #[test]
 fn new_writes_the_samples() {
-    let dir = folder("new");
     let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/samples");
     let list = fs::read_to_string(samples.join("samples.json")).unwrap();
     let Json::Array(list) = json::parse(&list, 8).expect("JSON") else {
@@ -317,6 +316,8 @@ fn new_writes_the_samples() {
         if !seen.insert((id, lang)) {
             continue;
         }
+        // Its own folder, as samples may name the same files.
+        let dir = folder(&format!("new-{id}-{lang}"));
         let o = tegas(&["new", id, "--lang", lang], &dir);
         assert_eq!(status(&o), 0, "{id} {lang}");
         let sample = fs::read_to_string(samples.join(text("file"))).unwrap();
@@ -367,7 +368,10 @@ fn new_files_and_refusals() {
         let unknown = tegas(&["new", name], &dir);
         assert_eq!(status(&unknown), 2);
         let told = String::from_utf8_lossy(&unknown.stderr).into_owned();
-        assert!(told.contains("The types are: api, "), "{told}");
+        assert!(
+            told.contains("The types are: acceptance-record, api, "),
+            "{told}"
+        );
     }
 }
 
@@ -445,4 +449,50 @@ fn one_error_and_the_excel_option() {
         told.contains("Ask for tables only with --tables-only,"),
         "{told}"
     );
+}
+
+#[test]
+fn export_says_where_a_character_is_that_the_pdf_fonts_do_not_have() {
+    let dir = folder("glyph");
+    let source = format!("{GOOD}\nThe word \u{4e2d}.\n");
+    fs::write(dir.join("a.tegas"), &source).unwrap();
+    let o = tegas(&["export", "pdf", "a.tegas", "-o", "a.pdf"], &dir);
+    let said = String::from_utf8(o.stderr.clone()).expect("UTF-8");
+    assert_eq!(status(&o), 2, "{said}");
+    let line = source.lines().count();
+    let wanted = format!("a.tegas:{line}:10: The PDF fonts do not have the character U+4E2D.");
+    assert!(said.contains(&wanted), "{wanted}\n{said}");
+    assert!(!dir.join("a.pdf").exists());
+    let o = tegas(&["export", "latex", "a.tegas", "-o", "a.tex"], &dir);
+    let said = String::from_utf8(o.stderr.clone()).expect("UTF-8");
+    assert_eq!(status(&o), 2, "{said}");
+    let wanted = format!("a.tegas:{line}:10: The LaTeX export cannot show");
+    assert!(said.contains(&wanted), "{wanted}\n{said}");
+    assert!(!dir.join("a.tex").exists());
+    let html = tegas(&["export", "html", "a.tegas", "-o", "a.html"], &dir);
+    assert_eq!(status(&html), 0);
+}
+
+#[test]
+fn profiles_shows_the_words_for_values() {
+    let dir = folder("profile-words");
+    let profile = r#"{"profile-format": 2, "rule-set": 1, "name": "goods", "version": "1.0",
+      "title": "Goods", "untagged-total": "error", "enums": {"state": ["good"]},
+      "words": {"id": {"state": {"good": "Baik"}}}, "rules": []}"#;
+    fs::write(dir.join("goods@1.0.json"), profile).unwrap();
+    let o = tegas(&["profiles", "goods", "--profile-dir", "."], &dir);
+    let said = String::from_utf8(o.stdout.clone()).expect("UTF-8");
+    assert_eq!(status(&o), 0, "{said}");
+    assert!(said.contains("state (id): good = Baik"), "{said}");
+    let json = [
+        "profiles",
+        "goods",
+        "--profile-dir",
+        ".",
+        "--format",
+        "json",
+    ];
+    let o = tegas(&json, &dir);
+    let said = String::from_utf8(o.stdout.clone()).expect("UTF-8");
+    assert!(said.contains("\"Baik\""), "{said}");
 }

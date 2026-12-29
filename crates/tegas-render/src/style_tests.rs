@@ -146,6 +146,11 @@ fn pt(length: &tegas_theme::Length) -> f64 {
     }
 }
 
+/// The number of lines of the contents list.
+fn lines(model: &model::Model) -> usize {
+    model.contents.as_ref().map_or(0, |c| c.lines.len())
+}
+
 /// All text in the order it is laid out, without spaces, the foot of the pages
 /// and the names of table columns, which a new page repeats.
 fn words(theme: &Theme, source: &Source, pages: &[Page]) -> String {
@@ -154,14 +159,31 @@ fn words(theme: &Theme, source: &Source, pages: &[Page]) -> String {
             .filter(|c| !c.is_whitespace() && *c != MARK)
             .collect()
     };
+    let model = model::build(&source.1, theme).unwrap();
+    // The page numbers of a contents list differ between styles, as their
+    // pages do. They are the numbers at the right margin below its title.
+    let title = model.contents.as_ref().map(|c| packed(c.title));
+    let (mut below, mut numbers) = (false, Vec::new());
     let mut out = String::new();
-    for page in pages {
+    for (number, page) in pages.iter().enumerate() {
         let low = page.height - pt(&theme.margin.bottom) + 1.0;
+        let right = page.width - pt(&theme.margin.right) - 1.0;
         for run in page.runs.iter().filter(|r| r.y < low) {
-            out.push_str(&packed(&run.item.text));
+            let text = packed(&run.item.text);
+            below |= Some(&text) == title.as_ref();
+            let at_end = run.x + run.item.width().to_pt() > right;
+            match text.parse::<usize>() {
+                Ok(n) if below && at_end && numbers.len() < lines(&model) => {
+                    // The body starts on a later page.
+                    assert!(n > number + 1 && n <= pages.len(), "page number {n}");
+                    numbers.push(n);
+                }
+                _ => out.push_str(&text),
+            }
         }
     }
-    let model = model::build(&source.1, theme).unwrap();
+    assert_eq!(numbers.len(), lines(&model), "lines of the contents list");
+    assert!(numbers.windows(2).all(|n| n[0] <= n[1]), "{numbers:?}");
     for block in &model.blocks {
         if let Block::Table { columns, .. } = block {
             let head: String = columns.iter().map(|c| packed(&c.name)).collect();

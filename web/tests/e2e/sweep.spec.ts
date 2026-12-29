@@ -24,6 +24,11 @@ const json = (...path: string[]) => JSON.parse(readFileSync(join(conformance, ..
 const OWN_PROFILE = [
   "rules/T1501-bad", "rules/T1501-bad-enum-after-broken-heading", "rules/T2002-bad-field", "rules/T2002-bad-kind",
   "rules/T2002-bad-label", "rules/T2002-bad-member", "rules/T2008-bad-list", "types/enum-bad", "hard/enum-default",
+  "rules/T2002-bad-pen-count", "rules/T2002-bad-pen-field", "rules/T2002-bad-pen-format",
+  "rules/T2002-bad-word-hidden", "rules/T2002-bad-word-misleading", "rules/T2002-bad-word-missing",
+  "rules/T2002-bad-words-format", "rules/T2005-bad-handwritten",
+  // `contents` is checked only with a known profile: it may be a field of its own.
+  "types/contents-bad-high", "types/contents-bad-low", "types/contents-bad-word",
 ];
 
 for (const kind of ["rules", "types", "hard", "targets"]) {
@@ -177,6 +182,12 @@ test("each part of each sample exports in each format, or says why not", async (
           caught.length = 0;
           document.querySelector<HTMLButtonElement>("#export-run")!.click();
           let said = "";
+          // A PDF comes later: the engine is loaded first.
+          if (format === "pdf") {
+            for (let i = 0; i < 1200 && !caught.length && !document.querySelector("#panel .alert.bad"); i++) {
+              await new Promise((done) => setTimeout(done, 100));
+            }
+          }
           // Each loss is named, and allowed here.
           for (let i = 0; i < 5 && !caught.length; i++) {
             said += document.querySelector("#panel .alert.bad")?.textContent ?? "";
@@ -193,7 +204,8 @@ test("each part of each sample exports in each format, or says why not", async (
               good = false;
             }
           }
-          if (format === "xlsx") good = text.startsWith("PK\u0003\u0004");
+          if (format === "xlsx" || format === "docx") good = text.startsWith("PK\u0003\u0004");
+          if (format === "pdf") good = text.startsWith("%PDF-");
           if (format === "latex") good = text.startsWith("PK\u0003\u0004") || text.includes("\\end{document}");
           rows.push({ what: `${block} ${format}`, good, said });
         }

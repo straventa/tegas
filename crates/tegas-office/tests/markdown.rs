@@ -1,7 +1,11 @@
 //! Markdown import.
 
 use proptest::prelude::*;
-use tegas_office::{import_md, Import};
+use tegas_office::{Import, ImportOptions, OfficeError};
+
+fn import_md(bytes: &[u8]) -> Result<Import, OfficeError> {
+    tegas_office::import_md(bytes, &ImportOptions::default())
+}
 
 /// The draft of a Markdown file, which must have no error.
 fn draft(text: &str) -> Import {
@@ -250,7 +254,9 @@ fn what_has_no_place_is_said() {
         "{}",
         import.tegas
     );
-    for wanted in ["HTML", "metadata", "quote", "javascript:", "../secret.png"] {
+    // A quote is kept, as a note.
+    assert!(import.tegas.contains("\n> quoted\n"), "{}", import.tegas);
+    for wanted in ["HTML", "metadata", "javascript:", "../secret.png"] {
         assert!(
             import.report.dropped.iter().any(|d| d.contains(wanted)),
             "{wanted}: {:?}",
@@ -658,4 +664,238 @@ fn a_formula_that_ends_in_an_operator_is_checked() {
     let import = draft("## A\n\n$x^+$ and $A^*$ and $x_-$\n");
     let raised = import.report.dropped.join("\n");
     assert!(!raised.contains("may be money"), "{raised}");
+}
+
+/// A draft with another profile than `record@1.0`.
+fn draft_as(profile: &str, text: &str) -> Import {
+    let options = ImportOptions {
+        profile,
+        ..ImportOptions::default()
+    };
+    tegas_office::import_md(text.as_bytes(), &options).unwrap()
+}
+
+#[test]
+fn a_quoted_title_and_the_same_heading_give_one_title() {
+    let import = draft("---\ntitle: \"Offer: one\"\n---\n\n# Offer: one\n\n## A\n");
+    assert!(
+        import.tegas.contains("title: Offer: one\n"),
+        "{}",
+        import.tegas
+    );
+    assert_eq!(import.tegas.matches("Offer").count(), 1, "{}", import.tegas);
+    assert!(
+        import.report.dropped.is_empty(),
+        "{:?}",
+        import.report.dropped
+    );
+}
+
+#[test]
+fn another_heading_stays_under_the_title_of_the_metadata() {
+    let import = draft("---\ntitle: 'Offer'\nlang: id\n---\n\n# Scope\n\n## A\n");
+    for wanted in ["title: Offer\n", "lang: id\n", "## Scope"] {
+        assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
+    }
+}
+
+#[test]
+fn metadata_goes_to_the_fields_of_the_profile() {
+    let text = "---\ndate: 2026-01-02\nowner: Ana\nversion: 1.2\nproduct: Kit\n---\n\n## A\n";
+    let import = draft(text);
+    for wanted in ["date: 2026-01-02\n", "owner: Ana\n"] {
+        assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
+    }
+    assert!(!import.tegas.contains("product:"), "{}", import.tegas);
+    said(&import, "a line of the metadata: version: 1.2");
+    said(&import, "a line of the metadata: product: Kit");
+
+    let import = draft_as("user-guide@1.0", text);
+    for wanted in [
+        "profile: user-guide@1.0\n",
+        "version: 1.2\n",
+        "product: Kit\n",
+    ] {
+        assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
+    }
+    said(&import, "a line of the metadata: owner: Ana");
+}
+
+#[test]
+fn metadata_that_is_not_one_plain_value_is_said() {
+    let text = "---\nowner: [a, b]\ndate: 2026-13-99\ntitle: A\n  and more\nstatus: accepted\nstatus: rejected\nreplaced-by: x # old\n---\n\n## A\n";
+    let import = draft(text);
+    for key in ["owner:", "date:", "status:", "replaced-by:"] {
+        assert!(!import.tegas.contains(key), "{key}\n{}", import.tegas);
+    }
+    for line in [
+        "owner: [a, b]",
+        "date: 2026-13-99",
+        "title: A",
+        "and more",
+        "status: accepted",
+        "status: rejected",
+        "replaced-by: x # old",
+    ] {
+        said(&import, &format!("a line of the metadata: {line}"));
+    }
+}
+
+#[test]
+fn an_unknown_profile_gives_no_draft() {
+    let options = ImportOptions {
+        profile: "none@1.0",
+        ..ImportOptions::default()
+    };
+    let error = tegas_office::import_md(b"## A\n", &options).unwrap_err();
+    assert_eq!(error.message, "The profile `none@1.0` was not found");
+}
+
+#[test]
+fn pandoc_marks_are_left_out_and_counted() {
+    let import = draft(
+        "::: {.cover}\n:::: note ::::\nOne.\n::::\n\nTwo.\n:::\n\n## A {#a .b style=\"x: y\"}\n\n[Three **bold**]{.c} and [four]{k=v} [five]{.d}\n\n| H |\n|---|\n| [six]{.e} |\n:::\n\n```{=html}\n<b>seven</b>\n```\n",
+    );
+    for gone in [":::", "{", "\\[", "```"] {
+        assert!(!import.tegas.contains(gone), "{gone}\n{}", import.tegas);
+    }
+    for wanted in [
+        "## A\n",
+        "Three **bold** and four five",
+        "| six |",
+        "One.",
+        "Two.",
+    ] {
+        assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
+    }
+    said(
+        &import,
+        "10 Pandoc marks were left out. Their text was kept",
+    );
+    said(&import, "HTML: <b>seven</b>");
+}
+
+#[test]
+fn a_line_of_colons_in_code_stays() {
+    for text in [
+        "```\n:::\n```\n",
+        "- a\n\n  ```\n  :::\n  ```\n",
+        "> ```\n> :::\n> ```\n",
+        "    :::\n",
+    ] {
+        let import = draft(&format!("## A\n\n{text}"));
+        assert!(import.tegas.contains(":::"), "{text}\n{}", import.tegas);
+    }
+}
+
+#[test]
+fn braces_that_are_not_marks_stay() {
+    let import = draft("## A {prod}\n\n[x]{money} {.a} [y] {.b} `[z]{.c}`\n");
+    for wanted in [
+        "## A \\{prod\\}",
+        "\\[x\\]\\{money\\}",
+        "\\{.a\\}",
+        "`[z]{.c}`",
+    ] {
+        assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
+    }
+    assert!(!import.report.dropped.join("\n").contains("Pandoc"));
+}
+
+#[test]
+fn many_pictures_give_one_note() {
+    let pictures: String = (0..300).map(|n| format!("![p](p{n}.png)\n\n")).collect();
+    let import = draft(&format!("## A\n\n{pictures}<div>x</div>\n"));
+    assert_eq!(
+        import.report.dropped,
+        [
+            "300 pictures are not copied. Attach their files under the names in the draft. The first is p0.png",
+            "Left out: HTML: <div>x</div>",
+            "There was no title. Write one",
+        ]
+    );
+}
+
+#[test]
+fn a_picture_outside_the_folder_keeps_its_name() {
+    let import =
+        draft("## A\n\n![a](../a/b.png)\n\n![c](../../c.png)\n\n![d](../c.png)\n\n![w](https://a.example/w.png)\n");
+    for wanted in ["![a](a/b.png)", "![c](c.png)"] {
+        assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
+    }
+    assert!(!import.tegas.contains("![d]"), "{}", import.tegas);
+    said(&import, "a picture: ../c.png");
+    said(&import, "a picture: https://a.example/w.png");
+    said(
+        &import,
+        "2 pictures are outside the folder of the file. Their paths were written without ../",
+    );
+}
+
+#[test]
+fn an_empty_header_of_two_columns_is_field_and_value() {
+    let import = draft("## A\n\n| | |\n|---|---|\n| a | b |\n");
+    assert!(
+        import.tegas.contains("| Field | Value |"),
+        "{}",
+        import.tegas
+    );
+    said(&import, "an empty header row");
+    let import = draft("## A\n\n| | | |\n|---|---|---|\n| a | b | c |\n");
+    assert!(
+        import.tegas.contains("| Column 1 | Column 2 | Column 3 |"),
+        "{}",
+        import.tegas
+    );
+}
+
+#[test]
+fn quotes_become_notes_and_what_a_note_cannot_hold_follows_it() {
+    let import = draft(
+        "## A\n\n> First.\n>\n> - one\n> - two\n>\n> ![A dot](dot.png)\n\n> Before.\n>\n> ```\n> code\n> ```\n>\n> ### Head\n>\n> > Inner.\n>\n> After.\n\n- item\n\n  > Listed.\n- next\n",
+    );
+    for wanted in [
+        "> First.\n>\n> - one\n> - two\n>\n> ![A dot](dot.png)\n\n",
+        "> Before.\n\n```\ncode\n```\n\n### Head\n\n> Inner.\n\n> After.\n",
+        "- next\n\n> Listed.\n",
+    ] {
+        assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
+    }
+    let dropped = import.report.dropped.join("\n");
+    for wanted in [
+        "a code block inside a note",
+        "a heading inside a note",
+        "a quote inside a note",
+        "a quote inside a list",
+    ] {
+        assert!(dropped.contains(wanted), "{wanted}: {dropped}");
+    }
+    assert!(tegas_core::parse(import.tegas.as_bytes())
+        .diagnostics
+        .is_empty());
+}
+
+/// The second mark sits inside a value of the first one.
+#[test]
+fn a_mark_inside_the_value_of_a_mark_is_removed_once() {
+    let import = draft("## A\n\n[a]{k=\"[b]{.c}\"}\n");
+    assert!(import.tegas.ends_with("## A\n\na\n"), "{}", import.tegas);
+}
+
+/// Removing each mark on its own would move the paragraph a million times.
+#[test]
+fn a_paragraph_of_marks_takes_no_quadratic_time() {
+    // Each removal from the end would move the 5 MB behind it.
+    let (marks, words) = ("[x]{.y} ".repeat(500_000), "word ".repeat(1_000_000));
+    let text = format!("## A\n\n{marks}{words}\n");
+    let start = std::time::Instant::now();
+    let _ = import_md(text.as_bytes());
+    let took = start.elapsed();
+    assert!(took.as_secs() < 60, "{took:?}");
+}
+
+#[test]
+fn a_list_that_is_numbered_again_is_said_with_its_line() {
+    let import = draft("---\ntitle: A\n---\n\n## A\n\n1. one\n2. two\n\nText.\n\n3. three\n");
+    said(&import, "3 became 1 (line 12)");
 }

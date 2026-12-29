@@ -68,8 +68,9 @@ The end of a broken block is:
 - paragraph: the last text line before a blank line or a line that starts another block;
 - table: the last line in the unbroken run of lines that start with `|`;
 - code block: the end of its code region (section 3);
+- note: the last line of the run of lines that start with `>`. If the line after it is a text line that T1308 does not allow (5.8), that line is part of the broken block too;
 - a line that is not allowed (T1301): the last line in the unbroken run of such lines. A code region that starts with four or more spaces is one such line;
-- list: the line before the next line that has no indentation and is either a text line after a blank line, or the start of a heading, table, code block, image or T1301 line. Lines inside a code region do not count here.
+- list: the line before the next line that has no indentation and is either a text line after a blank line, or the start of a heading, table, code block, image, note or T1301 line. Lines inside a code region do not count here.
 
 T1005 and T1008 are about characters. They are reported once per line, at the first such character, and do not break a block. For the rest of the reading, also for T1006, a tab counts as a space.
 
@@ -145,6 +146,11 @@ These keys belong to the format. A value of the wrong type is T1502.
 | `title` | text | yes |
 | `lang` | language | no |
 | `theme` | same shape as `profile` | no |
+| `contents` | a whole number from `2` to `6` | no |
+
+**Contents list.** `contents: N` asks for a list of the headings of levels 2 to N, also those of data and model sections, in document order. Each line is the text of the heading, without the links that its values make. The list stands after the title and the front matter and before the first block. In a PDF the body then starts on a new page. If no heading fits, nothing is shown. The list is not a section. It has no key and is not in the PDF bookmarks. The key is not shown among the front matter. PDF, HTML, Word, Markdown and LaTeX show the list. Excel, CSV and JSON do not.
+
+One exception keeps older files right: a profile may declare `contents` in `fields`. Then the key is an ordinary field of that profile, and there is no list. Released profiles do not do this. A `contents` value is not checked when the profile is not known (T2001), as no output is made then.
 
 All other keys come from the profile (section 14). A key that neither declares is T2012. The order of the other keys is free and is kept.
 
@@ -158,7 +164,7 @@ After the front matter, the file is a run of blocks. The kind of a line depends 
 | three or more backticks | code block |
 | `~~~` | not allowed, T1306 |
 | `#` | heading |
-| `>` | not allowed, T1301 |
+| `>` | note (5.8) |
 | a vertical bar | table row |
 | the whole line is two or more `-`, one or more `=`, or three or more `*` or `_` | not allowed, T1301 |
 | `-`, `*` or `+`, then a space or the end | bullet item |
@@ -205,7 +211,7 @@ Bullet items start with `- `. Numbered items start with `1. `, `2. ` and so on.
 - `1)` is T1304.
 - A numbered list starts at 1 and goes up by 1 (T1305, at the number). A zero in front, as in `01.`, is T1305 too. There is no automatic fix, because the text may mention a number.
 - After the marker come 1 to 4 spaces, then text. The column where the text starts is the item's **content column**. An item without text is T1304, at the marker.
-- The first block of an item is a paragraph. More blocks may follow: paragraphs, code blocks, images and nested lists. Any other block inside an item is T1304: headings, tables, `~~~`, and lines that would be T1301 outside a list.
+- The first block of an item is a paragraph. More blocks may follow: paragraphs, code blocks, images and nested lists. Any other block inside an item is T1304: headings, tables, `~~~`, notes, and lines that would be T1301 outside a list.
 - Lists nest up to 6 levels (T1009, at the marker).
 
 How a line inside a list is placed. Let *i* be the column of its first character that is not a space.
@@ -213,7 +219,7 @@ How a line inside a list is placed. Let *i* be the column of its first character
 1. **An item line** with *i* equal to the marker column of an open list continues that list. If the kind differs (bullet or number), it starts a new list at the same level. If *i* is 0 to 3 more than the content column of the innermost open item, it starts a nested list there. Otherwise T1304.
 2. **A text line right after a text line** continues that paragraph. *i* must be 0 to 3 more than the content column. Otherwise T1304. In particular, a line that is not indented is an error, because readers and programs disagree about where it belongs.
 3. **Any other line** belongs to the innermost open item whose content column is at most *i* and at least *i* - 3.
-4. **A line without indentation** that is a heading, table row, code block, image or a line that section 5 does not allow, or a text line after a blank line, ends the list.
+4. **A line without indentation** that is a heading, table row, code block, image, note or a line that section 5 does not allow, or a text line after a blank line, ends the list.
 5. Anything else is T1304.
 
 T1304 is at the first character that is not a space.
@@ -254,7 +260,33 @@ Section 8 says what tables mean.
 
 ### 5.7 Not allowed
 
-Block quotes, horizontal lines, underlined headings, indented code, HTML, footnotes, link definitions and task lists are not in format 1. The reason for horizontal lines: they are looks, and `---` is easy to confuse with front matter.
+Horizontal lines, underlined headings, indented code, HTML, footnotes, link definitions and task lists are not in format 1. The reason for horizontal lines: they are looks, and `---` is easy to confuse with front matter.
+
+### 5.8 Notes
+
+```text
+> **Note.** Only an admin sees this tab.
+>
+> - First point
+```
+
+A note is a box of text that stands out. It is a run of lines that start with `>`, and it is one block.
+
+- Each line is `>`, then one space and the content, or `>` alone for a blank line inside. `>` without the space is read the same and is a safe fix (T1201). As outside, 1 to 3 spaces before the `>` are a safe fix, and four or more are T1301.
+- The content is read as blocks after the `>` and the one space are removed. Lines and columns are those of the real line.
+- A note holds paragraphs, block formulas (7.9), lists and images. It holds no heading, table, code block, `~~~`, horizontal line or note. Lists and images in a note follow 5.3 and 5.4 and keep their own codes. A code block in a list in a note is not allowed either.
+- A note is at the top level only. A `>` line inside a list item is T1304.
+- A blank line ends a note, so two runs with a blank line between them are two notes.
+- There are no kinds of notes. Write the word, such as `**Warning.**`, in the text.
+- A note is content of its section. Names, references, attached files and typed values in it count as elsewhere. In the body of a data or model section it is a block like any other that does not belong there (T1803, T1901).
+
+**T1308, note shape.** It is at the first character, other than a space, that is wrong:
+
+- a line in the note that starts a block that a note does not hold, or that has four or more spaces after `> ` outside a list. One to three spaces more are a safe fix, as outside a note;
+- a note with no content, at its first `>`;
+- a text line without `>` right after a line of the note that ends in paragraph text. Readers of Markdown disagree about where such a line belongs. A line of the note ends in paragraph text if its content is a text line or a list item line, unless the text, after the list marker if there is one, is a block formula: it starts with `[` and ends with `]{math:block}`. A blank `>` line and an image line do not.
+
+The shape of a note is checked before its inline content, from top to bottom, and the text line after it comes last. A note with an error is one broken block.
 
 ## 6. Inline content
 
@@ -554,7 +586,8 @@ In `quoted`, the only escapes are `\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, and 
 
 - `sum`, `list` and `optional` are column options (section 8). In a Type column, only `list` and `map` may follow.
 - `total` and `subtotal` look like types but mark a row (section 8). As the type of a column they are T1501.
-- `term`, `ref`, `evidence` and `math` are not allowed in data and model sections (T1503). Section 7.9 says where else `math` is not allowed.
+- `term`, `ref`, `evidence`, `math` and `handwritten` are not allowed in data and model sections (T1503). Section 7.9 says where else `math` is not allowed.
+- `handwritten` is only the type of a column (section 8.1). As an inline value, `[x]{handwritten}`, or in a Type cell it is T1503.
 - An unknown type, or an enum list or record that does not exist, is T1501. In a Type cell, text that does not have the shape of a type is also T1501. `enum` without a list, or an argument on a type that takes none, is T1503. Both are at the first character of the type.
 
 ### 7.9 Maths
@@ -619,6 +652,14 @@ option = "list" / "sum" / "optional"
 - A header with a bad shape, such as a name with bold text, is T1601, at the start of the cell. The column then counts as one without a type. An unknown or repeated option, or `list` with `sum`, is T1503.
 
 A column without a type holds **rich text**: any inline content. Its cells may be blank. A column with a type holds value texts (section 6.5). `{text}` is plain text without looks.
+
+- `handwritten`: a place that is filled with a pen after printing, such as for a signature, initials, a stamp or a date by hand. Every cell is blank in the source. A blank cell is right, with no `optional`. Any text is T1502, at the cell. `list`, `sum`, `optional` or an argument with it is T1503.
+
+  ```text
+  | Party {text #organisation} | Name {text optional #name} | Signature {handwritten #signature} | Date {handwritten #date} |
+  ```
+
+  Each output leaves room to write and adds no word, sign or line of text. In a PDF the cell is at least 40 mm wide and 25 mm high, with a 0.5 pt line in the `muted` colour on all four sides, and smaller text does not make it smaller. HTML and Word draw the same box, LaTeX leaves 25 mm, and Markdown and Excel have an empty cell. A cell of a total row has no box. A place to write by hand is not a signature.
 
 - `list`: the cell holds one or more values, called items.
   - A comma that is followed by a space or by the end of the cell ends an item. A comma inside inline code or after a backslash never does.
@@ -711,12 +752,13 @@ The rules:
 5. **Paragraph**: the lines as they were broken by the author, without indentation.
 6. **Bullet**: `- `. **Number**: the number, `. `. Exactly one space.
 7. **Inside an item**: every line after the first is indented to the content column. That is the column of the list's own marker plus the length of the item's marker and its space: 2 more for `- `, 3 more for `1. `, 4 more for `10. `. Blank lines and empty code lines have no indentation.
-8. **Tight list**: no blank lines between items or blocks. **Loose list**: one blank line between items and between the blocks of an item. Each list, nested or not, is judged on its own.
-9. **Code block**: the shortest fence of three or more backticks that is longer than every run of backticks that starts a line of the content (after spaces). The language follows without a space.
-10. **Table**: each line is `|`, then for each cell a space, the content, spaces up to the width of the column, a space, and `|`. The width is the largest number of characters in that column's header and cells, and at least 1. In the divider, each cell is as many `-` as the width plus 2, with no spaces. **Wide tables**: if such a line would be longer than 1000 characters, the table is not lined up. Every column then has the width 1: a cell longer than that is followed by one space, a blank cell is three spaces, and each divider cell is `---`.
-11. **Header cell**: the name, and if there is a spec, one space and `{type:argument list sum optional #key}` in that order. A header cell with T1601 or T1503 stays as written.
-12. **Inline**: no needless escapes and all needed ones (6.1). One space between words, but not inside value texts. Code, links and emphasis as written.
-13. **Value text**: plain or code as section 6.5 says, but a `math` value stays code, or plain if it was not code. In a `list` cell, each item by itself, as 8.1 says.
+8. **Note**: `> ` before each line, and `>` alone for a blank one. Exactly one `>` line between the blocks inside. The blocks are written as outside a note.
+9. **Tight list**: no blank lines between items or blocks. **Loose list**: one blank line between items and between the blocks of an item. Each list, nested or not, is judged on its own.
+10. **Code block**: the shortest fence of three or more backticks that is longer than every run of backticks that starts a line of the content (after spaces). The language follows without a space.
+11. **Table**: each line is `|`, then for each cell a space, the content, spaces up to the width of the column, a space, and `|`. The width is the largest number of characters in that column's header and cells, and at least 1. In the divider, each cell is as many `-` as the width plus 2, with no spaces. **Wide tables**: if such a line would be longer than 1000 characters, the table is not lined up. Every column then has the width 1: a cell longer than that is followed by one space, a blank cell is three spaces, and each divider cell is `---`.
+12. **Header cell**: the name, and if there is a spec, one space and `{type:argument list sum optional #key}` in that order. A header cell with T1601 or T1503 stays as written.
+13. **Inline**: no needless escapes and all needed ones (6.1). One space between words, but not inside value texts. Code, links and emphasis as written.
+14. **Value text**: plain or code as section 6.5 says, but a `math` value stays code, or plain if it was not code. In a `list` cell, each item by itself, as 8.1 says.
 
 In the table of a tagged data or model section, all columns except `note` hold value texts, also when the header has no type. In `{list}` tables, columns without a type are rich text. In `{values}` lists, each item is a value text.
 
@@ -848,7 +890,7 @@ A file holds a reference to a secret, never the secret (T1504, an error, meaning
    - a text with `://`, a user name or nothing, `:`, a password and `@`, where the password does not start with `$`. No `/` or space may be in the user name and password, and no `?`, `#`, `:` or `@` in the user name.
 
    For `{string}` only the second one is checked, on the whole text.
-4. **By content.** Anywhere in a document, a text with `-----BEGIN `, then any words of upper-case letters and digits, then `PRIVATE KEY-----`. It is at the first `-`. Backslashes are left out, and spaces and line ends in a row count as one space, so that the standard form has the same findings.
+4. **By content.** Anywhere in a document, a text with `-----BEGIN `, then any words of upper-case letters and digits, then `PRIVATE KEY-----`. It is at the first `-`. Backslashes and the `>` at the start of a line of a note are left out, and spaces and line ends in a row count as one space, so that the standard form has the same findings.
 
 The position for points 1 to 3 is the value cell, or for point 3 the list item or bullet; the heading for `string`, and for `values` in point 1; and the fence for `json`. Points 1 to 3 report T1504 once at one position, and point 4 reports each key by itself. A value that is already T1502 is not looked at again.
 
@@ -1383,26 +1425,28 @@ The JSON is strict: no repeated members, no unknown members, no numbers except i
 
 | Member | Needed | Holds |
 |---|---|---|
-| `profile-format` | yes | `1` |
+| `profile-format` | yes | `1` or `2`. A file that uses `titles`, `words` or the type `handwritten` has `2` |
 | `rule-set` | yes | `1`, the version of the closed set of rule kinds below |
 | `name` | yes | a `slug` |
 | `version` | yes | `int "." int` |
 | `title` | yes | text |
 | `untagged-total` | yes | `"error"` or `"warning"`, for T1603 |
-| `fields` | no | front matter keys and their types. Not one of the keys in section 4 |
+| `fields` | no | front matter keys and their types. Not one of the keys in section 4, except `contents` |
 | `enums` | no | enum lists: a `slug` and its values |
 | `columns` | no | for a section key, the column keys that have a fixed type |
 | `labels` | no | for a language tag, the words shown for front matter keys (14.4) |
+| `titles` | no | format 2. For a language tag, the title shown in the profile line (14.4) |
+| `words` | no | format 2. For a language tag and an enum list, the word shown for each value (14.4) |
 | `rules` | yes | a list of rules. It may be empty |
 
-A type in `columns` is `type [":" argument] [" list"]`, with any type from 7.1 to 7.6. A type in `fields` is `type [":" argument]`, with any type from 7.1 to 7.5 or `id`. It has no `list`, because front matter has no lists. An `id` there is checked for its spelling only. It gives no name. An enum must be in the same file.
+A type in `columns` is `type [":" argument] [" list"]`, with any type from 7.1 to 7.6. In format 2 it may also be `handwritten`, without `list`. A type in `fields` is `type [":" argument]`, with any type from 7.1 to 7.5 or `id`. It has no `list`, because front matter has no lists. An `id` there is checked for its spelling only. It gives no name. An enum must be in the same file.
 
 A program finds the profile by the exact name and version. If it does not have it, that is T2001, at the `profile` value. The other T20xx rules are then not checked, and neither is a type `enum:list` whose list the document does not define.
 
 ### 14.2 Declared types
 
 - A front matter value that does not fit the type in `fields` is T1502.
-- A profile cannot declare the type `math` for a field or a column (T2002).
+- A profile cannot declare the type `math` for a field or a column (T2002), and `handwritten` not for a field.
 - A column in a named section with a key in `columns` must have exactly that type, argument and `list` (T2011, at the type in the header, or at the header cell if it has no type). `sum` and `optional` do not matter.
 
 "Tables of a section" always means all ordinary tables in it, also under its sub-headings. If several headings share a section key made from their text, a rule applies to each of them.
@@ -1427,7 +1471,8 @@ This set is closed. A new kind needs a new `rule-set` number.
 | `total-equals` | `section`, `column`, `field` | The column is added up (see below), and its `{total}` equals the front matter field. T2013 |
 
 - A rule about a section that is not in the document does nothing. Add `required` to demand the section.
-- **Content** of a section is anything from its heading to the next heading of its level or above, other than headings: a paragraph, a list, an image, a table with at least one row, or a code block with a character that is not white space. So headings alone, a table that is only a header, and an empty code block are not content. Content under a sub-heading counts.
+- A `handwritten` column that is needed must be there (T2005). Its cells are never T2006, for `required` and `required-when`. `min-count` with the type `handwritten` can never be met, so it is T2002.
+- **Content** of a section is anything from its heading to the next heading of its level or above, other than headings: a paragraph, a list, a note, an image, a table with at least one row, or a code block with a character that is not white space. So headings alone, a table that is only a header, and an empty code block are not content. Content under a sub-heading counts.
 - In `sprint@1.0`, the total row of `items` adds up `points`: all points of the table, also of items that are not done or dropped.
 - In `in`, values are compared as text with the value text in the cell or field.
 - In `product`, one factor is a `count` and the other is `count`, `number`, `money` or `quantity`. The result has the type of the other factor, and the same currency or unit. If a table has other types, T2010 is at the table. A table without one of the three columns is not checked. Because one factor is a whole number, the product is always exact, and there is no rounding.
@@ -1444,6 +1489,19 @@ A program that shows the front matter to people, as HTML, PDF and Word do, shows
 3. the key with a space for each `-` and its first letter in upper case: `effective-date` is `Effective date`.
 
 A document without `lang` uses the default locale of the theme (section 15). A label is one line of text, not blank, of at most 80 characters, for a key of `fields` or for `profile`. Another key, a tag that is not a `language` (7.4) or a wrong label is T2002. A label changes only what is shown. The source, data exports and checks always use the key.
+
+A profile of format 2 may also give the words for its own enum lists and a title for each language:
+
+```json
+"titles": { "en": "Delivery note", "id": "Surat jalan" },
+"words": { "id": { "state": { "complete": "Lengkap", "partial": "Sebagian" } } }
+```
+
+**Words.** A value of the type `enum:list`, where the list is in `enums` of the profile, is shown by its word: in front matter, in typed and `list` cells and inline. The word is that of `words` for the `lang` of the document, else for its language alone, else there is none and the value is shown as written. A list that the document defines, and everything in data and model sections, is shown as written. A profile that the program does not know as released shows the word and then the value, such as `Lengkap (complete)`, so that no word can pass for the value that was checked. A released profile shows the word alone.
+
+**Profile line.** With `titles`, the line of the `profile` key is the last of the front matter lines, with its label and `TITLE (name@version)`. The title is that of `titles` for the `lang`, else for its language, else the `title` member. Without `titles` the key is shown as before. The line is never left out.
+
+The source, checks, rules, the tree and data exports always keep the value. In a file of format 2, each title and word, the `title` member and each label is one line, not blank, of at most 80 characters, without a character that section 3 forbids in text (T2002). If a language gives words for a list, it gives one for every value and for nothing else; two words of a list differ, and no word equals another value of the list, both without regard to ASCII case. A list that is not in `enums`, or a tag that is not a `language`, is T2002.
 
 ### 14.5 Released and custom
 
@@ -1515,7 +1573,7 @@ A layout changes only where things stand and which lines and colours are behind 
 
 An HTML or PDF export of a document without `lang` is tagged with `default-locale`, the language its values are written in.
 
-**Characters.** A character the fonts of a theme do not have is taken from the built-in symbols font, DejaVu Sans Mono, in a PDF. It has common marks such as `✓` and `✗`, and the currency signs of the table below. A character no built-in font has, such as Chinese or Japanese writing, passes the check, but the PDF export stops with an error.
+**Characters.** A character the fonts of a theme do not have is taken from the built-in symbols font, DejaVu Sans Mono, in a PDF. It has common marks such as `✓` and `✗`, and the currency signs of the table below. A character that these fonts do not have is taken from the built-in maths font, Libertinus Math, which has the circled digits such as `①`. A character no built-in font has, such as Chinese or Japanese writing, passes the check, but the PDF export and sealing stop with an error. The program names the character with its line and column.
 
 **Numbers.** `group` is put between groups of three digits before the decimal mark. It is empty, or one of `.`, `,`, `'`, a space, U+00A0, U+2009 or U+202F. `decimal` is `.` or `,` and differs from `group`. This is used for `count`, `number`, `percent`, `money`, `quantity` and `size`. Never for `port`, `id`, `version`, code or data sections.
 
@@ -1541,6 +1599,8 @@ So `IDR 1500000` prints as `Rp 1.500.000` here, and `IDR -500000.50` as `-Rp 500
 **Spans.** In a locale whose language is `id`, the units of a `span` are shown as `hari`, `hari kerja`, `minggu`, `bulan` and `tahun`, the same for one and for more: `1 day` is shown as `1 hari`, `45 days` as `45 hari` and `10 working days` as `10 hari kerja`. The number is as written. In every other locale a `span` is shown as written. A theme has no setting for this.
 
 In data and model sections every value is printed as written.
+
+**Contents title.** The title of the contents list (section 4) is `Daftar isi` if the language of the document, or else of the default locale, is `id`. Else it is `Contents`. A theme has no setting for this.
 
 A theme cannot add, remove or rename any label or heading. Labels of front matter keys come from the profile (14.4). A theme file may be released in the same way as a profile (14.5). The released themes are in [`../themes`](../themes), with their hashes in [`../themes/SHA256SUMS`](../themes/SHA256SUMS). A file with a released name but another hash is wrong. A theme that a program does not know as released is shown as "custom".
 
@@ -1573,9 +1633,9 @@ A list nested too deep breaks its block like a T13xx error. A program must accep
 
 **PDF export.** A PDF takes much more memory than a check, so it has lower limits. A program stops with an error, and makes no PDF, when:
 
-- the document has more than 10000 blocks, list items, table cells and line breaks in code, counted together,
+- the document has more than 10000 blocks, list items, table cells, line breaks in code and lines of the contents list, counted together,
 - it has more than 500000 characters of text,
-- its different pictures have more than 80 million pixels together,
+- its different pictures have more than 220 million pixels together,
 - a table is too wide, or
 - a formula is wider than its page, or
 - any text would be outside its page.
@@ -1584,10 +1644,10 @@ A wide table gets smaller text, never below 6 pt, and then a landscape page of i
 
 ## 17. What format 1 cannot express
 
-- Merged table cells, multi-line cells, and tables inside lists or cells.
+- Merged table cells, multi-line cells, and tables inside lists, cells or notes. Headings, code blocks and notes inside a note.
 - Computed formulas, other than `{total}`, `{subtotal}` and the `product` rule. Maths notation (7.9) is shown, never computed.
 - LaTeX beyond the list of section 7.9.
-- Footnotes, comments, block quotes, page breaks, colours, fonts and alignment.
+- Footnotes, comments, page breaks, colours, fonts and alignment.
 - Right-to-left marks and joiners (section 3).
 - A check of amounts written in sentences. `The price is IDR 5` is only text. `[IDR 5]{money}` is checked for its spelling, not compared with anything.
 - Some untagged totals. Section 8.3 does not find a label with look-alike letters, such as a Cyrillic `о` in `Total`, one in another language or wording such as `Amount due` or `Total-due`, a label that is not in the first cell and has more words, or a total in a table with no amounts.

@@ -1,0 +1,8 @@
+{
+  "about": "Missing blank lines and spaces around notes are safe fixes. A blank line ends a note.",
+  "spec": "10",
+  "format": "changed",
+  "attachments": [
+    "a.png"
+  ]
+}

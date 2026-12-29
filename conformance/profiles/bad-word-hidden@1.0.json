@@ -1,0 +1,12 @@
+{
+  "profile-format": 2,
+  "rule-set": 1,
+  "name": "bad-word-hidden",
+  "version": "1.0",
+  "title": "A word with a hidden character",
+  "untagged-total": "error",
+  "enums": {"result": ["pass", "fail"]},
+  "fields": {"result": "enum:result"},
+  "words": {"id": {"result": {"pass": "Lu\u202elus", "fail": "Gagal"}}},
+  "rules": []
+}

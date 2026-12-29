@@ -1,0 +1,10 @@
+[
+  {"code": "T1308", "severity": "error", "line": 7, "column": 3, "fix": "meaning"},
+  {"code": "T1308", "severity": "error", "line": 10, "column": 3, "fix": "meaning"},
+  {"code": "T1308", "severity": "error", "line": 12, "column": 3, "fix": "meaning"},
+  {"code": "T1308", "severity": "error", "line": 18, "column": 5, "fix": "meaning"},
+  {"code": "T1308", "severity": "error", "line": 22, "column": 3, "fix": "meaning"},
+  {"code": "T1308", "severity": "error", "line": 24, "column": 3, "fix": "meaning"},
+  {"code": "T1308", "severity": "error", "line": 26, "column": 3, "fix": "meaning"},
+  {"code": "T1308", "severity": "error", "line": 28, "column": 7, "fix": "meaning"}
+]

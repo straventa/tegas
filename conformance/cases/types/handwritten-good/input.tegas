@@ -1,0 +1,10 @@
+---
+format: 1
+profile: blank@1.0
+title: Test
+---
+
+| Organisation {text} | Name {text optional} | Signature {handwritten} | Date {handwritten #date} |
+|---------------------|----------------------|-------------------------|--------------------------|
+| Client Example      | Rina                 |                         |                          |
+| Vendor Example      |                      |                         |                          |

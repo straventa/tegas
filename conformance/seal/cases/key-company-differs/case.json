@@ -5,7 +5,7 @@
   "sealed": "cases/key-company-differs/sealed.tegasx",
   "trusted": "common/trusted.json",
   "keys": "cases/key-company-differs/keys.json",
-  "engine": {"version": "0.3.0", "released": ["0.2.0", "0.3.0"], "pdf": "common/engine.pdf", "final": null},
+  "engine": {"version": "90.0.0", "released": ["0.2.0", "90.0.0"], "pdf": "common/engine.pdf", "final": null},
   "roots": {"timestamp": [], "e-meterai": [], "certified": []},
   "final": null,
   "others": [],

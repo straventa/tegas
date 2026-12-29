@@ -30,7 +30,7 @@
     },
     {
       "kind": "broken",
-      "text": "> b\n> c"
+      "text": "> b\nc"
     },
     {
       "kind": "paragraph",

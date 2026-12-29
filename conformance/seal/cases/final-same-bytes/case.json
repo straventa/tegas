@@ -1,0 +1,14 @@
+{
+  "about": "The final PDF of an older engine whose PDFs the verifier makes byte for byte the same",
+  "spec": "12.2",
+  "now": "2026-12-24T10:00:00Z",
+  "sealed": "cases/final-same-bytes/sealed.tegasx",
+  "trusted": "common/trusted.json",
+  "keys": "common/keys.json",
+  "engine": {"version": "90.0.0", "released": ["0.2.0", "90.0.0"], "same-bytes": ["0.2.0"], "pdf": "common/engine.pdf", "final": "cases/final-same-bytes/final.pdf"},
+  "roots": {"timestamp": [], "e-meterai": [], "certified": []},
+  "final": "cases/final-same-bytes/final.pdf",
+  "others": [],
+  "expect-author": null,
+  "require-profile": null
+}

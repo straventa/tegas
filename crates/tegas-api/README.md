@@ -17,7 +17,7 @@ have at most 700 MiB, which holds the largest files that `tegas verify` reads.
 | `fmt` | `document` | `changed`, `refused`, `diagnostics`, `text` |
 | `tree` | `document`, `positions`, `profiles` | `tree`, `diagnostics` |
 | `export` | `document`, `to`, `attachments`, `baseline`, `profiles`, `themes`, `section`, `record`, `allow`, `tables-only`, `embed-source` | `output`, `diagnostics`, `files`, `warnings` |
-| `import` | `file`, `name`, `title`, `use-source`, `themes` | `draft`, `guesses`, `dropped`, `source`, `notes`, `files` |
+| `import` | `file`, `name`, `title`, `use-source`, `themes`, `profile`, `profiles` | `draft`, `guesses`, `dropped`, `source`, `notes`, `files` |
 | `verify` | `sealed`, `final-pdf`, `trusted`, `keys`, `newer`, `expect-author`, `require-profile`, `roots`, `now` | as `tegas verify --format json` |
 
 - `attachments`, `profiles` and `themes` are objects: name to content.
@@ -29,6 +29,9 @@ have at most 700 MiB, which holds the largest files that `tegas verify` reads.
   file, as `{"name", "data"}`: they must be beside it. It is empty for every
   other target.
 - `import` takes the files of `tegas import`, by the ending of `name`.
+  `profile` is the `name@version` of the draft of a Word, Excel or Markdown
+  file, `record@1.0` if it is not there. `profiles` also serves to compare an
+  embedded source. With `use-source`, `files` is empty.
 - `against` is the name of a record. Then `document` is the schema, `name` names the checked file (it must end in `.json`, `.yaml`,
   `.yml` or `.toml`) and `data` is its content. The answer always has both
   `diagnostics` (the checked file) and `schema-diagnostics` (the schema). If the
@@ -41,6 +44,18 @@ have at most 700 MiB, which holds the largest files that `tegas verify` reads.
 Every answer has `exit-code`, as the command would end: 0 all is right, 1 the
 document or the sealed file has errors, 3 `verify` could not check something.
 2 means the call could not run; then `error` says why.
+
+## Memory
+
+PDF export and `verify` of a sealed file draw the PDF, and hold every picture
+decoded while they do. The pictures of one document may have 220 million pixels
+together. Give such a call about 1 GB of free memory for photographs without
+transparency, and 2 GB for the worst case, pictures with 16 bits for each colour
+and transparency. A very small file can claim that many pixels, so set a memory
+limit around a process that takes files from strangers.
+
+A character that the PDF or LaTeX fonts do not have gives `exit-code` 2, and
+`error` has a line for each with its line and column.
 
 Signing is not here. It stays in the command and the signing page. Signatures
 are previews. Do not use them for real sign-offs.

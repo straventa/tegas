@@ -1,11 +1,12 @@
 /** The editor: `.tegas` text with live checks, safe fixes, preview and export. */
 import list from "../../conformance/samples/samples.json";
+import { checkDelay, placed } from "./editing.ts";
 import type { Key } from "./i18n.ts";
 import { previewHost } from "./preview.ts";
 import { styleView } from "./styles.ts";
 import { templateTitle } from "./templates.ts";
 import { alertBox, button, engineText, english, field, fileInput, frame, h, lang, save, setTitle, t, why } from "./ui.ts";
-import { core, type Tegas } from "./wasm.ts";
+import { core, engine, ENGINE_MB, type Tegas } from "./wasm.ts";
 
 interface Diagnostic {
   code: string;
@@ -27,6 +28,8 @@ interface Check {
   diagnostics: Diagnostic[];
   blocks: Block[];
   errors: number;
+  /** The paths of the files that the document names. */
+  files: string[];
 }
 
 /** The sample documents of the repository, one for each type and language. */
@@ -53,6 +56,8 @@ async function examplesOf(sample: string): Promise<[string, Uint8Array][]> {
 }
 
 const extensions: Record<string, string> = {
+  pdf: "pdf",
+  docx: "docx",
   md: "md",
   latex: "tex",
   csv: "csv",
@@ -71,6 +76,8 @@ const extensions: Record<string, string> = {
 };
 
 const formatName: Record<string, string> = {
+  pdf: "PDF",
+  docx: "Word",
   md: "Markdown",
   latex: "LaTeX",
   csv: "CSV",
@@ -104,6 +111,10 @@ const state = {
   files: new Map<string, Uint8Array>(),
   /** The names in `files` that came with a template, not from the user. */
   examples: new Set<string>(),
+  /** The choice of the template that the first visit shows, or "". */
+  example: "",
+  /** A PDF is being made. */
+  making: false,
   tab: "preview" as "problems" | "preview" | "style" | "export",
   /** Kept when the panel is drawn again after a check. */
   block: "",
@@ -114,6 +125,38 @@ let main: HTMLElement;
 
 function names(): string {
   return [...state.files.keys()].join("\n");
+}
+
+/** A module that knows the attached profile files, named `name@version.json`.
+ * The other files are not copied for this. */
+function withProfiles<T>(tegas: Tegas, use: (made: InstanceType<Tegas["Preview"]>) => T): T {
+  const made = new tegas.Preview();
+  try {
+    for (const [name, bytes] of state.files) if (/^[^/]+@[^/]+\.json$/.test(name)) made.attach(name, bytes.slice());
+    return use(made);
+  } finally {
+    made.free();
+  }
+}
+
+/** What to say for a profile that is not known: its file can be added. */
+function addProfile(d: Diagnostic): string {
+  const id = d.code === "T2001" && !state.readOnly ? /`([^`]+)`/.exec(d.message)?.[1] : undefined;
+  return id ? t("addProfile", { id }) : "";
+}
+
+/** A message of the engine, one paragraph for each line. */
+function notMade(error: unknown): HTMLElement {
+  return alertBox("bad", ...why(error).split("\n").map((line) => h("p", {}, engineText(line))));
+}
+
+/** Gives the attached files the folders that the text names. */
+function place(tegas: Tegas): void {
+  const { files } = JSON.parse(tegas.check(new TextEncoder().encode(state.text), names())) as Check;
+  const before = state.files;
+  state.files = placed(before, files);
+  // A file of the user that took the path of an example is not one.
+  for (const name of state.examples) if (state.files.get(name) !== before.get(name)) state.examples.delete(name);
 }
 
 async function openFile(file: File): Promise<void> {
@@ -137,7 +180,9 @@ async function openFile(file: File): Promise<void> {
     state.text = new TextDecoder().decode(bytes);
     state.readOnly = false;
     state.name = file.name;
+    place(await core());
   }
+  state.example = "";
   state.saved = state.text;
 }
 
@@ -174,7 +219,11 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
       messages.replaceChildren(english(why(error)));
     }
   });
-  let result: Check = { diagnostics: [], blocks: [], errors: 0 };
+  let result: Check = { diagnostics: [], blocks: [], errors: 0, files: [] };
+  // Kept when the panel is drawn again, so that a PDF still has its place to speak.
+  const pdfStatus = h("div", { role: "status" });
+  /** How long the last check took, in ms. */
+  let took = 0;
 
   /** Puts a new text in the field. The browser may drop its own undo history. */
   function replace(text: string): void {
@@ -235,6 +284,7 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
               h("b", {}, `${t(d.severity)} ${d.code}`),
               ` · ${t("line", { line: d.line })}: `,
               english(d.message),
+              addProfile(d) ? ` ${addProfile(d)}` : "",
             ),
           ),
         ),
@@ -255,6 +305,46 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
       return [previewHost(html, t("tabPreview"), leftOut)];
     } catch (error) {
       return [alertBox("bad", h("p", {}, english(why(error))))];
+    }
+  }
+
+  /** The PDF engine is large, so it is loaded only when a PDF is asked for. */
+  async function makePdf(control: HTMLElement): Promise<void> {
+    if (state.making) return;
+    state.making = true;
+    control.setAttribute("aria-disabled", "true");
+    const source = new TextEncoder().encode(area.value);
+    const files = [...state.files];
+    const name = `${state.name.replace(/\.tegas$/i, "")}.pdf`;
+    pdfStatus.replaceChildren(h("p", {}, t("engineLoading", { size: ENGINE_MB })));
+    try {
+      const large = await engine();
+      pdfStatus.replaceChildren(h("p", {}, t("working")));
+      // The page stands still while the engine runs, so the text is shown first.
+      await new Promise((done) => setTimeout(done, 50));
+      const made = new large.Preview();
+      let bytes: Uint8Array;
+      try {
+        for (const [file, content] of files) made.attach(file, content.slice());
+        bytes = made.document(source, "pdf");
+      } finally {
+        // A module that stopped cannot free anything.
+        try {
+          made.free();
+        } catch {
+          // The first error is the one to tell.
+        }
+      }
+      save(name, bytes, "application/pdf");
+      pdfStatus.replaceChildren();
+    } catch (error) {
+      const memory = error instanceof WebAssembly.RuntimeError || error instanceof RangeError;
+      pdfStatus.replaceChildren(memory ? alertBox("bad", h("p", {}, t("pdfMemory"))) : notMade(error));
+    } finally {
+      state.making = false;
+      // The panel may have been drawn again.
+      control.removeAttribute("aria-disabled");
+      panel.querySelector("#export-run")?.removeAttribute("aria-disabled");
     }
   }
 
@@ -279,6 +369,8 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
     const output = h("div", {});
     const run = (allow: string) => {
       output.replaceChildren();
+      if (!state.making) pdfStatus.replaceChildren();
+      if (block.value === "document:" && format.value === "pdf") return void makePdf(go);
       try {
         const source = new TextEncoder().encode(area.value);
         if (block.value === "document:") {
@@ -295,11 +387,12 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
           save(`${state.name.replace(/\.tegas$/i, "")}.${zip ? "zip" : extensions[format.value]}`, bytes);
           return;
         }
-        const bytes = tegas.export_block(source, names(), block.value, format.value, allow);
+        const bytes = withProfiles(tegas, (made) => made.export_block(source, names(), block.value, format.value, allow));
         const stem = block.value.split(":")[1]!;
         const base = block.value.startsWith("table:") ? `table-${Number(stem) + 1}` : stem;
         save(`${base}.${extensions[format.value]}`, bytes);
       } catch (error) {
+        if (block.value === "document:") return void output.replaceChildren(notMade(error));
         const text = why(error);
         const loss = /allow `([a-z-]+)`/.exec(text)?.[1];
         output.replaceChildren(
@@ -307,7 +400,9 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
         );
       }
     };
-    return [field(t("block"), block), field(t("format"), format), button(t("export"), "secondary", () => run(""), { id: "export-run" }), output];
+    const go = button(t("export"), "secondary", () => run(""), { id: "export-run" });
+    if (state.making) go.setAttribute("aria-disabled", "true");
+    return [field(t("block"), block), field(t("format"), format), go, pdfStatus, output];
   }
 
   // Made when the tab is first opened, so that the pictures are loaded only then.
@@ -360,13 +455,19 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
   }
 
   function check(): void {
-    result = JSON.parse(tegas.check(new TextEncoder().encode(area.value), names())) as Check;
+    const from = performance.now();
+    if (!state.making) pdfStatus.replaceChildren();
+    const source = new TextEncoder().encode(area.value);
+    result = JSON.parse(withProfiles(tegas, (made) => made.check(source, names()))) as Check;
     const warnings = result.diagnostics.length - result.errors;
     const counts = result.diagnostics.length
       ? t("problemCount", { errors: result.errors, warnings })
       : t("noProblems");
+    // Said here, so that it is read aloud and seen on every tab.
+    const unknown = result.diagnostics.map(addProfile).find(Boolean);
+    const said = unknown ? `${counts} ${unknown}` : counts;
     // Writing the same text again would be read aloud again.
-    if (summary.textContent !== counts) summary.textContent = counts;
+    if (summary.textContent !== said) summary.textContent = said;
     const count = result.diagnostics.length;
     tabs[0]!.replaceChildren(t("tabProblems"), ...(count ? [" ", h("span", { class: "count" }, String(count))] : []));
     area.lang = /^---\n(?:(?!---).*\n)*?lang:\s*([A-Za-z-]+)/.exec(area.value)?.[1] ?? "";
@@ -388,6 +489,7 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
       (again ?? panel.querySelector<HTMLElement>(".jump") ?? area).focus();
     }
     fixed = false;
+    took = performance.now() - from;
   }
 
   let timer = 0;
@@ -395,7 +497,7 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
     state.text = area.value;
     messages.textContent = "";
     clearTimeout(timer);
-    timer = window.setTimeout(check, 250);
+    timer = window.setTimeout(check, checkDelay(took));
   }
   area.addEventListener("input", changed);
   area.addEventListener("scroll", scroll);
@@ -406,6 +508,7 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
   for (const [title, path] of titled.sort((a, b) => a[0].localeCompare(b[0], lang))) {
     template.append(h("option", { value: path }, title));
   }
+  template.value = state.example;
   // A button, not the change of the list: arrow keys change a closed list.
   const load = button(t("loadTemplate"), "secondary", () => {
     const path = template.value;
@@ -413,7 +516,7 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
     const name = path.split("/").pop()!;
     Promise.all([samples[path]!(), examplesOf(name)]).then(
       ([text, files]) => {
-        Object.assign(state, { text, saved: text, readOnly: false, name });
+        Object.assign(state, { text, saved: text, readOnly: false, name, example: "" });
         state.files = new Map(files);
         state.examples = new Set(state.files.keys());
         draw(tegas, "text");
@@ -428,18 +531,26 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
       (error) => messages.replaceChildren(engineText(why(error))),
     );
   });
-  const attach = fileInput(
-    "",
-    (files) => {
-      void Promise.all(
-        files.map(async (f) => {
-          state.files.set(f.name, new Uint8Array(await f.arrayBuffer()));
-          state.examples.delete(f.name);
-        }),
-      ).then(() => draw(tegas, "attach"));
-    },
-    true,
-  );
+  const attachAll = (files: File[]) => {
+    // Many large files take a while to read. The old counts are not true then.
+    summary.textContent = t("working");
+    void Promise.all(
+      files.map(async (f) => {
+        state.files.set(f.name, new Uint8Array(await f.arrayBuffer()));
+        state.examples.delete(f.name);
+      }),
+    ).then(
+      () => {
+        place(tegas);
+        draw(tegas, "attach");
+      },
+      (error) => {
+        check();
+        messages.replaceChildren(engineText(why(error)));
+      },
+    );
+  };
+  const attach = fileInput("", attachAll, true);
   attach.disabled = state.readOnly;
   // Under the line of controls, so that a long list of names moves none of them.
   const attached = state.files.size
@@ -447,10 +558,20 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
     : null;
   if (attached) attach.setAttribute("aria-describedby", attached.id);
 
+  // Files dropped beside a file field are attached. A field takes its own drop,
+  // and dragged text is left to the browser.
+  const drop = (event: DragEvent) => {
+    const data = event.dataTransfer;
+    if (!data?.types.includes("Files")) return;
+    if (event.target instanceof HTMLInputElement && event.target.type === "file" && !event.target.disabled) return;
+    event.preventDefault();
+    if (event.type === "drop" && !state.readOnly && data.files.length) attachAll([...data.files]);
+  };
+
   main.replaceChildren(
     h(
       "div",
-      { class: "stack" },
+      { class: "stack", dragover: (e) => drop(e as DragEvent), drop: (e) => drop(e as DragEvent) },
       h("h1", {}, t("editorTitle")),
       state.readOnly ? alertBox("warn", h("p", {}, t("readOnly"))) : null,
       h(
@@ -471,6 +592,7 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
         }),
         summary,
       ),
+      state.example ? h("p", { class: "hint" }, t("exampleDocument")) : null,
       state.examples.size ? h("p", { class: "hint" }, t("exampleFiles")) : null,
       messages,
       h(
@@ -485,10 +607,27 @@ function draw(tegas: Tegas, focus?: "text" | "open" | "attach"): void {
   if (focus) ({ text: area, open, attach })[focus].focus();
 }
 
+/** Puts an example in the empty editor. It opens empty if that fails. */
+async function firstVisit(): Promise<void> {
+  const path = `../../conformance/samples/quotation-booking-${lang}.tegas`;
+  try {
+    const text = await samples[path]!();
+    // Saved, so that opening an own file asks nothing.
+    Object.assign(state, { text, saved: text, name: path.split("/").pop()!, example: path });
+  } catch {
+    // The editor works without it.
+  }
+}
+
+let first: Promise<void> | undefined;
+
 frame("editor", (element) => {
   main = element;
   void core().then(
-    (tegas) => draw(tegas),
+    async (tegas) => {
+      await (first ??= firstVisit());
+      draw(tegas);
+    },
     (error) => main.replaceChildren(alertBox("bad", h("p", {}, engineText(why(error))))),
   );
 });

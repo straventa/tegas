@@ -73,3 +73,15 @@ test("the colours of a test report: a typed value and inline marks", async () =>
   has(at("- Card", "-"), "punctuation.definition.list.tegas");
   has(at("The client may", "{ref}"), "storage.type.tegas");
 });
+
+test("the colours of a guide: the contents key and a note", async () => {
+  const at = await colour("user-guide-booking-en.tegas");
+  has(at("contents:", "contents"), "entity.name.tag.tegas");
+  has(at("> ", ">"), "punctuation.definition.quote.tegas");
+  has(at("> ", " "), "markup.quote.tegas");
+});
+
+test("the colours of a signed paper: a column to fill with a pen", async () => {
+  const at = await colour("handover-signed-en.tegas");
+  has(at("| Name", "{handwritten"), "storage.type.tegas");
+});

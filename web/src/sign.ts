@@ -13,10 +13,7 @@ import type { Key } from "./i18n.ts";
 import {
   alertBox, button, engineText, field, fileInput, frame, h, invalid, lang, outputArea, Say, save, setTitle, t, why, type Run,
 } from "./ui.ts";
-import { core, engine } from "./wasm.ts";
-
-/** The compressed size of the engine that a phone downloads. */
-const ENGINE_MB = "7–9";
+import { ENGINE_MB, core, engine } from "./wasm.ts";
 
 interface PersonRow {
   email: string;

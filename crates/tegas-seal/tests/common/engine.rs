@@ -3,15 +3,21 @@
 use super::{hex, sha};
 use tegas_seal::{RenderInput, Renderer, SignaturePage};
 
-pub const VERSION: &str = "0.3.0";
+/// Not a version that a real engine has soon, so that a program which reads the
+/// vectors takes it as newer than its own.
+pub const VERSION: &str = "90.0.0";
 
 pub struct FakeEngine {
     pub version: &'static str,
+    pub same_bytes: &'static [&'static str],
 }
 
 impl Default for FakeEngine {
     fn default() -> Self {
-        FakeEngine { version: VERSION }
+        FakeEngine {
+            version: VERSION,
+            same_bytes: &[],
+        }
     }
 }
 
@@ -71,7 +77,11 @@ impl Renderer for FakeEngine {
     }
 
     fn released(&self) -> &[&str] {
-        &["0.2.0", "0.3.0"]
+        &["0.2.0", VERSION]
+    }
+
+    fn same_bytes(&self) -> &[&str] {
+        self.same_bytes
     }
 
     fn render(&self, input: &RenderInput) -> Result<Vec<u8>, String> {

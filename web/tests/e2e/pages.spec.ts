@@ -1,8 +1,11 @@
 /** The editor, the languages, both themes, the keyboard and the notices. */
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
-import { fits, shot, watch } from "./helpers.ts";
+import { cli, fits, setText, shot, watch } from "./helpers.ts";
+import { root } from "./setup.ts";
 
 let failures: string[];
 test.beforeEach(({ context }) => {
@@ -15,8 +18,11 @@ const source = (page: Page) => page.getByRole("textbox", { name: "Document text"
 
 /** `name` is the file name of a sample, which is the value of its choice. */
 async function loadTemplate(page: Page, name: string): Promise<void> {
-  await page.getByLabel("Start from a template").selectOption(`../../conformance/samples/${name}.tegas`);
+  const template = page.getByLabel("Start from a template");
+  await template.selectOption(`../../conformance/samples/${name}.tegas`);
   await page.getByRole("button", { name: "Load template" }).click();
+  // The editor is drawn again, with an empty choice, when the template is in.
+  await expect(template).toHaveValue("");
 }
 
 test("without a registration the page says so, in both languages", async ({ page }, info) => {
@@ -192,6 +198,111 @@ test("every template opens without errors", async ({ page }) => {
   }
 });
 
+test("a first visit shows an example, and it can be saved as PDF and Word", async ({ page }, info) => {
+  let asked = 0;
+  page.on("dialog", (dialog) => {
+    asked++;
+    void dialog.accept();
+  });
+  await page.goto("/editor.html");
+  const sample = readFileSync(join(root, "conformance/samples/quotation-booking-en.tegas"), "utf8");
+  await expect(source(page)).toHaveValue(sample);
+  await expect(page.getByText("This is an example. Change it, or open your own file.")).toBeVisible();
+  await expect(page.getByLabel("Start from a template")).toHaveValue("../../conformance/samples/quotation-booking-en.tegas");
+  await expect(page.getByRole("status").first()).toContainText("No problems found.");
+  await expect(page.getByRole("region", { name: "Preview" }).locator("h1")).toBeVisible();
+
+  await page.getByRole("tab", { name: "Export" }).click();
+  await expect(page.getByLabel("Format")).toHaveValue("pdf");
+  const run = page.getByRole("button", { name: "Export", exact: true });
+  const saved = async () => {
+    const [file] = await Promise.all([page.waitForEvent("download"), run.click()]);
+    return { name: file.suggestedFilename(), bytes: readFileSync(await file.path()) };
+  };
+  await fits(page);
+  await shot(page, info, "editor-first-visit");
+  // By the keyboard, and the button keeps the focus.
+  const [made] = await Promise.all([page.waitForEvent("download"), run.press("Enter")]);
+  expect(made.suggestedFilename()).toBe("quotation-booking-en.pdf");
+  await expect(run).toBeFocused();
+  await expect(run).not.toHaveAttribute("aria-disabled");
+  // The same bytes as the command.
+  const out = info.outputPath("command.pdf");
+  const command = await cli(info.outputPath("home"), ["export", "pdf", join(root, "conformance/samples/quotation-booking-en.tegas"), "-o", out]);
+  expect(command.code, command.err).toBe(0);
+  expect(readFileSync(await made.path()).equals(readFileSync(out))).toBe(true);
+  await page.getByLabel("Format").selectOption("docx");
+  const word = await saved();
+  expect(word.name).toBe("quotation-booking-en.docx");
+  expect(word.bytes.subarray(0, 2).toString()).toBe("PK");
+
+  await page.getByLabel("Open a file").setInputFiles({ name: "mine.tegas", mimeType: "text/plain", buffer: Buffer.from("mine") });
+  await expect(source(page)).toHaveValue("mine");
+  await expect(page.getByText("This is an example.")).toHaveCount(0);
+  expect(asked).toBe(0);
+});
+
+test("the example of a first visit is in the language of the page", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("tegas.lang", "id"));
+  await page.goto("/editor.html");
+  await expect(page.getByLabel("Teks dokumen")).toHaveValue(/\nlang: id\n/);
+  await expect(page.getByText("Ini contoh. Ubah teksnya, atau buka berkas Anda sendiri.")).toBeVisible();
+});
+
+test("a PDF engine that does not arrive is said, and can be asked again", async ({ page }) => {
+  await page.goto("/editor.html");
+  await page.getByRole("tab", { name: "Export" }).click();
+  await page.route(/engine_bg[^/]*\.gzip/, (route) => route.abort());
+  const run = page.getByRole("button", { name: "Export", exact: true });
+  await run.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Check the connection" })).toBeVisible();
+  await page.unroute(/engine_bg[^/]*\.gzip/);
+  const [file] = await Promise.all([page.waitForEvent("download"), run.click()]);
+  expect(file.suggestedFilename()).toBe("quotation-booking-en.pdf");
+});
+
+/** A front matter and pictures, for the test of folders. */
+const pictures = (...paths: string[]) =>
+  `---\nformat: 1\nprofile: record@1.0\ntitle: A\ndate: 2026-12-24\nowner: Hana\nstatus: accepted\nlang: en\n---\n\n## Context\n\n${paths.map((path) => `![A](${path})`).join("\n\n")}\n\n## Decision\n\nYes.\n\n## Consequences\n\nB.\n`;
+const onePixel = {
+  name: "a.png",
+  mimeType: "image/png",
+  buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==", "base64"),
+};
+
+test("an attached file takes the folder that the document names", async ({ page }) => {
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.goto("/editor.html");
+  await setText(page, pictures("pics/a.png"));
+  const status = page.locator(".actions-row [role=status]");
+  await expect(status).toContainText("Errors: 1");
+  await page.getByLabel("Attach files").setInputFiles(onePixel);
+  await expect(page.getByText("Attached: pics/a.png")).toBeVisible();
+  await expect(status).toContainText("No problems found.");
+  await expect(page.getByRole("region", { name: "Preview" }).locator("img")).toBeVisible();
+
+  // A document that is opened after it names another folder.
+  await page.getByLabel("Open a file").setInputFiles({ name: "b.tegas", mimeType: "text/plain", buffer: Buffer.from(pictures("shots/a.png")) });
+  await expect(page.getByText("Attached: shots/a.png")).toBeVisible();
+  await expect(status).toContainText("No problems found.");
+
+  // Two paths fit, so the name stays as it is.
+  await page.reload();
+  await setText(page, pictures("x/a.png", "y/a.png"));
+  await expect(status).toContainText("Errors: 2");
+  await page.getByLabel("Attach files").setInputFiles(onePixel);
+  await expect(page.getByText("Attached: a.png")).toBeVisible();
+  await page.getByRole("tab", { name: "Problems" }).click();
+  await expect(page.locator(".problems li.error").filter({ hasText: "T1704" })).toHaveCount(2);
+});
+
+test("the result of a small document comes at once", async ({ page }) => {
+  await page.goto("/editor.html");
+  await expect(source(page)).toBeVisible();
+  await setText(page, "---\nformat: 1\n---\n\n## A\n\n[x]{count}\n");
+  await expect(page.locator(".actions-row [role=status]")).toContainText("Errors:", { timeout: 2000 });
+});
+
 test("example files do not stay for a document that the user opens", async ({ page }) => {
   await page.goto("/editor.html");
   await loadTemplate(page, "user-guide-invoice-en");
@@ -286,4 +397,150 @@ test("a file can be opened with the keyboard only", async ({ page, browserName }
     await page.keyboard.press(tab);
   }
   await expect(open).toBeFocused();
+});
+
+const newParts =
+  "---\nformat: 1\nprofile: record@1.0\ntitle: A\ndate: 2026-12-24\nowner: Hana\nstatus: accepted\nlang: en\ncontents: 2\n---\n\n## Context\n\n> Only an admin sees this tab.\n\n## Decision\n\nYes.\n\n## Consequences\n\n| Name {text} | Signature {handwritten} |\n|---|---|\n| Budi Sample | |\n";
+
+test("a document with contents, a note and a column to fill with a pen", async ({ page }) => {
+  await page.goto("/editor.html");
+  await setText(page, newParts);
+  await expect(page.getByText("No problems found.").first()).toBeVisible();
+  const preview = page.getByRole("region", { name: "Preview" });
+  await expect(preview.locator('a[href^="#"]').filter({ hasText: "Decision" })).toBeVisible();
+  await expect(preview.locator(".note")).toHaveText("Only an admin sees this tab.");
+  await expect(preview.locator("td.pen")).toHaveText("");
+
+  await page.getByRole("tab", { name: "Export" }).click();
+  const saved = async (format: string) => {
+    await page.getByLabel("Format").selectOption(format);
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Export", exact: true }).click(),
+    ]);
+    return await file.path();
+  };
+  expect(readFileSync(await saved("pdf")).subarray(0, 5).toString()).toBe("%PDF-");
+  const word = execFileSync("unzip", ["-p", await saved("docx"), "word/document.xml"]).toString();
+  expect(word).toContain("TOC ");
+  expect(word).toContain("tegas-note");
+  expect(word).toContain('w:trHeight w:val="1417"');
+});
+
+test("a character that the PDF fonts do not have is named with its line and column", async ({ page }) => {
+  await page.goto("/editor.html");
+  await setText(page, newParts.replace("Yes.", "The word \u4e2d."));
+  await expect(page.getByText("No problems found.").first()).toBeVisible();
+  await page.getByRole("tab", { name: "Export" }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByText("line 18, column 10: The PDF fonts do not have the character U+4E2D.")).toBeVisible({
+    timeout: 120_000,
+  });
+});
+
+const OWN = join(root, "conformance/profiles/blank@1.0.json");
+const OWN_DOC = "---\nformat: 1\nprofile: blank@1.0\ntitle: T\nlang: en\n---\n\n## Items\n\n| Item {text} |\n|-------------|\n| A           |\n";
+const ADD = "If blank@1.0 is your own profile, add its file blank@1.0.json with Attach files.";
+
+/** The editor with a document of a profile that the page does not have. */
+async function ownDocument(page: Page): Promise<void> {
+  await page.goto("/editor.html");
+  await expect(page.getByRole("status").first()).toContainText("No problems found.");
+  await setText(page, OWN_DOC);
+  // Read aloud, and also beside the problem itself.
+  await expect(page.getByRole("status").first()).toContainText(ADD);
+  await page.getByRole("tab", { name: "Problems" }).click();
+  await expect(page.getByRole("button", { name: /T2001/ })).toContainText(ADD);
+}
+
+async function saved(page: Page): Promise<{ name: string; bytes: Buffer }> {
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export", exact: true }).click()]);
+  return { name: file.suggestedFilename(), bytes: readFileSync(await file.path()) };
+}
+
+test("an own profile is attached with the button and used by the check and the exports", async ({ page }, info) => {
+  await ownDocument(page);
+  await page.getByLabel("Attach files").setInputFiles(OWN);
+  await expect(page.getByRole("status").first()).toHaveText("No problems found.");
+  await expect(page.getByLabel("Attach files")).toBeFocused();
+  await expect(page.getByText("Attached: blank@1.0.json")).toBeVisible();
+  await page.getByRole("tab", { name: "Preview" }).click();
+  await expect(page.getByRole("region", { name: "Preview" }).locator("h1")).toBeVisible();
+  await fits(page);
+
+  await page.getByRole("tab", { name: "Export" }).click();
+  const doc = info.outputPath("own.tegas");
+  writeFileSync(doc, OWN_DOC);
+  const out = info.outputPath("command.pdf");
+  const command = await cli(info.outputPath("home"), ["export", "pdf", doc, "-o", out, "--profile-dir", join(root, "conformance/profiles")]);
+  expect(command.code, command.err).toBe(0);
+  expect((await saved(page)).bytes.equals(readFileSync(out))).toBe(true);
+  for (const format of ["docx", "md", "latex"]) {
+    await page.getByLabel("Format").selectOption(format);
+    expect((await saved(page)).bytes.length).toBeGreaterThan(20);
+  }
+  await page.getByLabel("Block").selectOption("table:0");
+  for (const format of ["xlsx", "csv"]) {
+    await page.getByLabel("Format").selectOption(format);
+    expect((await saved(page)).name).toBe(`table-1.${format}`);
+  }
+});
+
+test("an own profile can be dropped on the editor", async ({ page }) => {
+  await ownDocument(page);
+  const data = await page.evaluateHandle((text) => {
+    const data = new DataTransfer();
+    data.items.add(new File([text], "blank@1.0.json", { type: "application/json" }));
+    return data;
+  }, readFileSync(OWN, "utf8"));
+  await source(page).dispatchEvent("dragover", { dataTransfer: data });
+  await source(page).dispatchEvent("drop", { dataTransfer: data });
+  await expect(page.getByRole("status").first()).toHaveText("No problems found.");
+  await expect(page.getByText("Attached: blank@1.0.json")).toBeVisible();
+  await expect(source(page)).toHaveValue(OWN_DOC);
+});
+
+test("while attached files are read, the page says so in place of the old problems", async ({ page }) => {
+  await ownDocument(page);
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    const held = new Promise<void>((done) => addEventListener("read-now", () => done(), { once: true }));
+    File.prototype.arrayBuffer = async function () {
+      await held;
+      if (this.name === "broken.png") throw new Error("not readable");
+      return read.call(this);
+    };
+  });
+  const status = page.getByRole("status").first();
+  await page.getByLabel("Attach files").setInputFiles({ name: "broken.png", mimeType: "image/png", buffer: Buffer.from("x") });
+  await expect(status).toHaveText("Working…");
+  await page.evaluate(() => dispatchEvent(new Event("read-now")));
+  await expect(status).toContainText(ADD);
+  await expect(page.getByText("not readable")).toBeVisible();
+  await page.getByLabel("Attach files").setInputFiles(OWN);
+  await expect(status).toHaveText("No problems found.");
+});
+
+test("a broken profile and a changed released one are said in the words of the engine", async ({ page }) => {
+  await ownDocument(page);
+  const attach = (name: string) => page.getByLabel("Attach files").setInputFiles({ name, mimeType: "application/json", buffer: Buffer.from("{") });
+  await attach("blank@1.0.json");
+  await expect(page.getByRole("button", { name: /T2002/ })).toContainText("The profile `blank@1.0` is wrong");
+  await expect(page.getByText(ADD)).toHaveCount(0);
+  await attach("record@1.0.json");
+  await setText(page, OWN_DOC.replace("blank@1.0", "record@1.0"));
+  await expect(page.getByRole("button", { name: /T2002/ })).toContainText("changed copy of a released profile");
+});
+
+test("a character that LaTeX lacks is named with its line and column", async ({ page }) => {
+  await page.goto("/editor.html");
+  await expect(page.getByRole("status").first()).toContainText("No problems found.");
+  await setText(page, "---\nformat: 1\nprofile: record@1.0\ntitle: T\nlang: en\ndate: 2026-12-07\nowner: Ana\nstatus: accepted\n---\n\n## Context\n\nA \u{1f600}\n\n## Decision\n\nB.\n\n## Consequences\n\nC.\n");
+  await expect(page.getByRole("status").first()).toContainText("No problems found.");
+  await page.getByRole("tab", { name: "Export" }).click();
+  // The check of the new text draws the panel again, so wait for it.
+  await expect(page.getByRole("option", { name: "Whole document: T", exact: true })).toBeAttached();
+  await page.getByLabel("Format").selectOption("latex");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByRole("tabpanel").getByRole("alert")).toContainText("line 13, column 3");
 });

@@ -44,6 +44,7 @@ Each has `kind` and `pos`.
 | `heading` | `level` (2 to 6), `key` (the section key, left out if empty), `id` (only if written), `tag`, `argument`, `options` (list of text), `content` (inline), `path` (list of parts, only for headings with a key path) |
 | `paragraph` | `content` (inline) |
 | `image` | `alt`, `path` |
+| `note` | `blocks`: paragraphs, images and lists |
 | `list` | `ordered` (true or false), `items`: list of `{ "pos", "blocks" }` |
 | `code` | `language`, `text`. Each line of the content ends with a line feed. Left out if there are no lines |
 | `table` | `columns`, `rows` |
@@ -61,7 +62,7 @@ cell:   { "pos" }                               a blank cell
         { "label", "pos" }                      the marker of a total or subtotal
 ```
 
-`options` is in the order `list`, `sum`, `optional`. In `list` cells, `raw` is the items with `, ` between them. An item can hold a comma, so use `items` to tell them apart. An item with a wrong comma (SPEC 8.1) is one item. In data and model sections, cells of columns without a type have only `raw`, except `note`, which has `content`. The cell in a Value column of a key table also has `value` or `items`, by the type in its row.
+A column of places to write by hand has `"type": "handwritten"`, and each of its cells has only `pos`. `options` is in the order `list`, `sum`, `optional`. In `list` cells, `raw` is the items with `, ` between them. An item can hold a comma, so use `items` to tell them apart. An item with a wrong comma (SPEC 8.1) is one item. In data and model sections, cells of columns without a type have only `raw`, except `note`, which has `content`. The cell in a Value column of a key table also has `value` or `items`, by the type in its row.
 
 ## Inline nodes
 

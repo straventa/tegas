@@ -3,13 +3,15 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
-use tegas_core::ast::{Block, BlockKind, CellContent, Inline, InlineKind, RowKind, Table};
+use tegas_core::ast::{Block, BlockKind, CellContent, Column, Inline, InlineKind, RowKind, Table};
+use tegas_core::profile::contents_title;
 use tegas_core::value::TypeName;
 use tegas_theme::{
     Edge, Footer, Headings, Layout, Length, PageSize, Palette, Tables, Theme, Title, Unit,
 };
 
 use crate::omml::{self, NS as M};
+use crate::read_docx::{language_mark, CODE_MARK, NOTE_MARK};
 use crate::render::{Loaded, Sections};
 use crate::xml::{esc, HEAD};
 use crate::{embed, zip, OfficeError};
@@ -158,6 +160,10 @@ struct Writer<'a> {
     rels: Vec<(String, String, String, bool)>,
     media: Vec<(String, Vec<u8>)>,
     bookmarks: HashMap<String, String>,
+    /// A bookmark for the next paragraph.
+    mark: Option<String>,
+    /// The deepest heading level of the contents list, if there is one.
+    contents: Option<usize>,
     /// One `w:num` for each numbered list, by level.
     numbered: Vec<usize>,
     pictures: usize,
@@ -227,7 +233,12 @@ impl Writer<'_> {
                 }
                 InlineKind::Value(v) => {
                     let text = match TypeName::from_name(&v.type_name) {
-                        Some(ty) if !verbatim => self.doc.show(ty, &v.raw)?,
+                        Some(ty) if !verbatim => {
+                            match self.doc.word(ty, v.argument.as_deref(), &v.raw) {
+                                Some(word) => word,
+                                None => self.doc.show(ty, &v.raw)?,
+                            }
+                        }
                         _ => v.raw.clone(),
                     };
                     run(out, &text, look);
@@ -238,7 +249,11 @@ impl Writer<'_> {
     }
 
     fn paragraph(&mut self, properties: &str, runs: &str) {
-        let _ = write!(self.body, "<w:p><w:pPr>{properties}</w:pPr>{runs}</w:p>");
+        let mark = self.mark.take().unwrap_or_default();
+        let _ = write!(
+            self.body,
+            "<w:p><w:pPr>{properties}</w:pPr>{mark}{runs}</w:p>"
+        );
     }
 
     fn text_paragraph(&mut self, style: &str, text: &str) {
@@ -264,12 +279,25 @@ impl Writer<'_> {
                 if let Some(name) = &name {
                     let _ = write!(runs, "<w:bookmarkStart w:id=\"{at}\" w:name=\"{name}\"/>");
                 }
+                // A listed heading has a second bookmark for the contents list,
+                // with an id that no first bookmark has.
+                let listed = self.contents.is_some_and(|deepest| h.level <= deepest);
+                if listed {
+                    let _ = write!(
+                        runs,
+                        "<w:bookmarkStart w:id=\"{}\" w:name=\"_Toc{at}\"/>",
+                        TOC_IDS + at
+                    );
+                }
                 let style = h.level.saturating_sub(1).clamp(1, 5);
                 self.on_accent = style == 1 && self.layout.headings == Headings::Band;
                 self.inlines(&mut runs, &h.content, Look::default(), verbatim)?;
                 self.on_accent = false;
                 if name.is_some() {
                     let _ = write!(runs, "<w:bookmarkEnd w:id=\"{at}\"/>");
+                }
+                if listed {
+                    let _ = write!(runs, "<w:bookmarkEnd w:id=\"{}\"/>", TOC_IDS + at);
                 }
                 self.paragraph(&format!("<w:pStyle w:val=\"Heading{style}\"/>"), &runs);
             }
@@ -321,7 +349,16 @@ impl Writer<'_> {
                     }
                 }
             }
-            BlockKind::Code { text, .. } => {
+            BlockKind::Code { language, text } => {
+                // A name of Word has at most 40 characters.
+                let name = format!(
+                    "{CODE_MARK}{}_{}",
+                    block.span.start.line,
+                    language_mark(language)
+                );
+                if name.len() <= 40 {
+                    self.mark = Some(bookmark(block.span.start.line, &name));
+                }
                 for line in text.strip_suffix('\n').unwrap_or(text).split('\n') {
                     let mut runs = String::new();
                     run(&mut runs, line, Look::default());
@@ -333,6 +370,7 @@ impl Writer<'_> {
             }
             BlockKind::Image { alt, path } => self.image(alt, path, &indent(level))?,
             BlockKind::Table(table) => self.table(table, verbatim)?,
+            BlockKind::Note(blocks) => self.note(blocks, block.span.start.line, verbatim)?,
             BlockKind::Broken(_) => {
                 return Err(OfficeError::new(
                     "The document has a block with errors. Fix it and export again",
@@ -342,6 +380,97 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// A note is a table of one cell, which may break across pages.
+    fn note(&mut self, blocks: &[Block], at: usize, verbatim: bool) -> Result<(), OfficeError> {
+        // 8 pt at the left and right of the text, and 4 pt above and below.
+        const SIDE: u64 = 160;
+        let width = self.page.text;
+        self.grid(&[width], "<w:tblCaption w:val=\"tegas-note\"/>");
+        let none: String = ["top", "bottom", "right"]
+            .iter()
+            .map(|side| format!("<w:{side} w:val=\"nil\"/>"))
+            .collect();
+        let _ = write!(
+            self.body,
+            "<w:tr><w:tc><w:tcPr><w:tcW w:w=\"{width}\" w:type=\"dxa\"/><w:tcBorders>{}{none}</w:tcBorders>{}\
+             <w:tcMar><w:top w:w=\"80\" w:type=\"dxa\"/><w:left w:w=\"{SIDE}\" w:type=\"dxa\"/>\
+             <w:bottom w:w=\"80\" w:type=\"dxa\"/><w:right w:w=\"{SIDE}\" w:type=\"dxa\"/></w:tcMar></w:tcPr>",
+            edge("left", "single", 24, 0, &self.colors.accent, "accent1"),
+            shade(&self.colors.fill, "background2"),
+        );
+        self.mark = Some(bookmark(at, &format!("{NOTE_MARK}{at}")));
+        // Pictures are limited to the width inside the cell.
+        self.page.text = width.saturating_sub(2 * SIDE);
+        let written = blocks.iter().try_for_each(|b| self.block(b, verbatim, 0));
+        self.page.text = width;
+        written?;
+        self.body.push_str("</w:tc></w:tr></w:tbl>");
+        // Word joins two tables without a paragraph between them.
+        self.paragraph("<w:pStyle w:val=\"TableText\"/>", "");
+        Ok(())
+    }
+
+    /// The contents list: a Word field that already holds one line for each
+    /// heading. The page numbers are empty and the field is marked dirty, as
+    /// only Word knows its pages.
+    fn contents_list(&mut self, deepest: usize) -> Result<(), OfficeError> {
+        let document = &self.doc.document;
+        let mut sections = Sections::default();
+        let headings: Vec<_> = document
+            .blocks
+            .iter()
+            .filter_map(|block| {
+                let verbatim = sections.verbatim(block);
+                match &block.kind {
+                    BlockKind::Heading(h) if h.level <= deepest => {
+                        Some((h, block.span.start.line, verbatim))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        if headings.is_empty() {
+            return Ok(());
+        }
+        let lang = self.doc.shown_lang();
+        self.body.push_str(
+            "<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val=\"Table of Contents\"/>\
+             <w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>",
+        );
+        self.text_paragraph("TOCHeading", contents_title(lang));
+        let last = headings.len() - 1;
+        for (i, (h, at, verbatim)) in headings.into_iter().enumerate() {
+            let mut runs = String::new();
+            if i == 0 {
+                field_start(
+                    &mut runs,
+                    &format!("TOC \\o \"1-{}\" \\h \\z \\u", deepest - 1),
+                    " w:dirty=\"true\"",
+                );
+            }
+            let _ = write!(runs, "<w:hyperlink w:anchor=\"_Toc{at}\" w:history=\"1\">");
+            self.inlines(&mut runs, &h.content, Look::default(), verbatim)?;
+            runs.push_str("<w:r><w:tab/></w:r>");
+            field_start(&mut runs, &format!("PAGEREF _Toc{at} \\h"), "");
+            runs.push_str(FIELD_END);
+            runs.push_str("</w:hyperlink>");
+            if i == last {
+                runs.push_str(FIELD_END);
+            }
+            let properties = format!(
+                "<w:pStyle w:val=\"TOC{}\"/><w:tabs><w:tab w:val=\"right\" w:pos=\"{}\"/></w:tabs>",
+                h.level.saturating_sub(1).clamp(1, 5),
+                self.page.text
+            );
+            self.paragraph(&properties, &runs);
+        }
+        self.body.push_str("</w:sdtContent></w:sdt>");
+        // The body starts on a new page.
+        self.paragraph("", "<w:r><w:br w:type=\"page\"/></w:r>");
+        Ok(())
+    }
+
+    /// A picture with its text below it, both on one page.
     fn image(&mut self, alt: &str, path: &str, indent: &str) -> Result<(), OfficeError> {
         let bytes = self
             .doc
@@ -371,7 +500,7 @@ impl Writer<'_> {
                 cy = (u128::from(cy) * u128::from(limit) / u128::from(size)) as u64;
             }
         }
-        let (cx, cy, alt) = (cx.max(1), cy.max(1), esc(alt));
+        let (cx, cy, text, alt) = (cx.max(1), cy.max(1), alt, esc(alt));
         let drawing = format!(
             "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/>\
              <wp:docPr id=\"{n}\" name=\"Picture {n}\" descr=\"{alt}\"/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">\
@@ -380,7 +509,14 @@ impl Writer<'_> {
              <pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>\
              </pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
         );
-        self.paragraph(indent, &drawing);
+        if text.is_empty() {
+            self.paragraph(indent, &drawing);
+        } else {
+            self.paragraph(&format!("<w:keepNext/>{indent}"), &drawing);
+            let mut runs = String::new();
+            run(&mut runs, text, Look::default());
+            self.paragraph(&format!("<w:pStyle w:val=\"Caption\"/>{indent}"), &runs);
+        }
         Ok(())
     }
 
@@ -463,7 +599,9 @@ impl Writer<'_> {
                 *longest = (longest.0.max(all), longest.1.max(word));
             }
         }
-        let (widths, size) = self.widths(&longest);
+        let (mut widths, size) = self.widths(&longest);
+        let pens: Vec<bool> = table.columns.iter().map(Column::is_handwritten).collect();
+        make_room(&mut widths, &pens, self.page.text);
         self.grid(&widths, "");
         self.body
             .push_str("<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>");
@@ -486,7 +624,13 @@ impl Writer<'_> {
         }
         self.body.push_str("</w:tr>");
         for (place, row) in table.rows.iter().enumerate() {
-            self.body.push_str("<w:tr><w:trPr><w:cantSplit/></w:trPr>");
+            let boxed = row.kind == RowKind::Data && pens.contains(&true);
+            let height = if boxed {
+                format!("<w:trHeight w:val=\"{PEN_HEIGHT}\" w:hRule=\"atLeast\"/>")
+            } else {
+                String::new()
+            };
+            let _ = write!(self.body, "<w:tr><w:trPr><w:cantSplit/>{height}</w:trPr>");
             // Every second row is filled, but never a total row.
             let stripe = self.layout.tables == Tables::Stripes
                 && place % 2 == 1
@@ -501,7 +645,9 @@ impl Writer<'_> {
                 size,
                 ..Look::default()
             };
-            for ((cell, column), &width) in row.cells.iter().zip(&table.columns).zip(&widths) {
+            for (((cell, column), &width), &pen) in
+                row.cells.iter().zip(&table.columns).zip(&widths).zip(&pens)
+            {
                 let mut runs = String::new();
                 match &cell.content {
                     CellContent::Rich(content) => {
@@ -531,7 +677,16 @@ impl Writer<'_> {
                         .is_some_and(TypeName::can_sum)
                     && !matches!(cell.content, CellContent::Marker { .. });
                 let style = if number { "TableNumber" } else { "TableText" };
-                self.cell(width, &fill, style, &runs);
+                if pen && boxed {
+                    let sides: String = ["top", "left", "bottom", "right"]
+                        .iter()
+                        .map(|side| edge(side, "single", 4, 0, &self.colors.muted, "text2"))
+                        .collect();
+                    let properties = format!("<w:tcBorders>{sides}</w:tcBorders>{fill}");
+                    self.cell(width, &properties, style, &runs);
+                } else {
+                    self.cell(width, &fill, style, &runs);
+                }
             }
             self.body.push_str("</w:tr>");
         }
@@ -571,12 +726,67 @@ impl Writer<'_> {
     }
 }
 
+/// Bookmark ids of the contents list start here, above every line number.
+const TOC_IDS: usize = 20_000_000;
+
+/// The start of a field, up to its result.
+fn field_start(out: &mut String, instruction: &str, dirty: &str) {
+    let _ = write!(
+        out,
+        "<w:r><w:fldChar w:fldCharType=\"begin\"{dirty}/></w:r>\
+         <w:r><w:instrText xml:space=\"preserve\"> {} </w:instrText></w:r>\
+         <w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>",
+        esc(instruction)
+    );
+}
+
+const FIELD_END: &str = "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+
+/// The height and the least width of a place for a pen, in twips: 25 mm and
+/// 40 mm.
+const PEN_HEIGHT: u64 = 1417;
+const PEN_WIDTH: u64 = 2268;
+
+/// Widens the columns for a pen. The other columns give up what is too much
+/// for the page, down to half an inch each.
+fn make_room(widths: &mut [u64], pens: &[bool], page: u64) {
+    const NARROWEST: u64 = 720;
+    for (width, &pen) in widths.iter_mut().zip(pens) {
+        if pen {
+            *width = (*width).max(PEN_WIDTH);
+        }
+    }
+    let over = widths.iter().sum::<u64>().saturating_sub(page);
+    let spare: u64 = widths
+        .iter()
+        .zip(pens)
+        .filter(|w| !w.1)
+        .map(|w| w.0.saturating_sub(NARROWEST))
+        .sum();
+    if over == 0 || spare == 0 || !pens.contains(&true) {
+        return;
+    }
+    for (width, &pen) in widths.iter_mut().zip(pens) {
+        if !pen {
+            let own = width.saturating_sub(NARROWEST);
+            *width -= (over.min(spare) * own).div_ceil(spare);
+        }
+    }
+}
+
 /// A formula as Word maths. The export has checked the document.
 fn formula(out: &mut String, source: &str, block: bool) -> Result<(), OfficeError> {
     let tree = tegas_core::math::parse(source, true)
         .map_err(|e| OfficeError::new(format!("A formula is wrong: {}", e.message)))?;
     omml::write(&tree, block, out);
     Ok(())
+}
+
+/// An empty bookmark of a mark, for the block at line `at`. Its id is none that
+/// a heading has.
+fn bookmark(at: usize, name: &str) -> String {
+    let id = 2 * TOC_IDS + at;
+    format!("<w:bookmarkStart w:id=\"{id}\" w:name=\"{name}\"/><w:bookmarkEnd w:id=\"{id}\"/>")
 }
 
 /// The bookmark name of each section key. An explicit id wins.
@@ -605,7 +815,13 @@ fn style(id: &str, name: &str, paragraph: &str, text: &str) -> String {
     )
 }
 
-fn styles(theme: &Theme, layout: Layout, lang: Option<&str>) -> String {
+fn styles(
+    theme: &Theme,
+    layout: Layout,
+    lang: Option<&str>,
+    contents: bool,
+    pictures: bool,
+) -> String {
     let c = Palette::of(theme);
     let color = |value: &str, name: &str| {
         format!(
@@ -685,12 +901,24 @@ fn styles(theme: &Theme, layout: Layout, lang: Option<&str>) -> String {
             Headings::Centered if i < 2 => (String::new(), "<w:jc w:val=\"center\"/>"),
             _ => (String::new(), ""),
         };
+        let paragraph = format!(
+            "<w:keepNext/><w:keepLines/>{before}<w:spacing w:before=\"240\" w:after=\"120\"/>{after}"
+        );
+        let text = format!(
+            "{major}<w:b/>{}{}",
+            ink(on_band && i == 0),
+            size(half_points(heading))
+        );
         out.push_str(&style(
             &format!("Heading{n}"),
             &format!("heading {n}"),
-            &format!("<w:keepNext/><w:keepLines/>{before}<w:spacing w:before=\"240\" w:after=\"120\"/>{after}<w:outlineLvl w:val=\"{i}\"/>"),
-            &format!("{major}<w:b/>{}{}", ink(on_band && i == 0), size(half_points(heading))),
+            &format!("{paragraph}<w:outlineLvl w:val=\"{i}\"/>"),
+            &text,
         ));
+        // The title of the contents list looks like a heading and is not one.
+        if contents && i == 0 {
+            out.push_str(&style("TOCHeading", "TOC Heading", &paragraph, &text));
+        }
     }
     let table = size(half_points(&theme.sizes.table));
     let tight = "<w:spacing w:before=\"20\" w:after=\"20\" w:line=\"240\" w:lineRule=\"auto\"/>";
@@ -730,12 +958,35 @@ fn styles(theme: &Theme, layout: Layout, lang: Option<&str>) -> String {
             "",
         ));
     }
+    if contents {
+        for n in 1..=5 {
+            let bold = if n == 1 { "<w:b/>" } else { "" };
+            out.push_str(&style(
+                &format!("TOC{n}"),
+                &format!("toc {n}"),
+                &format!(
+                    "<w:spacing w:after=\"40\"/><w:ind w:left=\"{}\"/>",
+                    (n - 1) * 440
+                ),
+                bold,
+            ));
+        }
+    }
     out.push_str(&style(
         "TegasCode",
         "Tegas Code",
         &format!("{fill}<w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/>"),
         &format!("{code}{}", size(half_points(&theme.sizes.code))),
     ));
+    // The text below a picture, like the one in the PDF.
+    if pictures {
+        out.push_str(&style(
+            "Caption",
+            "caption",
+            tight,
+            &format!("{}{table}", color(&c.muted, "text2")),
+        ));
+    }
     out.push_str(&style(
         "Header",
         "header",
@@ -939,7 +1190,8 @@ pub(crate) const PROPS_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.customXmlProperties+xml";
 
 pub(crate) fn write(doc: &Loaded, source: Option<&[u8]>) -> Result<Vec<u8>, OfficeError> {
-    let fields = doc.fields()?;
+    let mut fields = doc.fields()?;
+    fields.extend(doc.profile_line());
     let layout = doc.theme.layout_for(doc.title(), &fields);
     let mut w = Writer {
         doc,
@@ -948,6 +1200,8 @@ pub(crate) fn write(doc: &Loaded, source: Option<&[u8]>) -> Result<Vec<u8>, Offi
         rels: Vec::new(),
         media: Vec::new(),
         bookmarks: bookmarks(&doc.document.blocks),
+        mark: None,
+        contents: doc.contents(),
         numbered: Vec::new(),
         pictures: 0,
         layout,
@@ -966,6 +1220,9 @@ pub(crate) fn write(doc: &Loaded, source: Option<&[u8]>) -> Result<Vec<u8>, Offi
     }
     w.text_paragraph("Title", doc.title());
     w.fields(&fields)?;
+    if let Some(deepest) = w.contents {
+        w.contents_list(deepest)?;
+    }
     let mut sections = Sections::default();
     for block in &doc.document.blocks {
         let verbatim = sections.verbatim(block);
@@ -1042,7 +1299,16 @@ pub(crate) fn write(doc: &Loaded, source: Option<&[u8]>) -> Result<Vec<u8>, Offi
         text("docProps/core.xml", core_props(doc.title(), doc.lang())),
         text("word/document.xml", document),
         text("word/_rels/document.xml.rels", relationships(&w.rels)),
-        text("word/styles.xml", styles(&doc.theme, layout, doc.lang())),
+        text(
+            "word/styles.xml",
+            styles(
+                &doc.theme,
+                layout,
+                doc.lang(),
+                w.contents.is_some(),
+                w.pictures > 0,
+            ),
+        ),
         text("word/numbering.xml", numbering(&w.numbered)),
         text(
             "word/settings.xml",
