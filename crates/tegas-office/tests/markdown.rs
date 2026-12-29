@@ -254,7 +254,9 @@ fn what_has_no_place_is_said() {
         "{}",
         import.tegas
     );
-    for wanted in ["HTML", "metadata", "quote", "javascript:", "../secret.png"] {
+    // A quote is kept, as a note.
+    assert!(import.tegas.contains("\n> quoted\n"), "{}", import.tegas);
+    for wanted in ["HTML", "metadata", "javascript:", "../secret.png"] {
         assert!(
             import.report.dropped.iter().any(|d| d.contains(wanted)),
             "{wanted}: {:?}",
@@ -845,4 +847,28 @@ fn an_empty_header_of_two_columns_is_field_and_value() {
         "{}",
         import.tegas
     );
+}
+
+#[test]
+fn quotes_become_notes_and_what_a_note_cannot_hold_follows_it() {
+    let import = draft(
+        "## A\n\n> First.\n>\n> - one\n> - two\n>\n> ![A dot](dot.png)\n\n> Before.\n>\n> ```\n> code\n> ```\n>\n> ### Head\n>\n> > Inner.\n>\n> After.\n\n- item\n\n  > Listed.\n- next\n",
+    );
+    for wanted in [
+        "> First.\n>\n> - one\n> - two\n>\n> ![A dot](dot.png)\n\n",
+        "> Before.\n\n```\ncode\n```\n\n### Head\n\n> Inner.\n\n> After.\n",
+        "- next\n\n> Listed.\n",
+    ] {
+        assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
+    }
+    let dropped = import.report.dropped.join("\n");
+    for wanted in [
+        "a code block inside a note",
+        "a heading inside a note",
+        "a quote inside a note",
+        "a quote inside a list",
+    ] {
+        assert!(dropped.contains(wanted), "{wanted}: {dropped}");
+    }
+    assert!(tegas_core::parse(import.tegas.as_bytes()).diagnostics.is_empty());
 }

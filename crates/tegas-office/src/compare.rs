@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::embed::{hash, Embedded};
-use crate::read_docx::{self, Block, Docx, Kind, Run};
+use crate::read_docx::{self, Block, Contents, Docx, Kind, Run};
 use crate::read_xlsx::{Value, Xlsx};
 use crate::render::{self, Loaded};
 use crate::{docx, read_xlsx, xlsx, zip, EmbeddedSource, ImportOptions, OfficeError};
@@ -18,24 +18,29 @@ fn load<'a>(
     options: &ImportOptions,
     files: &'a [(String, Vec<u8>)],
 ) -> Result<Loaded<'a>, OfficeError> {
-    let parsed = tegas_core::parse(source);
-    let document = parsed
+    // Checked as export checks it, so that the profile types the values.
+    let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
+    let report = tegas_core::check(
+        source,
+        &tegas_core::Options {
+            profiles: options.profiles,
+            attachments: &names,
+            baseline: None,
+        },
+    );
+    let document = report
         .document
         .filter(|_| {
-            !parsed
+            !report
                 .diagnostics
                 .iter()
                 .any(|d| d.code < 1500 && d.severity == tegas_core::diag::Severity::Error)
         })
         .ok_or_else(|| OfficeError::new("The embedded source has errors"))?;
     let theme = render::theme_of(&document, options.themes)?;
-    let profile = document.front_value("profile").and_then(|id| {
-        let bytes = (options.profiles)(id)?;
-        tegas_core::profile::Profile::parse(id, &bytes).ok()
-    });
     Ok(Loaded {
         document,
-        profile,
+        profile: report.profile,
         theme,
         files,
     })
@@ -95,10 +100,7 @@ fn runs(list: &[Run]) -> String {
     out
 }
 
-fn docx_lines(read: &Docx, images: &HashMap<String, String>) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut tables = 0;
-    for block in &read.blocks {
+fn block_lines(block: &Block, images: &HashMap<String, String>, out: &mut Vec<String>, tables: &mut usize) {
         match block {
             Block::Paragraph(kind, content) => {
                 let kind = match kind {
@@ -113,7 +115,7 @@ fn docx_lines(read: &Docx, images: &HashMap<String, String>) -> Vec<String> {
                 out.push(format!("{kind}: {}", runs(content)));
             }
             Block::Table { rows, .. } => {
-                tables += 1;
+                *tables += 1;
                 for (r, row) in rows.iter().enumerate() {
                     let cells: Vec<String> = row
                         .iter()
@@ -135,6 +137,35 @@ fn docx_lines(read: &Docx, images: &HashMap<String, String>) -> Vec<String> {
             }
             // Only from Markdown, and a Markdown file holds no source.
             Block::Code { .. } | Block::Picture { .. } => {}
+            Block::Note(blocks) => {
+                out.push("note".into());
+                for inner in blocks {
+                    let start = out.len();
+                    block_lines(inner, images, out, tables);
+                    for line in &mut out[start..] {
+                        line.insert_str(0, "in a note, ");
+                    }
+                }
+                out.push("end of note".into());
+            }
+        }
+}
+
+fn contents_lines(contents: &Contents, out: &mut Vec<String>) {
+    out.push(format!("contents to level {}", contents.deepest));
+    out.extend(contents.title.iter().map(|t| format!("contents title: {t}")));
+    out.extend(contents.listed.iter().map(|l| format!("contents line: {l}")));
+}
+
+fn docx_lines(read: &Docx, images: &HashMap<String, String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut tables = 0;
+    for i in 0..=read.blocks.len() {
+        if let Some(contents) = read.contents.as_ref().filter(|c| c.at == i) {
+            contents_lines(contents, &mut out);
+        }
+        if let Some(block) = read.blocks.get(i) {
+            block_lines(block, images, &mut out, &mut tables);
         }
     }
     // Programs number their header and footer parts in different orders.
@@ -307,6 +338,15 @@ fn placeholder(path: &str) -> Vec<u8> {
     out
 }
 
+/// Whether a block is a picture or holds one.
+fn pictured(block: &Block) -> bool {
+    match block {
+        Block::Image { .. } => true,
+        Block::Note(blocks) => blocks.iter().any(pictured),
+        _ => false,
+    }
+}
+
 pub(crate) fn docx(embedded: Embedded, file: &Docx, options: &ImportOptions) -> EmbeddedSource {
     let differences = (|| {
         let files: Vec<(String, Vec<u8>)> = tegas_core::parse(&embedded.source)
@@ -345,7 +385,7 @@ pub(crate) fn docx(embedded: Embedded, file: &Docx, options: &ImportOptions) -> 
         "Heading ids, tags and column types are not shown in the file",
         "Colours, sizes, fonts and number styles of lists were not compared, except text made invisible by hiding, colour or size",
     ];
-    if file.blocks.iter().any(|b| matches!(b, Block::Image { .. })) {
+    if file.blocks.iter().any(pictured) {
         not_compared.push("Pictures were checked only against a record inside the file, which anyone can edit. Look at each picture");
     }
     result(embedded, differences, &not_compared)

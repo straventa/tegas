@@ -12,7 +12,7 @@ use tegas_core::value::{self, TypeName};
 
 use crate::draft::clean;
 use crate::limits::{note, too_much, MAX_GRID, MAX_TEXT_BYTES};
-use crate::read_docx::{Block, Cell, Docx, Kind, Run};
+use crate::read_docx::{push_note, Block, Cell, Docx, Kind, Run};
 use crate::OfficeError;
 
 /// The widest table that a draft takes.
@@ -59,6 +59,18 @@ struct Read {
     inner_pictures: usize,
     /// The labels of the links and pictures, to find unused definitions.
     labels: Vec<String>,
+    /// The open quotes.
+    quotes: Vec<Quote>,
+    /// The quotes of the open list, which follow it.
+    after_list: Vec<Block>,
+}
+
+struct Quote {
+    /// The number of blocks before it.
+    start: usize,
+    /// The list around it, set aside while it is read.
+    lists: Vec<Option<u64>>,
+    marker: bool,
 }
 
 /// `%20` and its kind, as they are in the address of a picture.
@@ -268,6 +280,29 @@ impl Read {
         self.out.blocks.push(Block::Code { language, text });
     }
 
+    /// A quote becomes a note. In a list it follows the list, and in another
+    /// quote it follows that note.
+    fn end_quote(&mut self) {
+        self.flush();
+        let Some(quote) = self.quotes.pop() else {
+            return;
+        };
+        let inner = self.out.blocks.split_off(quote.start.min(self.out.blocks.len()));
+        let in_list = !quote.lists.is_empty();
+        self.lists = quote.lists;
+        self.marker = quote.marker;
+        // The notes of the quotes inside are set apart already, and no note
+        // holds a note.
+        let mut made = Vec::new();
+        push_note(&mut made, inner, &mut self.out.odd);
+        if in_list {
+            self.odd("a quote inside a list; it follows the list");
+            self.after_list.append(&mut made);
+        } else {
+            self.out.blocks.append(&mut made);
+        }
+    }
+
     fn start(&mut self, tag: Tag) -> Result<(), OfficeError> {
         match tag {
             Tag::Paragraph => {}
@@ -359,7 +394,12 @@ impl Read {
             }
             Tag::BlockQuote(_) => {
                 self.flush();
-                self.odd("the marks of a quote");
+                let quote = Quote {
+                    start: self.out.blocks.len(),
+                    lists: std::mem::take(&mut self.lists),
+                    marker: std::mem::take(&mut self.marker),
+                };
+                self.quotes.push(quote);
             }
             Tag::HtmlBlock => self.flush(),
             // Not turned on.
@@ -417,7 +457,11 @@ impl Read {
                 self.flush();
                 self.lists.pop();
                 self.marker = false;
+                if self.lists.is_empty() {
+                    self.out.blocks.append(&mut self.after_list);
+                }
             }
+            TagEnd::BlockQuote(_) => self.end_quote(),
             TagEnd::Item => {
                 self.flush();
                 if let Some(Some(n)) = self.lists.last_mut() {

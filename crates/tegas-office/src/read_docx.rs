@@ -12,6 +12,7 @@ use crate::omml;
 use crate::xml::{self, attr, child, children, Rel};
 use crate::zip::Package;
 use crate::OfficeError;
+use tegas_core::profile::contents_title;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Run {
@@ -68,6 +69,56 @@ pub(crate) enum Block {
         alt: String,
         path: String,
     },
+    /// A box of paragraphs, lists and pictures.
+    Note(Vec<Block>),
+}
+
+/// A contents list: its lines that say what a heading says.
+#[derive(Debug, Default)]
+pub(crate) struct Contents {
+    /// The place among the blocks.
+    pub at: usize,
+    /// The deepest heading level of the format that is listed.
+    pub deepest: usize,
+    pub title: Option<String>,
+    pub listed: Vec<String>,
+}
+
+/// Adds `inner` as a note. What a note cannot hold ends the note, stands after
+/// it and is said.
+pub(crate) fn push_note(blocks: &mut Vec<Block>, inner: Vec<Block>, odd: &mut Vec<String>) {
+    let mut held = Vec::new();
+    let end = |blocks: &mut Vec<Block>, held: &mut Vec<Block>| {
+        if !held.is_empty() {
+            blocks.push(Block::Note(std::mem::take(held)));
+        }
+    };
+    for block in inner {
+        let what = match &block {
+            Block::Paragraph(Kind::Title | Kind::Heading(_), _) => "a heading",
+            Block::Paragraph(Kind::Code, _) | Block::Code { .. } => "a code block",
+            Block::Table { .. } => "a table",
+            Block::Note(_) => "a quote",
+            _ => {
+                held.push(block);
+                continue;
+            }
+        };
+        end(blocks, &mut held);
+        let said = format!("{what} inside a note; it follows the note");
+        if !odd.contains(&said) {
+            note(odd, &said);
+        }
+        match block {
+            Block::Note(nested) => push_note(blocks, nested, odd),
+            // Only the first `#` heading of a file is its title.
+            Block::Paragraph(Kind::Title, runs) => {
+                blocks.push(Block::Paragraph(Kind::Heading(1), runs));
+            }
+            other => blocks.push(other),
+        }
+    }
+    end(blocks, &mut held);
 }
 
 #[derive(Debug, Default)]
@@ -76,6 +127,7 @@ pub(crate) struct Docx {
     /// Front matter keys of the draft besides the title, and their values.
     pub fields: Vec<(String, String)>,
     pub blocks: Vec<Block>,
+    pub contents: Option<Contents>,
     /// Text outside the body: headers, footers, notes and comments.
     pub around: Vec<(&'static str, String)>,
     /// Things that have no place in a draft. They also count as content when
@@ -226,6 +278,9 @@ fn text_props(properties: Option<Node>, colours: &HashMap<String, Rgb>) -> Props
 struct Style {
     kind: Option<Kind>,
     code: bool,
+    /// A paragraph style for the text of a picture, or for a quote.
+    caption: bool,
+    quote: bool,
     props: Props,
     /// A table style that changes the text of some cells.
     conditional: bool,
@@ -273,6 +328,14 @@ struct Reader<'p> {
     bookmarks: HashMap<String, Rc<str>>,
     /// The header, footer and note texts already listed.
     seen: HashSet<(&'static str, String)>,
+    /// The text of the picture that was the last block, for its caption.
+    pictured: Option<String>,
+    /// The paragraphs of the open quote.
+    quote: Vec<Block>,
+    in_note: bool,
+    in_contents: bool,
+    /// The lines of the contents list, to check against the headings.
+    lines: Vec<Vec<Run>>,
     out: Docx,
 }
 
@@ -343,6 +406,8 @@ fn read_styles(bytes: &[u8], colours: &HashMap<String, Rgb>) -> Result<Styles, O
         let style = Style {
             kind,
             code: value(Some(node), "name").is_some_and(|n| n == "Code Char"),
+            caption: name == "caption",
+            quote: name.contains("quote"),
             props: Props {
                 fill: shading(child(node, "pPr"), colours).or(cell_fill),
                 ..text_props(child(node, "rPr"), colours)
@@ -494,6 +559,8 @@ struct Paragraph {
     skipping: usize,
     /// Bytes of the links of the runs.
     link_bytes: usize,
+    caption: bool,
+    quote: bool,
 }
 
 impl Paragraph {
@@ -519,6 +586,97 @@ impl Paragraph {
         self.link_bytes += run.link.as_ref().map_or(0, |l| l.len());
         self.runs.push(run);
     }
+}
+
+/// The row and cell of a table that has one cell and no table inside it.
+fn only_cell<'a, 'i>(table: Node<'a, 'i>) -> Option<(Node<'a, 'i>, Node<'a, 'i>)> {
+    let named = |name: &'static str| {
+        table
+            .descendants()
+            .skip(1)
+            .filter(move |n| n.tag_name().name() == name)
+    };
+    let (mut rows, mut cells) = (named("tr"), named("tc"));
+    let found = (rows.next()?, cells.next()?);
+    let more = rows.next().is_some() || cells.next().is_some();
+    (!more && named("tbl").next().is_none()).then_some(found)
+}
+
+/// The content of a `w:sdt` that is a contents list.
+fn contents_of<'a, 'i>(node: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
+    let gallery = value(
+        child(node, "sdtPr").and_then(|p| child(p, "docPartObj")),
+        "docPartGallery",
+    );
+    (gallery == Some("Table of Contents")).then(|| child(node, "sdtContent"))?
+}
+
+/// The deepest heading level that a `TOC` field lists, from `\o "1-3"`.
+fn listed_levels(instruction: &str) -> Option<usize> {
+    let after = instruction.trim_start().strip_prefix("TOC")?;
+    let range = after.split_once("\\o")?.1.split('"').nth(1)?;
+    range.split_once('-')?.1.trim().parse().ok()
+}
+
+/// One visible run of plain text that says `text`.
+fn says(runs: &[Run], text: &str) -> bool {
+    let plain = Run {
+        text: text.to_string(),
+        ..Run::default()
+    };
+    matches!(runs, [run] if *run == plain)
+}
+
+/// The line without its last tab and page number.
+fn without_page(line: &[Run]) -> Vec<Run> {
+    let text: String = line.iter().map(|r| r.text.as_str()).collect();
+    let mut out = line.to_vec();
+    let Some((before, page)) = text.rsplit_once('\t') else {
+        return out;
+    };
+    let number = page.len() <= 8
+        && (page.chars().all(|c| c.is_ascii_digit())
+            || page.chars().all(|c| "ivxlcdmIVXLCDM".contains(c)));
+    if !number {
+        return out;
+    }
+    let mut over = text.len() - before.len();
+    while let Some(last) = out.last_mut().filter(|_| over > 0) {
+        if last.text.len() > over {
+            last.text.truncate(last.text.len() - over);
+            over = 0;
+        } else {
+            over -= last.text.len();
+            out.pop();
+        }
+    }
+    out
+}
+
+/// The text of a line with the marks that change what is seen.
+fn seen_text(runs: &[Run]) -> String {
+    let mut out = String::new();
+    for run in runs {
+        let marks = [
+            (run.math.is_some(), "[formula]"),
+            (run.hidden, "[hidden]"),
+            (run.struck, "[struck out]"),
+        ];
+        out.extend(marks.iter().filter(|m| m.0).map(|m| m.1));
+        out.push_str(&run.text);
+    }
+    out
+}
+
+/// Whether a line of the contents list shows a heading. It may link to the
+/// heading, and to nothing that the heading does not link to.
+fn same_line(line: &[Run], heading: &[Run]) -> bool {
+    let added = line
+        .iter()
+        .filter_map(|r| r.link.as_ref())
+        .filter(|l| !l.starts_with('#'))
+        .any(|l| !heading.iter().any(|h| h.link.as_ref() == Some(l)));
+    !added && seen_text(line) == seen_text(heading)
 }
 
 /// A field that only shows a page number. A switch could make it show words.
@@ -558,6 +716,13 @@ impl Reader<'_> {
     /// content that the program computes or keeps.
     fn computed(&self, instruction: &str) -> bool {
         !(self.margin && page_field(instruction))
+    }
+
+    /// The fields that a contents list is made of. Their results are checked
+    /// line by line.
+    fn expected(&self, instruction: &str) -> bool {
+        let name = instruction.split_whitespace().next();
+        self.in_contents && matches!(name, Some("TOC" | "PAGEREF"))
     }
 
     fn inline(&mut self, node: Node, paragraph: &mut Paragraph, base: &Run) {
@@ -794,7 +959,7 @@ impl Reader<'_> {
                     field.skipped = !self.computed(&field.instruction);
                     if field.skipped {
                         paragraph.skipping += 1;
-                    } else {
+                    } else if !self.expected(&field.instruction) {
                         self.odd_field(&field.instruction);
                     }
                 }
@@ -802,7 +967,9 @@ impl Reader<'_> {
             _ => {
                 if let Some(field) = paragraph.field.pop() {
                     paragraph.skipping -= usize::from(field.skipped);
-                    if !field.separated && self.computed(&field.instruction) {
+                    let said = self.computed(&field.instruction)
+                        && !self.expected(&field.instruction);
+                    if !field.separated && said {
                         self.odd_field(&field.instruction);
                     }
                 }
@@ -944,11 +1111,17 @@ impl Reader<'_> {
                 _ => Kind::Bullet(level),
             };
         }
-        let mut paragraph = Paragraph::default();
+        let mut paragraph = Paragraph {
+            caption: style.caption,
+            quote: style.quote,
+            ..Paragraph::default()
+        };
         self.inline(node, &mut paragraph, &Run::default());
         // A field that goes on into the next paragraph.
         for field in std::mem::take(&mut paragraph.field) {
-            self.odd_field(&field.instruction);
+            if !self.expected(&field.instruction) {
+                self.odd_field(&field.instruction);
+            }
         }
         self.link_bytes = self.link_bytes.saturating_add(paragraph.link_bytes);
         if self.link_bytes > MAX_TEXT_BYTES {
@@ -973,6 +1146,16 @@ impl Reader<'_> {
             ..Props::default()
         }
         .over(style.props);
+        self.pictured = None;
+        let caption = properties
+            .and_then(|p| child(p, "tblCaption"))
+            .and_then(|c| attr(c, "val"));
+        if caption == Some("tegas-note") {
+            if let Some((row, cell)) = only_cell(node) {
+                self.note_cell(row, cell, around);
+                return;
+            }
+        }
         for (r, row) in node
             .descendants()
             .filter(|n| n.tag_name().name() == "tr")
@@ -1050,36 +1233,172 @@ impl Reader<'_> {
             self.too_much = Some("large tables");
             return;
         }
-        let fields = child(node, "tblPr")
-            .and_then(|p| child(p, "tblCaption"))
-            .is_some_and(|c| attr(c, "val") == Some("tegas-fields"));
         self.out.blocks.push(Block::Table {
             rows,
             header,
-            fields,
+            fields: caption == Some("tegas-fields"),
         });
+    }
+
+    /// The one cell of a note, read as a body of its own.
+    fn note_cell(&mut self, row: Node, cell: Node, around: Props) {
+        if on(child(row, "trPr"), "hidden").unwrap_or(false) {
+            self.odd("hidden table row");
+        }
+        self.outer = Props {
+            fill: shading(child(cell, "tcPr"), &self.colours),
+            ..Props::default()
+        }
+        .over(around);
+        let outside = std::mem::take(&mut self.out.blocks);
+        let in_note = std::mem::replace(&mut self.in_note, true);
+        self.body(cell);
+        self.in_note = in_note;
+        let inner = std::mem::replace(&mut self.out.blocks, outside);
+        push_note(&mut self.out.blocks, inner, &mut self.out.odd);
+        self.outer = Props::default();
+        self.pictured = None;
+    }
+
+    fn end_quote(&mut self) {
+        let inner = std::mem::take(&mut self.quote);
+        push_note(&mut self.out.blocks, inner, &mut self.out.odd);
+    }
+
+    fn body_paragraph(&mut self, node: Node) {
+        // A cell of a note has its shading around each of its paragraphs.
+        let outer = self.outer;
+        let (kind, paragraph) = self.paragraph(node);
+        self.outer = outer;
+        // A caption that only says the text of the picture above it.
+        let text = self.pictured.take();
+        if paragraph.caption
+            && kind == Kind::Text
+            && paragraph.images.is_empty()
+            && text.is_some_and(|text| says(&paragraph.runs, &text))
+        {
+            return;
+        }
+        let quoted = paragraph.quote && !self.in_note;
+        if !quoted {
+            self.end_quote();
+        }
+        let mut blocks = Vec::new();
+        if !paragraph.runs.is_empty() || kind == Kind::Code {
+            blocks.push(Block::Paragraph(kind, paragraph.runs));
+        }
+        if let Some(Block::Image { alt, .. }) = paragraph.images.last() {
+            self.pictured = Some(alt.clone());
+        }
+        blocks.extend(paragraph.images);
+        if quoted {
+            self.quote.append(&mut blocks);
+        } else {
+            self.out.blocks.append(&mut blocks);
+        }
+    }
+
+    /// A contents list. Its title and lines are kept apart until the headings
+    /// are known.
+    fn contents(&mut self, content: Node) {
+        self.end_quote();
+        self.pictured = None;
+        let levels = content
+            .descendants()
+            .filter(|n| n.tag_name().name() == "instrText")
+            .filter_map(|n| n.text())
+            .find_map(listed_levels);
+        let mut found = Contents {
+            at: self.out.blocks.len(),
+            // Level 1 of Word is level 2 of the format.
+            deepest: (levels.unwrap_or(2) + 1).clamp(2, 6),
+            ..Contents::default()
+        };
+        self.in_contents = true;
+        let mut first = true;
+        for node in content.children().filter(Node::is_element) {
+            if node.tag_name().name() != "p" {
+                self.element(node);
+                continue;
+            }
+            let (_, paragraph) = self.paragraph(node);
+            self.out.blocks.extend(paragraph.images);
+            if paragraph.runs.is_empty() {
+                continue;
+            }
+            let title = ["en", "id"]
+                .iter()
+                .map(|lang| contents_title(lang))
+                .find(|title| first && says(&paragraph.runs, title));
+            first = false;
+            match title {
+                Some(title) => found.title = Some(title.to_string()),
+                None => self.lines.push(paragraph.runs),
+            }
+        }
+        self.in_contents = false;
+        self.out.contents = Some(found);
+    }
+
+    /// Keeps each line of the contents list that says what a heading says, and
+    /// makes a paragraph of every other line.
+    fn check_contents(&mut self) {
+        let Some(found) = &mut self.out.contents else {
+            return;
+        };
+        let headings: Vec<&Vec<Run>> = self
+            .out
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Paragraph(Kind::Heading(n), runs) if *n < found.deepest => Some(runs),
+                _ => None,
+            })
+            .collect();
+        let mut next = 0;
+        let mut kept = Vec::new();
+        for line in std::mem::take(&mut self.lines) {
+            let short = without_page(&line);
+            let at = headings[next..].iter().position(|h| same_line(&short, h));
+            match at {
+                Some(at) => {
+                    found.listed.push(seen_text(&short));
+                    next += at + 1;
+                }
+                None => kept.push(Block::Paragraph(Kind::Text, line)),
+            }
+        }
+        self.out.blocks.splice(found.at..found.at, kept);
+    }
+
+    fn element(&mut self, node: Node) {
+        match node.tag_name().name() {
+            "p" => self.body_paragraph(node),
+            "tbl" => {
+                self.end_quote();
+                self.table(node);
+            }
+            "sectPr" => {}
+            "altChunk" => self.odd("imported text block (altChunk)"),
+            "subDoc" | "contentPart" => self.odd("content from another part"),
+            "AlternateContent" => {
+                self.odd("alternate content");
+                self.body(node);
+            }
+            "sdt" => match contents_of(node).filter(|_| {
+                self.out.contents.is_none()
+                    && node.parent().is_some_and(|p| p.tag_name().name() == "body")
+            }) {
+                Some(content) => self.contents(content),
+                None => self.body(node),
+            },
+            _ => self.body(node),
+        }
     }
 
     fn body(&mut self, node: Node) {
         for node in node.children().filter(Node::is_element) {
-            match node.tag_name().name() {
-                "p" => {
-                    let (kind, paragraph) = self.paragraph(node);
-                    if !paragraph.runs.is_empty() || kind == Kind::Code {
-                        self.out.blocks.push(Block::Paragraph(kind, paragraph.runs));
-                    }
-                    self.out.blocks.extend(paragraph.images);
-                }
-                "tbl" => self.table(node),
-                "sectPr" => {}
-                "altChunk" => self.odd("imported text block (altChunk)"),
-                "subDoc" | "contentPart" => self.odd("content from another part"),
-                "AlternateContent" => {
-                    self.odd("alternate content");
-                    self.body(node);
-                }
-                _ => self.body(node),
-            }
+            self.element(node);
         }
     }
 
@@ -1234,6 +1553,11 @@ pub(crate) fn read(package: &Package) -> Result<Docx, OfficeError> {
         started: HashSet::new(),
         bookmarks,
         seen: HashSet::new(),
+        pictured: None,
+        quote: Vec::new(),
+        in_note: false,
+        in_contents: false,
+        lines: Vec::new(),
         out: Docx {
             lang,
             ..Docx::default()
@@ -1248,6 +1572,8 @@ pub(crate) fn read(package: &Package) -> Result<Docx, OfficeError> {
     }
     if let Some(body) = child(root, "body") {
         reader.body(body);
+        reader.end_quote();
+        reader.check_contents();
     }
     for (target, what) in sides {
         reader.side(&target, what)?;

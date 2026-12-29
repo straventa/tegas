@@ -311,14 +311,18 @@ fn draft_profile(options: &ImportOptions) -> Result<Profile, OfficeError> {
 
 /// Reads a Word file.
 pub fn import_docx(bytes: &[u8], options: &ImportOptions) -> Result<Import, OfficeError> {
-    draft_profile(options)?;
+    let profile = draft_profile(options)?;
     let package = zip::open(bytes)?;
-    let read = read_docx::read(&package)?;
+    let mut read = read_docx::read(&package)?;
     let source = match embed::find(&package) {
         Err(reason) => EmbeddedSource::Unreadable { reason },
         Ok(None) => EmbeddedSource::None,
         Ok(Some(source)) => compare::docx(source, &read, options),
     };
+    // A profile with a field of that name takes the key over.
+    if profile.fields.contains_key("contents") {
+        read.contents = None;
+    }
     checked(draft::from_docx(read, source, options.profile), "section")
 }
 
