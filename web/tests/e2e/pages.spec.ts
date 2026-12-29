@@ -1,8 +1,10 @@
 /** The editor, the languages, both themes, the keyboard and the notices. */
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
-import { fits, shot, watch } from "./helpers.ts";
+import { cli, fits, setText, shot, watch } from "./helpers.ts";
+import { root } from "./setup.ts";
 
 let failures: string[];
 test.beforeEach(({ context }) => {
@@ -15,8 +17,11 @@ const source = (page: Page) => page.getByRole("textbox", { name: "Document text"
 
 /** `name` is the file name of a sample, which is the value of its choice. */
 async function loadTemplate(page: Page, name: string): Promise<void> {
-  await page.getByLabel("Start from a template").selectOption(`../../conformance/samples/${name}.tegas`);
+  const template = page.getByLabel("Start from a template");
+  await template.selectOption(`../../conformance/samples/${name}.tegas`);
   await page.getByRole("button", { name: "Load template" }).click();
+  // The editor is drawn again, with an empty choice, when the template is in.
+  await expect(template).toHaveValue("");
 }
 
 test("without a registration the page says so, in both languages", async ({ page }, info) => {
@@ -190,6 +195,111 @@ test("every template opens without errors", async ({ page }) => {
     await page.getByRole("tab", { name: "Problems" }).click();
     await expect(page.locator(".problems li.error"), name).toHaveCount(0);
   }
+});
+
+test("a first visit shows an example, and it can be saved as PDF and Word", async ({ page }, info) => {
+  let asked = 0;
+  page.on("dialog", (dialog) => {
+    asked++;
+    void dialog.accept();
+  });
+  await page.goto("/editor.html");
+  const sample = readFileSync(join(root, "conformance/samples/quotation-booking-en.tegas"), "utf8");
+  await expect(source(page)).toHaveValue(sample);
+  await expect(page.getByText("This is an example. Change it, or open your own file.")).toBeVisible();
+  await expect(page.getByLabel("Start from a template")).toHaveValue("../../conformance/samples/quotation-booking-en.tegas");
+  await expect(page.getByRole("status").first()).toContainText("No problems found.");
+  await expect(page.getByRole("region", { name: "Preview" }).locator("h1")).toBeVisible();
+
+  await page.getByRole("tab", { name: "Export" }).click();
+  await expect(page.getByLabel("Format")).toHaveValue("pdf");
+  const run = page.getByRole("button", { name: "Export", exact: true });
+  const saved = async () => {
+    const [file] = await Promise.all([page.waitForEvent("download"), run.click()]);
+    return { name: file.suggestedFilename(), bytes: readFileSync(await file.path()) };
+  };
+  await fits(page);
+  await shot(page, info, "editor-first-visit");
+  // By the keyboard, and the button keeps the focus.
+  const [made] = await Promise.all([page.waitForEvent("download"), run.press("Enter")]);
+  expect(made.suggestedFilename()).toBe("quotation-booking-en.pdf");
+  await expect(run).toBeFocused();
+  await expect(run).not.toHaveAttribute("aria-disabled");
+  // The same bytes as the command.
+  const out = info.outputPath("command.pdf");
+  const command = await cli(info.outputPath("home"), ["export", "pdf", join(root, "conformance/samples/quotation-booking-en.tegas"), "-o", out]);
+  expect(command.code, command.err).toBe(0);
+  expect(readFileSync(await made.path()).equals(readFileSync(out))).toBe(true);
+  await page.getByLabel("Format").selectOption("docx");
+  const word = await saved();
+  expect(word.name).toBe("quotation-booking-en.docx");
+  expect(word.bytes.subarray(0, 2).toString()).toBe("PK");
+
+  await page.getByLabel("Open a file").setInputFiles({ name: "mine.tegas", mimeType: "text/plain", buffer: Buffer.from("mine") });
+  await expect(source(page)).toHaveValue("mine");
+  await expect(page.getByText("This is an example.")).toHaveCount(0);
+  expect(asked).toBe(0);
+});
+
+test("the example of a first visit is in the language of the page", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("tegas.lang", "id"));
+  await page.goto("/editor.html");
+  await expect(page.getByLabel("Teks dokumen")).toHaveValue(/\nlang: id\n/);
+  await expect(page.getByText("Ini contoh. Ubah teksnya, atau buka berkas Anda sendiri.")).toBeVisible();
+});
+
+test("a PDF engine that does not arrive is said, and can be asked again", async ({ page }) => {
+  await page.goto("/editor.html");
+  await page.getByRole("tab", { name: "Export" }).click();
+  await page.route(/engine_bg[^/]*\.gzip/, (route) => route.abort());
+  const run = page.getByRole("button", { name: "Export", exact: true });
+  await run.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Check the connection" })).toBeVisible();
+  await page.unroute(/engine_bg[^/]*\.gzip/);
+  const [file] = await Promise.all([page.waitForEvent("download"), run.click()]);
+  expect(file.suggestedFilename()).toBe("quotation-booking-en.pdf");
+});
+
+/** A front matter and pictures, for the test of folders. */
+const pictures = (...paths: string[]) =>
+  `---\nformat: 1\nprofile: record@1.0\ntitle: A\ndate: 2026-12-24\nowner: Hana\nstatus: accepted\nlang: en\n---\n\n## Context\n\n${paths.map((path) => `![A](${path})`).join("\n\n")}\n\n## Decision\n\nYes.\n\n## Consequences\n\nB.\n`;
+const onePixel = {
+  name: "a.png",
+  mimeType: "image/png",
+  buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==", "base64"),
+};
+
+test("an attached file takes the folder that the document names", async ({ page }) => {
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.goto("/editor.html");
+  await setText(page, pictures("pics/a.png"));
+  const status = page.locator(".actions-row [role=status]");
+  await expect(status).toContainText("Errors: 1");
+  await page.getByLabel("Attach files").setInputFiles(onePixel);
+  await expect(page.getByText("Attached: pics/a.png")).toBeVisible();
+  await expect(status).toContainText("No problems found.");
+  await expect(page.getByRole("region", { name: "Preview" }).locator("img")).toBeVisible();
+
+  // A document that is opened after it names another folder.
+  await page.getByLabel("Open a file").setInputFiles({ name: "b.tegas", mimeType: "text/plain", buffer: Buffer.from(pictures("shots/a.png")) });
+  await expect(page.getByText("Attached: shots/a.png")).toBeVisible();
+  await expect(status).toContainText("No problems found.");
+
+  // Two paths fit, so the name stays as it is.
+  await page.reload();
+  await setText(page, pictures("x/a.png", "y/a.png"));
+  await expect(status).toContainText("Errors: 2");
+  await page.getByLabel("Attach files").setInputFiles(onePixel);
+  await expect(page.getByText("Attached: a.png")).toBeVisible();
+  await page.getByRole("tab", { name: "Problems" }).click();
+  await expect(page.locator(".problems li.error").filter({ hasText: "T1704" })).toHaveCount(2);
+});
+
+test("the result of a small document comes at once", async ({ page }) => {
+  await page.goto("/editor.html");
+  await expect(source(page)).toBeVisible();
+  await setText(page, "---\nformat: 1\n---\n\n## A\n\n[x]{count}\n");
+  await expect(page.locator(".actions-row [role=status]")).toContainText("Errors:", { timeout: 2000 });
 });
 
 test("example files do not stay for a document that the user opens", async ({ page }) => {

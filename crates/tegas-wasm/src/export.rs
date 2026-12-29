@@ -18,7 +18,7 @@ pub struct Exportable {
 }
 
 /// The whole document, made by `Preview::document`.
-const DOCUMENT: &[&str] = &["md", "latex"];
+const DOCUMENT: &[&str] = &["pdf", "docx", "md", "latex"];
 const TABLE: &[&str] = &["csv", "xlsx", "json", "yaml"];
 const RECORD: &[&str] = &["json-schema", "openapi", "openapi-yaml", "proto"];
 const OPERATION: &[&str] = &["openapi", "openapi-yaml"];
@@ -56,6 +56,11 @@ pub fn list(report: &Report) -> Vec<Exportable> {
             formats,
         })
     };
+    // First, so that the Export tab opens on the whole document.
+    if let Some(document) = report.document.as_ref().filter(|_| !report.has_errors()) {
+        let title = document.front_value("title").unwrap_or_default();
+        add("document:".into(), title.into(), 1, DOCUMENT);
+    }
     for (n, (heading, line, _)) in tables(report).into_iter().enumerate() {
         add(format!("table:{n}"), heading, line, TABLE);
     }
@@ -79,10 +84,6 @@ pub fn list(report: &Report) -> Vec<Exportable> {
     }
     for s in report.data.iter().flatten() {
         add(format!("data:{}", s.key), s.title.clone(), 0, DATA);
-    }
-    if let Some(document) = report.document.as_ref().filter(|_| !report.has_errors()) {
-        let title = document.front_value("title").unwrap_or_default();
-        add("document:".into(), title.into(), 1, DOCUMENT);
     }
     out
 }
@@ -294,6 +295,14 @@ mod tests {
         );
         assert!(run(TABLE_DOC, "table:0", "xlsx").unwrap().starts_with("PK"));
         assert!(run(TABLE_DOC, "table:9", "csv").is_err());
+    }
+
+    #[test]
+    fn the_whole_document_comes_first_and_as_pdf() {
+        let report = tegas_core::check(TABLE_DOC.as_bytes(), &Default::default());
+        let blocks = list(&report);
+        assert_eq!(blocks[0].id, "document:");
+        assert_eq!(blocks[0].formats, ["pdf", "docx", "md", "latex"]);
     }
 
     #[test]

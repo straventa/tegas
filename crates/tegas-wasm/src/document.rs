@@ -146,12 +146,22 @@ impl Preview {
         Ok(tegas_render::fonts_left_out(&theme).join("\n"))
     }
 
-    /// The whole document as `md` or `latex`. LaTeX with pictures is a zip of
-    /// the .tex file and the pictures.
+    /// The whole document as `pdf`, `docx`, `md` or `latex`. LaTeX with
+    /// pictures is a zip of the .tex file and the pictures. Only the module with
+    /// the PDF engine makes a PDF.
     pub fn document(&self, source: &[u8], format: &str) -> Result<Vec<u8>, String> {
         let (report, theme) = self.open(source)?;
         let fail = |e: tegas_render::RenderError| error(None, &e.to_string());
         match format {
+            "pdf" => self.pdf(source, &report, &theme),
+            "docx" => {
+                let files: Vec<_> = self.names.clone().into_iter().collect();
+                let options = tegas_office::ExportOptions {
+                    files: &files,
+                    ..Default::default()
+                };
+                tegas_office::export_docx(source, &options).map_err(|e| error(None, &e.message))
+            }
             "md" => tegas_render::render_markdown(&report, &theme)
                 .map(String::into_bytes)
                 .map_err(fail),
@@ -171,6 +181,19 @@ impl Preview {
 }
 
 impl Preview {
+    /// The same call as `tegas export pdf`, so the bytes are the same.
+    #[cfg(feature = "engine")]
+    fn pdf(&self, source: &[u8], report: &Report, theme: &Theme) -> Result<Vec<u8>, String> {
+        let stamp = crate::engine::stamp(crate::engine::hex(source));
+        tegas_render::render_pdf(report, theme, &self.names, &stamp)
+            .map_err(|e| error(None, &e.to_string()))
+    }
+
+    #[cfg(not(feature = "engine"))]
+    fn pdf(&self, _: &[u8], _: &Report, _: &Theme) -> Result<Vec<u8>, String> {
+        Err(error(None, "The PDF needs the PDF engine."))
+    }
+
     fn open(&self, source: &[u8]) -> Result<(Report, Theme), String> {
         let names: Vec<&str> = self.names.keys().map(String::as_str).collect();
         let report = check_with(source, &names.join("\n"));
@@ -294,6 +317,27 @@ mod tests {
                 let named = left.lines().any(|name| name == font);
                 assert!(carried != named, "{id}: {font}");
             }
+        }
+    }
+
+    #[test]
+    fn the_whole_document_as_word_and_pdf() {
+        let source = include_bytes!("../../../conformance/samples/quotation-booking-en.tegas");
+        let preview = Preview::new();
+        let word = preview.document(source, "docx").unwrap();
+        assert!(word.starts_with(b"PK"));
+        #[cfg(not(feature = "engine"))]
+        assert!(preview
+            .document(source, "pdf")
+            .unwrap_err()
+            .contains("needs the PDF engine"));
+        #[cfg(feature = "engine")]
+        {
+            let (report, theme) = preview.open(source).unwrap();
+            let stamp = crate::engine::stamp(crate::engine::hex(source));
+            let command =
+                tegas_render::render_pdf(&report, &theme, &Default::default(), &stamp).unwrap();
+            assert_eq!(preview.document(source, "pdf").unwrap(), command);
         }
     }
 

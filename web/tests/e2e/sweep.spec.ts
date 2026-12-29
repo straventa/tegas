@@ -177,6 +177,12 @@ test("each part of each sample exports in each format, or says why not", async (
           caught.length = 0;
           document.querySelector<HTMLButtonElement>("#export-run")!.click();
           let said = "";
+          // A PDF comes later: the engine is loaded first.
+          if (format === "pdf") {
+            for (let i = 0; i < 1200 && !caught.length && !document.querySelector("#panel .alert.bad"); i++) {
+              await new Promise((done) => setTimeout(done, 100));
+            }
+          }
           // Each loss is named, and allowed here.
           for (let i = 0; i < 5 && !caught.length; i++) {
             said += document.querySelector("#panel .alert.bad")?.textContent ?? "";
@@ -193,7 +199,8 @@ test("each part of each sample exports in each format, or says why not", async (
               good = false;
             }
           }
-          if (format === "xlsx") good = text.startsWith("PK\u0003\u0004");
+          if (format === "xlsx" || format === "docx") good = text.startsWith("PK\u0003\u0004");
+          if (format === "pdf") good = text.startsWith("%PDF-");
           if (format === "latex") good = text.startsWith("PK\u0003\u0004") || text.includes("\\end{document}");
           rows.push({ what: `${block} ${format}`, good, said });
         }
