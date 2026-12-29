@@ -96,7 +96,7 @@ fn text_of_the_file_cannot_write_the_output() {
         ("provider", good.replace(GOOGLE, &json_text(evil))),
         ("name", good.replace("Hana", &json_text(evil))),
         ("title", good.replace("Gate check", &json_text(evil))),
-        ("engine", good.replace("0.3.0", &json_text(evil))),
+        ("engine", good.replace("90.0.0", &json_text(evil))),
         (
             "previous",
             good.replace(
@@ -180,12 +180,12 @@ fn forced_final(files: &Files, attach: bool) -> Vec<u8> {
     let time = "2026-12-24T09:59:00Z";
     let signed = files.0.iter().filter(|f| f.0.starts_with("sig")).count() > 1;
     let mut base = files.0[2].1.clone();
-    base.extend(b"\n%tegas-final 1-preview engine=0.3.0 attach=no\n");
+    base.extend(b"\n%tegas-final 1-preview engine=90.0.0 attach=no\n");
     let page = SignaturePage {
         title: "Gate check".into(),
         statement: files.statement_hash(),
         source: String::new(),
-        engine: "0.3.0".into(),
+        engine: "90.0.0".into(),
         author: line(HANA, "Author sealed", time),
         signers: vec![line(BUDI, "Signed", if signed { time } else { "" })],
         notes: finalize_plan(
@@ -660,7 +660,7 @@ fn a_pdf_that_was_not_compared_is_not_read_for_the_final_pdf() {
 
     let mut files = Files::normal(&[BUDI]);
     let statement = String::from_utf8(files.get("statement.json").clone()).unwrap();
-    *files.get("statement.json") = statement.replace("0.3.0", "0.4.0").into_bytes();
+    *files.get("statement.json") = statement.replace("90.0.0", "91.0.0").into_bytes();
     for who in [HANA, BUDI] {
         files.add(files.forged(who, None).bytes());
     }
@@ -736,7 +736,7 @@ fn a_pdf_that_was_not_compared_is_not_finalized() {
     // The attacker's own file, fully signed, that names a later engine.
     let mut files = Files::normal(&[BUDI]);
     let statement = String::from_utf8(files.get("statement.json").clone()).unwrap();
-    *files.get("statement.json") = statement.replace("0.3.0", "0.4.0").into_bytes();
+    *files.get("statement.json") = statement.replace("90.0.0", "91.0.0").into_bytes();
     let sealed = files.signed(&[HANA, BUDI]).zip();
     let report = verify(&sealed, &w.options());
     assert_eq!(codes(&report), [Code::S3007]);
@@ -752,11 +752,11 @@ fn a_pdf_of_another_engine_names_how_to_check_it() {
             "0.2.0",
             "Build Tegas from the git tag engine-0.2.0 to check it",
         ),
-        ("0.4.0", "Update Tegas to check it"),
+        ("91.0.0", "Update Tegas to check it"),
     ] {
         let mut files = Files::normal(&[BUDI]);
         let statement = String::from_utf8(files.get("statement.json").clone()).unwrap();
-        *files.get("statement.json") = statement.replace("0.3.0", engine).into_bytes();
+        *files.get("statement.json") = statement.replace("90.0.0", engine).into_bytes();
         let report = verify(&files.signed(&[HANA, BUDI]).zip(), &w.options());
         assert_eq!(codes(&report), [Code::S3007]);
         let text = report.to_text();

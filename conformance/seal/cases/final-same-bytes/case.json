@@ -5,7 +5,7 @@
   "sealed": "cases/final-same-bytes/sealed.tegasx",
   "trusted": "common/trusted.json",
   "keys": "common/keys.json",
-  "engine": {"version": "0.3.0", "released": ["0.2.0", "0.3.0"], "same-bytes": ["0.2.0"], "pdf": "common/engine.pdf", "final": "cases/final-same-bytes/final.pdf"},
+  "engine": {"version": "90.0.0", "released": ["0.2.0", "90.0.0"], "same-bytes": ["0.2.0"], "pdf": "common/engine.pdf", "final": "cases/final-same-bytes/final.pdf"},
   "roots": {"timestamp": [], "e-meterai": [], "certified": []},
   "final": "cases/final-same-bytes/final.pdf",
   "others": [],

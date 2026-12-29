@@ -746,7 +746,7 @@ fn content_cases(out: &mut Vec<Case>) {
         (
             "engine-newer",
             "The PDF was made by a later engine",
-            "0.4.0",
+            "91.0.0",
             3,
             "S3007",
         ),
@@ -1994,7 +1994,7 @@ fn final_cases(out: &mut Vec<Case>) {
         (
             "final-engine-newer",
             "The final PDF was made by a later engine",
-            "0.4.0",
+            "91.0.0",
             3,
             "S7004",
         ),
@@ -2112,7 +2112,7 @@ fn final_cases(out: &mut Vec<Case>) {
         3,
         &["S7004"],
     );
-    c.final_pdf = Some(make(&inner, "0.4.0", true));
+    c.final_pdf = Some(make(&inner, "91.0.0", true));
     c.fields = r#"{"final-pdf":"not-checked","pdf-signatures":[]}"#;
     out.push(c);
 
@@ -2131,7 +2131,7 @@ fn final_cases(out: &mut Vec<Case>) {
     // Nobody compared this `document.pdf`, so no page is added to it.
     let mut later = Files::normal(&[BUDI]);
     later.state(&Says {
-        engine: "0.4.0".into(),
+        engine: "91.0.0".into(),
         ..Says::new(&[BUDI])
     });
     let later = later.signed(&[HANA, BUDI]);
@@ -2638,7 +2638,7 @@ fn build() -> BTreeMap<String, Vec<u8>> {
                     put("engine-final.pdf", None, made)
                 }
             });
-            format!("{{\"version\": \"{version}\", \"released\": [\"0.2.0\", \"0.3.0\"],{same} \"pdf\": {pdf}, \"final\": {made}}}")
+            format!("{{\"version\": \"{version}\", \"released\": [\"0.2.0\", \"90.0.0\"],{same} \"pdf\": {pdf}, \"final\": {made}}}")
         });
         let mut root = |i: usize, name: &str| {
             let paths: Vec<String> = c.roots[i]
