@@ -453,6 +453,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// A picture with its text below it, both on one page.
     fn image(&mut self, alt: &str, path: &str, indent: &str) -> Result<(), OfficeError> {
         let bytes = self
             .doc
@@ -482,7 +483,7 @@ impl Writer<'_> {
                 cy = (u128::from(cy) * u128::from(limit) / u128::from(size)) as u64;
             }
         }
-        let (cx, cy, alt) = (cx.max(1), cy.max(1), esc(alt));
+        let (cx, cy, text, alt) = (cx.max(1), cy.max(1), alt, esc(alt));
         let drawing = format!(
             "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/>\
              <wp:docPr id=\"{n}\" name=\"Picture {n}\" descr=\"{alt}\"/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">\
@@ -491,7 +492,14 @@ impl Writer<'_> {
              <pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>\
              </pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
         );
-        self.paragraph(indent, &drawing);
+        if text.is_empty() {
+            self.paragraph(indent, &drawing);
+        } else {
+            self.paragraph(&format!("<w:keepNext/>{indent}"), &drawing);
+            let mut runs = String::new();
+            run(&mut runs, text, Look::default());
+            self.paragraph(&format!("<w:pStyle w:val=\"Caption\"/>{indent}"), &runs);
+        }
         Ok(())
     }
 
@@ -783,7 +791,13 @@ fn style(id: &str, name: &str, paragraph: &str, text: &str) -> String {
     )
 }
 
-fn styles(theme: &Theme, layout: Layout, lang: Option<&str>, contents: bool) -> String {
+fn styles(
+    theme: &Theme,
+    layout: Layout,
+    lang: Option<&str>,
+    contents: bool,
+    pictures: bool,
+) -> String {
     let c = Palette::of(theme);
     let color = |value: &str, name: &str| {
         format!(
@@ -940,6 +954,15 @@ fn styles(theme: &Theme, layout: Layout, lang: Option<&str>, contents: bool) -> 
         &format!("{fill}<w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/>"),
         &format!("{code}{}", size(half_points(&theme.sizes.code))),
     ));
+    // The text below a picture, like the one in the PDF.
+    if pictures {
+        out.push_str(&style(
+            "Caption",
+            "caption",
+            tight,
+            &format!("{}{table}", color(&c.muted, "text2")),
+        ));
+    }
     out.push_str(&style(
         "Header",
         "header",
@@ -1253,7 +1276,13 @@ pub(crate) fn write(doc: &Loaded, source: Option<&[u8]>) -> Result<Vec<u8>, Offi
         text("word/_rels/document.xml.rels", relationships(&w.rels)),
         text(
             "word/styles.xml",
-            styles(&doc.theme, layout, doc.lang(), w.contents.is_some()),
+            styles(
+                &doc.theme,
+                layout,
+                doc.lang(),
+                w.contents.is_some(),
+                w.pictures > 0,
+            ),
         ),
         text("word/numbering.xml", numbering(&w.numbered)),
         text(
