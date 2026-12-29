@@ -605,8 +605,18 @@ fn fence(text: &str) -> String {
     "`".repeat((longest + 1).max(3))
 }
 
+/// The one note for all pictures that the draft names and does not hold.
+fn not_copied(paths: &[String]) -> Option<String> {
+    let first = paths.first()?;
+    Some(match paths.len() {
+        1 => format!("1 picture is not copied. Attach its file under the name in the draft: {first}"),
+        n => format!("{n} pictures are not copied. Attach their files under the names in the draft. The first is {first}"),
+    })
+}
+
 pub(crate) fn from_docx(read: Docx, source: EmbeddedSource, profile: &str) -> Import {
     let mut draft = Draft::default();
+    let mut pictures = Vec::new();
     let lang = read.lang;
     let mut title = String::new();
     let mut code: Vec<String> = Vec::new();
@@ -642,8 +652,8 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource, profile: &str) -> Im
             Block::Picture { alt, path } => {
                 in_list = false;
                 let alt = draft.description(&alt);
-                draft.drop_note(format!("A picture is not copied. Attach its file: {path}"));
                 draft.block(&format!("![{}]({path})", escape(&alt)));
+                pictures.push(path);
             }
             Block::Paragraph(Kind::Code, runs) => {
                 in_list = false;
@@ -769,6 +779,12 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource, profile: &str) -> Im
                     (names.collect(), &rows[1..])
                 };
                 names.resize(width, String::new());
+                if width == 2 && names.iter().all(|n| clean(n).trim().is_empty()) {
+                    draft.drop_note(
+                        "A table with an empty header row got the column names `Field` and `Value`",
+                    );
+                    names = vec!["Field".into(), "Value".into()];
+                }
                 let mut shown = Vec::new();
                 let mut rich = Vec::new();
                 for row in body {
@@ -813,6 +829,10 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource, profile: &str) -> Im
     }
     for odd in &read.odd {
         draft.drop_note(format!("Left out: {odd}"));
+    }
+    // First in the list, and also there when the list is full.
+    if let Some(note) = not_copied(&pictures) {
+        draft.report.dropped.insert(0, note);
     }
     draft.finish(profile, &title, lang.as_deref(), &read.fields, source)
 }

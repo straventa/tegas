@@ -52,8 +52,10 @@ a list of guessed column types with a confidence, and a list of what was dropped
 A person must confirm it. A profile that is not known is an error.
 The draft may still have errors against its profile.
 
-- Markdown: what is read of the metadata is in
-  [`docs/targets/import.md`](../../docs/targets/import.md).
+- A table with two columns and an empty header row gets the names `Field` and
+  `Value`.
+- Markdown: what is read of the metadata and of Pandoc marks, and how pictures
+  are named, is in [`docs/targets/import.md`](../../docs/targets/import.md).
 - A guess is used from confidence 80. A mark with two readings, such as `1.500`
   without a language, stays text.
 - Word totals are not found. Excel totals are found by their formula.
