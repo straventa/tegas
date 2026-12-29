@@ -259,7 +259,14 @@ pub fn text_view(sealed: &[u8]) -> Result<String, String> {
     let names: Vec<String> = container.attachments().keys().cloned().collect();
     let (profile_id, profile) = container.profile();
     let profiles = |id: &str| (id == profile_id).then(|| profile.to_vec());
-    let report = tegas_core::check(
+    // As `verify` reads it: an older engine could seal its own profile under a
+    // name that is released now.
+    let check = if tegas_seal::before_0_3_0(&container.statement().engine) {
+        tegas_core::check_sealed
+    } else {
+        tegas_core::check
+    };
+    let report = check(
         container.source(),
         &tegas_core::Options {
             profiles: &profiles,
@@ -562,6 +569,12 @@ mod tests {
     /// 2026-12-24T10:00:00Z, the time of the shared cases.
     const NOW: f64 = 1_798_106_400.0;
 
+    /// The name of its own profile is a released one since engine 0.3.0.
+    #[test]
+    fn an_older_file_with_its_own_profile_of_a_new_name_has_a_text_view() {
+        let html = text_view(file!("cases/profile-own-new-name/sealed.tegasx")).unwrap();
+        assert!(html.contains("<html"), "{html}");
+    }
     #[test]
     fn open_says_what_the_profile_theme_and_language_are() {
         let opened = open(file!("cases/rules-fail/sealed.tegasx")).unwrap();

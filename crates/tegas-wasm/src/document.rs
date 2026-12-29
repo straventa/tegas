@@ -166,8 +166,8 @@ impl Preview {
                 .map(String::into_bytes)
                 .map_err(fail),
             "latex" => {
-                let made =
-                    tegas_render::render_latex(&report, &theme, &self.names).map_err(fail)?;
+                let made = tegas_render::render_latex(&report, &theme, &self.names)
+                    .map_err(|e| error(None, &tegas_render::why_not_made(source, &e)))?;
                 if made.files.is_empty() {
                     return Ok(made.tex.into_bytes());
                 }
@@ -234,6 +234,17 @@ mod tests {
 
     fn set(text: &str, id: &str) -> String {
         set_theme(text, id).unwrap()
+    }
+
+    #[test]
+    fn latex_names_the_line_of_a_character_that_it_lacks() {
+        let text = "---\nformat: 1\nprofile: record@1.0\ntitle: T\nlang: en\ndate: 2026-12-07\n\
+             owner: Ana\nstatus: accepted\n---\n\n## Context\n\nA \u{1f600}\n\n## Decision\n\nB.\n\n\
+             ## Consequences\n\nC.\n";
+        let why = Preview::new()
+            .document(text.as_bytes(), "latex")
+            .unwrap_err();
+        assert!(why.contains("line 13, column 3"), "{why}");
     }
 
     #[test]
