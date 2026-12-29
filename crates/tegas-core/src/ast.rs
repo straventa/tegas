@@ -145,6 +145,13 @@ pub struct Column {
     pub problem: Option<HeaderProblem>,
 }
 
+impl Column {
+    /// Whether this column is a place to fill with a pen after printing.
+    pub fn is_handwritten(&self) -> bool {
+        self.ty.as_ref().and_then(TypeSpec::known) == Some(TypeName::Handwritten)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeaderProblem {
     Shape,

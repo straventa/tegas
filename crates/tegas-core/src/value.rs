@@ -36,6 +36,7 @@ types! {
     Path = "path", Route = "route", Cron = "cron", Regex = "regex", Uuid = "uuid",
     SecretRef = "secret-ref", Id = "id", Term = "term", Ref = "ref", Evidence = "evidence",
     Quoted = "quoted", Null = "null", Empty = "empty", Math = "math",
+    Handwritten = "handwritten",
 }
 
 impl TypeName {
@@ -44,11 +45,16 @@ impl TypeName {
         matches!(self, TypeName::Quoted | TypeName::Null | TypeName::Empty)
     }
 
-    /// `term`, `ref`, `evidence` and `math` are not for data and model sections.
+    /// `term`, `ref`, `evidence`, `math` and `handwritten` are not for data and
+    /// model sections.
     pub fn is_document_only(self) -> bool {
         matches!(
             self,
-            TypeName::Term | TypeName::Ref | TypeName::Evidence | TypeName::Math
+            TypeName::Term
+                | TypeName::Ref
+                | TypeName::Evidence
+                | TypeName::Math
+                | TypeName::Handwritten
         )
     }
 
@@ -243,6 +249,7 @@ pub fn hint(ty: TypeName, text: &str, list: Option<&[String]>) -> String {
         Null => "Write null",
         Empty => "Write map or list",
         Math => "Write a formula of the maths subset as inline code",
+        Handwritten => "Leave the cell empty",
     };
     example.to_string()
 }
@@ -1050,6 +1057,8 @@ pub fn check(ty: TypeName, text: &str, enum_values: Option<&[String]>) -> Option
         },
         Enum => yes(enum_values?.iter().any(|v| v == text)),
         Math => yes(crate::math::parse(text, false).is_ok()),
+        // A place for a pen holds no text.
+        Handwritten => None,
         Money => money(text),
         Quantity => quantity(text),
         Size => size(text),

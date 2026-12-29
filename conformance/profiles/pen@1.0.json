@@ -1,0 +1,10 @@
+{
+  "profile-format": 2,
+  "rule-set": 1,
+  "name": "pen",
+  "version": "1.0",
+  "title": "A place to write by hand, for tests",
+  "untagged-total": "error",
+  "columns": {"parties": {"signature": "handwritten"}},
+  "rules": [{"kind": "required", "section": "parties", "column": "signature"}, {"kind": "required-when", "section": "parties", "column": "date", "when": {"column": "name", "in": ["Rina"]}}]
+}

@@ -72,6 +72,8 @@ pub(crate) struct Head {
     pub name: String,
     /// Numbers align right.
     pub right: bool,
+    /// A place for a pen: each cell of a data row is a box.
+    pub pen: bool,
 }
 
 pub(crate) struct Line {
@@ -88,6 +90,8 @@ pub(crate) struct Model {
     pub blocks: Vec<Block>,
     /// The document has a formula, so it needs the maths font.
     pub maths: bool,
+    /// The document has a place for a pen.
+    pub pens: bool,
 }
 
 struct Build<'a> {
@@ -104,6 +108,7 @@ struct Build<'a> {
     placed: HashSet<usize>,
     next: usize,
     maths: bool,
+    pens: bool,
 }
 
 /// True for each top-level block inside a tagged data or model section, where
@@ -337,12 +342,14 @@ impl<'a> Build<'a> {
             .iter()
             .map(|c| Head {
                 name: c.name.clone(),
+                pen: c.is_handwritten(),
                 right: matches!(
                     TypeName::from_name(type_name(c)),
                     Some(Count | Number | Percent | Money | Quantity | Size | Duration | Port)
                 ),
             })
             .collect();
+        self.pens |= table.columns.iter().any(Column::is_handwritten);
         let mut rows = Vec::new();
         for row in &table.rows {
             let mut cells = Vec::new();
@@ -485,6 +492,7 @@ pub(crate) fn build(report: &Report, theme: &Theme) -> Result<Model, RenderError
         placed: HashSet::new(),
         next: 0,
         maths: false,
+        pens: false,
     };
     let flags = tagged(&document.blocks);
     build.collect(&document.blocks, Some(&flags));
@@ -501,6 +509,7 @@ pub(crate) fn build(report: &Report, theme: &Theme) -> Result<Model, RenderError
         meta,
         blocks,
         maths: build.maths,
+        pens: build.pens,
     })
 }
 

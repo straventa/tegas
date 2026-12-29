@@ -61,7 +61,7 @@ cell:   { "pos" }                               a blank cell
         { "label", "pos" }                      the marker of a total or subtotal
 ```
 
-`options` is in the order `list`, `sum`, `optional`. In `list` cells, `raw` is the items with `, ` between them. An item can hold a comma, so use `items` to tell them apart. An item with a wrong comma (SPEC 8.1) is one item. In data and model sections, cells of columns without a type have only `raw`, except `note`, which has `content`. The cell in a Value column of a key table also has `value` or `items`, by the type in its row.
+A column of places to write by hand has `"type": "handwritten"`, and each of its cells has only `pos`. `options` is in the order `list`, `sum`, `optional`. In `list` cells, `raw` is the items with `, ` between them. An item can hold a comma, so use `items` to tell them apart. An item with a wrong comma (SPEC 8.1) is one item. In data and model sections, cells of columns without a type have only `raw`, except `note`, which has `content`. The cell in a Value column of a key table also has `value` or `items`, by the type in its row.
 
 ## Inline nodes
 

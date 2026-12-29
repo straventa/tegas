@@ -593,3 +593,27 @@ fn seal_says_where_a_character_is_that_the_pdf_fonts_do_not_have() {
     assert!(said.contains(&wanted), "{wanted}\n{said}");
     assert!(!sealed.exists());
 }
+
+#[test]
+fn a_paper_with_blank_places_for_a_pen_is_sealed_signed_and_finalized() {
+    let source = format!(
+        "{SOURCE}\n| Party {{text}} | Signature {{handwritten}} | Date {{handwritten}} |\n|--------------|-------------------------|--------------------|\n| Client       |                         |                    |\n| Vendor       |                         |                    |\n"
+    );
+    let (round, provider) = Round::seal_source("pens", "pens-provider", &source);
+    let copies = round.copies(&provider);
+    let merged = round.dir.join("merged.tegasx");
+    let mut args = vec!["merge", "--check-logins", "-o", s(&merged)];
+    args.extend(copies.iter().map(|c| s(c)));
+    ok(&run(&round.home, &args));
+    let path = round.dir.join("final.pdf");
+    ok(&run(&round.home, &["finalize", s(&merged), "-o", s(&path)]));
+    let (code, report) = round.verify(&[&path, &merged]);
+    assert_eq!(code, 0, "{report}");
+    for wanted in [
+        r#""complete": true"#,
+        r#""pdf-matches-source": "yes""#,
+        r#""final-pdf": "matches""#,
+    ] {
+        assert!(report.contains(wanted), "{wanted}\n{report}");
+    }
+}

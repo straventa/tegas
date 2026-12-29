@@ -302,9 +302,16 @@
 #let data-table(n, lead: none) = context {
   let base = th.table
   let width(body) = measure(in-table(base, body)).width
-  let cells = n.rows.map(row => row.cells.map(cell => {
-    let body = inline(cell)
-    if row.total { strong(body) } else { body }
+  // A column with a place for a pen. Each cell of a data row is a box of at
+  // least 40 mm by 25 mm, and smaller letters do not make it smaller.
+  let pens = n.head.map(h => h.at("pen", default: false))
+  let boxed-cell(row, i) = pens.at(i) and not row.total
+  let cells = n.rows.map(row => row.cells.enumerate().map(((i, cell)) => {
+    if boxed-cell(row, i) { block(width: 0pt, height: 25mm, breakable: false) }
+    else {
+      let body = inline(cell)
+      if row.total { strong(body) } else { body }
+    }
   }))
   let narrow = n.head.map(h => calc.max(0pt, ..units(h.name).map(u => width(strong(u)))))
   let wide = n.head.map(h => width(strong(h.name)))
@@ -330,7 +337,7 @@
     }
   }
   let count = n.head.len()
-  let scaled(all, t) = all.map(w => w * (t.size / base) + 2 * t.inset + 0.2pt)
+  let scaled(all, t) = all.enumerate().map(((i, w)) => calc.max(w * (t.size / base) + 2 * t.inset + 0.2pt, if pens.at(i) { 40mm } else { 0pt }))
   let choice = tries.find(t => scaled(narrow, t).sum() <= t.room)
   if choice == none { panic("tegas-too-wide") }
   let low = scaled(narrow, choice)
@@ -379,8 +386,10 @@
       // Text on the accent colour is in the background colour.
       if lay.tables == "stripes" { text(fill: th.background, strong(h.name)) } else { strong(h.name) }
     })),
-    ..n.rows.enumerate().map(((r, row)) => cells.at(r).map(body => {
-      if row.total {
+    ..n.rows.enumerate().map(((r, row)) => cells.at(r).enumerate().map(((i, body)) => {
+      if boxed-cell(row, i) {
+        table.cell(breakable: not whole.at(r), stroke: 0.5pt + th.muted, body)
+      } else if row.total {
         table.cell(breakable: not whole.at(r), stroke: (top: 1pt + th.accent, bottom: 1pt + th.accent), body)
       } else {
         table.cell(breakable: not whole.at(r), body)

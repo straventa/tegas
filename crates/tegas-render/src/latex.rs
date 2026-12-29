@@ -639,6 +639,10 @@ fn table(columns: &[Head], rows: &[Line], out: &mut String) -> Result<(), Render
             if row.kind != RowKind::Data {
                 text = format!(r"\textbf{{{text}}}");
             }
+            if column.pen && row.kind == RowKind::Data {
+                // A strut, so that there is room to write.
+                text.push_str(r"\rule{0pt}{25mm}");
+            }
             cell(column, &text, out);
         }
         out.push_str(" \\\\\n");

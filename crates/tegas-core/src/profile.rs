@@ -138,7 +138,8 @@ impl Profile {
             "rules",
         ];
         members(json, &needed, &["fields", "enums", "columns", "labels"])?;
-        (integer(json, "profile-format")? == 1 && integer(json, "rule-set")? == 1).then_some(())?;
+        let format = integer(json, "profile-format")?;
+        (matches!(format, 1 | 2) && integer(json, "rule-set")? == 1).then_some(())?;
         let name = text(json, "name").filter(|n| value::is_slug(n))?;
         let version = text(json, "version").filter(|v| {
             v.split_once('.')
@@ -166,6 +167,8 @@ impl Profile {
             let allowed = !ty.is_data_only()
                 // A formula is only written where the document says so.
                 && ty != TypeName::Math
+                // A place for a pen is a column, new in format 2.
+                && (ty != TypeName::Handwritten || (column && format == 2))
                 && (column || !matches!(ty, TypeName::Term | TypeName::Ref | TypeName::Evidence));
             let argument_fits = match argument {
                 Some(a) => ty == TypeName::Enum && enums.contains_key(a),
@@ -286,7 +289,10 @@ fn rule(json: &Json) -> Option<Rule> {
         }
         "min-count" if has("type") => {
             only(&["kind", "type", "min"])?;
-            Rule::MinType(TypeName::from_name(&t("type")?)?, integer(json, "min")?)
+            // A place for a pen holds no value, so it could never be met.
+            let ty = TypeName::from_name(&t("type")?)?;
+            (ty != TypeName::Handwritten).then_some(())?;
+            Rule::MinType(ty, integer(json, "min")?)
         }
         "min-count" => {
             only(&["kind", "tags", "min"])?;
@@ -734,7 +740,7 @@ fn required_column(at: Pos, table: &Table, column: &str, when: Option<&When>, si
         }
         match found {
             Some(n) => {
-                if row.cells[n].is_blank() {
+                if row.cells[n].is_blank() && !table.columns[n].is_handwritten() {
                     sink.add(
                         2006,
                         row.cells[n].span.start,

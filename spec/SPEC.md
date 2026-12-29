@@ -554,7 +554,8 @@ In `quoted`, the only escapes are `\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, and 
 
 - `sum`, `list` and `optional` are column options (section 8). In a Type column, only `list` and `map` may follow.
 - `total` and `subtotal` look like types but mark a row (section 8). As the type of a column they are T1501.
-- `term`, `ref`, `evidence` and `math` are not allowed in data and model sections (T1503). Section 7.9 says where else `math` is not allowed.
+- `term`, `ref`, `evidence`, `math` and `handwritten` are not allowed in data and model sections (T1503). Section 7.9 says where else `math` is not allowed.
+- `handwritten` is only the type of a column (section 8.1). As an inline value, `[x]{handwritten}`, or in a Type cell it is T1503.
 - An unknown type, or an enum list or record that does not exist, is T1501. In a Type cell, text that does not have the shape of a type is also T1501. `enum` without a list, or an argument on a type that takes none, is T1503. Both are at the first character of the type.
 
 ### 7.9 Maths
@@ -619,6 +620,14 @@ option = "list" / "sum" / "optional"
 - A header with a bad shape, such as a name with bold text, is T1601, at the start of the cell. The column then counts as one without a type. An unknown or repeated option, or `list` with `sum`, is T1503.
 
 A column without a type holds **rich text**: any inline content. Its cells may be blank. A column with a type holds value texts (section 6.5). `{text}` is plain text without looks.
+
+- `handwritten`: a place that is filled with a pen after printing, such as for a signature, initials, a stamp or a date by hand. Every cell is blank in the source. A blank cell is right, with no `optional`. Any text is T1502, at the cell. `list`, `sum`, `optional` or an argument with it is T1503.
+
+  ```text
+  | Party {text #organisation} | Name {text optional #name} | Signature {handwritten #signature} | Date {handwritten #date} |
+  ```
+
+  Each output leaves room to write and adds no word, sign or line of text. In a PDF the cell is at least 40 mm wide and 25 mm high, with a 0.5 pt line in the `muted` colour on all four sides, and smaller text does not make it smaller. HTML and Word draw the same box, LaTeX leaves 25 mm, and Markdown and Excel have an empty cell. A cell of a total row has no box. A place to write by hand is not a signature.
 
 - `list`: the cell holds one or more values, called items.
   - A comma that is followed by a space or by the end of the cell ends an item. A comma inside inline code or after a backslash never does.
@@ -1395,14 +1404,14 @@ The JSON is strict: no repeated members, no unknown members, no numbers except i
 | `labels` | no | for a language tag, the words shown for front matter keys (14.4) |
 | `rules` | yes | a list of rules. It may be empty |
 
-A type in `columns` is `type [":" argument] [" list"]`, with any type from 7.1 to 7.6. A type in `fields` is `type [":" argument]`, with any type from 7.1 to 7.5 or `id`. It has no `list`, because front matter has no lists. An `id` there is checked for its spelling only. It gives no name. An enum must be in the same file.
+A type in `columns` is `type [":" argument] [" list"]`, with any type from 7.1 to 7.6. In format 2 it may also be `handwritten`, without `list`. A type in `fields` is `type [":" argument]`, with any type from 7.1 to 7.5 or `id`. It has no `list`, because front matter has no lists. An `id` there is checked for its spelling only. It gives no name. An enum must be in the same file.
 
 A program finds the profile by the exact name and version. If it does not have it, that is T2001, at the `profile` value. The other T20xx rules are then not checked, and neither is a type `enum:list` whose list the document does not define.
 
 ### 14.2 Declared types
 
 - A front matter value that does not fit the type in `fields` is T1502.
-- A profile cannot declare the type `math` for a field or a column (T2002).
+- A profile cannot declare the type `math` for a field or a column (T2002), and `handwritten` not for a field.
 - A column in a named section with a key in `columns` must have exactly that type, argument and `list` (T2011, at the type in the header, or at the header cell if it has no type). `sum` and `optional` do not matter.
 
 "Tables of a section" always means all ordinary tables in it, also under its sub-headings. If several headings share a section key made from their text, a rule applies to each of them.
@@ -1427,6 +1436,7 @@ This set is closed. A new kind needs a new `rule-set` number.
 | `total-equals` | `section`, `column`, `field` | The column is added up (see below), and its `{total}` equals the front matter field. T2013 |
 
 - A rule about a section that is not in the document does nothing. Add `required` to demand the section.
+- A `handwritten` column that is needed must be there (T2005). Its cells are never T2006, for `required` and `required-when`. `min-count` with the type `handwritten` can never be met, so it is T2002.
 - **Content** of a section is anything from its heading to the next heading of its level or above, other than headings: a paragraph, a list, an image, a table with at least one row, or a code block with a character that is not white space. So headings alone, a table that is only a header, and an empty code block are not content. Content under a sub-heading counts.
 - In `sprint@1.0`, the total row of `items` adds up `points`: all points of the table, also of items that are not done or dropped.
 - In `in`, values are compared as text with the value text in the cell or field.

@@ -580,7 +580,7 @@ Bad:
 
 ### T1502 bad-value
 
-The text does not fit its type. The message names the type and shows a right example. In a list, a comma inside an item needs inline code around the item.
+The text does not fit its type. The message names the type and shows a right example. In a list, a comma inside an item needs inline code around the item. A cell of a `handwritten` column must be empty.
 
 Severity: error. Repair: meaning change.
 
@@ -612,7 +612,7 @@ The area is [`\pi r^2 \def`]{math}.
 
 ### T1503 bad-type-use
 
-A known type with a wrong option or argument, or in a place where it is not allowed.
+A known type with a wrong option or argument, or in a place where it is not allowed. `handwritten` is only the type of a column, without option or argument.
 
 Severity: error. Repair: meaning change.
 

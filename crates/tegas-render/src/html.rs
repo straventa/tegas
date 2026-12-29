@@ -166,7 +166,12 @@ fn blocks(
                         RowKind::Total => "<tr class=\"total\">",
                     });
                     for (cell, column) in row.cells.iter().zip(columns) {
-                        let _ = write!(out, "<td{}>", class(column.right));
+                        let class = if column.pen && row.kind == RowKind::Data {
+                            " class=\"pen\""
+                        } else {
+                            class(column.right)
+                        };
+                        let _ = write!(out, "<td{class}>");
                         inline(cell, out);
                         out.push_str("</td>");
                     }
@@ -179,7 +184,7 @@ fn blocks(
     Ok(())
 }
 
-fn style(theme: &Theme, layout: Layout, maths: bool, out: &mut String) {
+fn style(theme: &Theme, layout: Layout, maths: bool, pens: bool, out: &mut String) {
     let c = Palette::of(theme);
     let mut names = vec![&theme.text_font, &theme.code_font];
     if !names.contains(&&theme.heading_font) {
@@ -270,6 +275,14 @@ a.out::after{{content:\" (\" attr(href) \")\";overflow-wrap:anywhere}}
         math_style = if maths { MATH_STYLE } else { "" },
     );
     layout_style(theme, layout, &c, out);
+    // Last, so that no table layout takes a side of the box away.
+    if pens {
+        let _ = writeln!(
+            out,
+            "td.pen{{height:25mm;width:40mm;min-width:40mm;border:1px solid {}}}",
+            c.muted
+        );
+    }
 }
 
 /// The families of a theme that this build has no files for. Its HTML names them
@@ -365,7 +378,7 @@ pub fn render_html(
     let layout = theme.layout_for(&model.title, &model.meta);
     // A side column and a cover hold the title and the facts together.
     let header = matches!(layout.title, Title::Side | Title::Cover);
-    style(theme, layout, model.maths, &mut out);
+    style(theme, layout, model.maths, model.pens, &mut out);
     let _ = write!(
         out,
         "</style>\n</head>\n<body>\n<main>\n{}<h1>{}</h1>\n",

@@ -1,0 +1,80 @@
+{
+  "tree": 1,
+  "format": 1,
+  "front": [
+    {
+      "key": "format",
+      "raw": "1",
+      "value": "1"
+    },
+    {
+      "key": "profile",
+      "raw": "blank@1.0",
+      "value": "blank@1.0"
+    },
+    {
+      "key": "title",
+      "raw": "Test",
+      "value": "Test"
+    }
+  ],
+  "blocks": [
+    {
+      "kind": "table",
+      "columns": [
+        {
+          "name": "Organisation",
+          "key": "organisation",
+          "type": "text"
+        },
+        {
+          "name": "Name",
+          "key": "name",
+          "type": "text",
+          "options": [
+            "optional"
+          ]
+        },
+        {
+          "name": "Signature",
+          "key": "signature",
+          "type": "handwritten"
+        },
+        {
+          "name": "Date",
+          "key": "date",
+          "type": "handwritten"
+        }
+      ],
+      "rows": [
+        {
+          "kind": "data",
+          "cells": [
+            {
+              "raw": "Client Example",
+              "value": "Client Example"
+            },
+            {
+              "raw": "Rina",
+              "value": "Rina"
+            },
+            {},
+            {}
+          ]
+        },
+        {
+          "kind": "data",
+          "cells": [
+            {
+              "raw": "Vendor Example",
+              "value": "Vendor Example"
+            },
+            {},
+            {},
+            {}
+          ]
+        }
+      ]
+    }
+  ]
+}

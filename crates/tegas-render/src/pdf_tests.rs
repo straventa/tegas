@@ -3,6 +3,7 @@
 use super::*;
 use crate::cases;
 use typst::layout::Abs;
+use typst::visualize::{Geometry, Paint};
 
 fn theme() -> Theme {
     Theme::parse(
@@ -203,4 +204,93 @@ fn long_words_and_values_stay_on_the_page() {
         "## {long}\n\n{long}\n\n```\n{long}\n```\n\n![{long}](a.png)\n\n| A | B |\n|---|---|\n| {long} | {long} |\n"
     ));
     assert_readable("long words", &source, &["a.png"]);
+}
+
+/// Where the lines of the boxes for a pen are: each x of an upright line and
+/// each y of a level line, on each page.
+fn box_lines(frame: &Frame, at: Point, color: &str, xs: &mut Vec<f64>, ys: &mut Vec<f64>) {
+    for (place, item) in frame.items() {
+        let place = at + *place;
+        match item {
+            FrameItem::Group(group) => box_lines(&group.frame, place, color, xs, ys),
+            FrameItem::Shape(shape, _) => {
+                let (Geometry::Line(to), Some(stroke)) = (&shape.geometry, &shape.stroke) else {
+                    continue;
+                };
+                let Paint::Solid(paint) = &stroke.paint else {
+                    continue;
+                };
+                if paint.to_hex() != color || stroke.thickness != Abs::pt(0.5) {
+                    continue;
+                }
+                if to.x == Abs::zero() {
+                    xs.push(place.x.to_pt());
+                } else {
+                    ys.push(place.y.to_pt());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The distances between the lines that are at different places.
+fn gaps(mut all: Vec<f64>) -> Vec<f64> {
+    all.sort_by(f64::total_cmp);
+    all.dedup_by(|a, b| (*a - *b).abs() < 0.1);
+    all.windows(2).map(|w| w[1] - w[0]).collect()
+}
+
+#[test]
+fn a_place_for_a_pen_is_at_least_40_by_25_mm() {
+    use tegas_theme::{PageSize, Tables};
+    let layouts = [Tables::Rows, Tables::Grid, Tables::Open, Tables::Stripes];
+    let millimetres = |n: f64| n * 72.0 / 25.4;
+    for parties in 2..=4 {
+        let rows = "| Client Example | Rina | | |\n".repeat(parties);
+        let source = document(&format!(
+            "| Party {{text}} | Name {{text}} | Signature {{handwritten}} | Date {{handwritten}} |\n|---|---|---|---|\n{rows}"
+        ));
+        let report = cases::report(&source, &Default::default());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        for tables in layouts {
+            for size in [PageSize::A4, PageSize::A5] {
+                let mut theme = theme();
+                theme.layout.tables = tables;
+                theme.page_size = size;
+                let muted = Palette::of(&theme).muted.to_lowercase();
+                let (data, maths) = document_data(&report, &theme, &Default::default()).unwrap();
+                let document = typst::compile::<PagedDocument>(&world(&theme, data, maths))
+                    .output
+                    .unwrap_or_else(|e| panic!("{}", messages(&e)));
+                let mut boxes = 0;
+                for page in document.pages() {
+                    let (mut xs, mut ys) = (Vec::new(), Vec::new());
+                    box_lines(&page.frame, Point::zero(), &muted, &mut xs, &mut ys);
+                    let (wide, tall) = (gaps(xs), gaps(ys));
+                    let id = format!("{parties} parties, {tables:?}, {size:?}: {wide:?} {tall:?}");
+                    if wide.is_empty() {
+                        continue;
+                    }
+                    assert_eq!(wide.len(), 2, "{id}");
+                    assert!(wide.iter().all(|w| *w > millimetres(40.0) - 0.5), "{id}");
+                    assert!(tall.iter().all(|h| *h > millimetres(25.0) - 0.5), "{id}");
+                    boxes += tall.len();
+                }
+                assert_eq!(boxes, parties, "{tables:?}, {size:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_total_row_has_no_box_for_a_pen() {
+    let source = document(
+        "| Item | Cost {money sum} | Signature {handwritten} |\n|---|---|---|\n| A | IDR 1 | |\n| [Total]{total} | IDR 1 | |\n",
+    );
+    let report = cases::report(&source, &Default::default());
+    assert!(!report.has_errors(), "{:?}", report.diagnostics);
+    let html = crate::render_html(&report, &theme(), &Default::default()).unwrap();
+    assert_eq!(html.matches("<td class=\"pen\"></td>").count(), 1, "{html}");
+    assert!(html.contains("td.pen{height:25mm"));
 }

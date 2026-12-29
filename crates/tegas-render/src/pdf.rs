@@ -455,9 +455,14 @@ fn blocks(source: &[Block], attachments: &Attachments, depth: i64) -> Result<Val
                 ])
             }
             Block::Table { columns, rows } => {
-                let head = columns
-                    .iter()
-                    .map(|c| dict([("name", text(breakable(&c.name, 24)))]));
+                let head = columns.iter().map(|c| {
+                    let name = text(breakable(&c.name, 24));
+                    if c.pen {
+                        dict([("name", name), ("pen", Value::Bool(true))])
+                    } else {
+                        dict([("name", name)])
+                    }
+                });
                 let lines = rows.iter().map(|row| {
                     let cells: Vec<String> = row
                         .cells

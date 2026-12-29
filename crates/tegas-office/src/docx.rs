@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
-use tegas_core::ast::{Block, BlockKind, CellContent, Inline, InlineKind, RowKind, Table};
+use tegas_core::ast::{Block, BlockKind, CellContent, Column, Inline, InlineKind, RowKind, Table};
 use tegas_core::value::TypeName;
 use tegas_theme::{
     Edge, Footer, Headings, Layout, Length, PageSize, Palette, Tables, Theme, Title, Unit,
@@ -463,7 +463,9 @@ impl Writer<'_> {
                 *longest = (longest.0.max(all), longest.1.max(word));
             }
         }
-        let (widths, size) = self.widths(&longest);
+        let (mut widths, size) = self.widths(&longest);
+        let pens: Vec<bool> = table.columns.iter().map(Column::is_handwritten).collect();
+        make_room(&mut widths, &pens, self.page.text);
         self.grid(&widths, "");
         self.body
             .push_str("<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>");
@@ -486,7 +488,13 @@ impl Writer<'_> {
         }
         self.body.push_str("</w:tr>");
         for (place, row) in table.rows.iter().enumerate() {
-            self.body.push_str("<w:tr><w:trPr><w:cantSplit/></w:trPr>");
+            let boxed = row.kind == RowKind::Data && pens.contains(&true);
+            let height = if boxed {
+                format!("<w:trHeight w:val=\"{PEN_HEIGHT}\" w:hRule=\"atLeast\"/>")
+            } else {
+                String::new()
+            };
+            let _ = write!(self.body, "<w:tr><w:trPr><w:cantSplit/>{height}</w:trPr>");
             // Every second row is filled, but never a total row.
             let stripe = self.layout.tables == Tables::Stripes
                 && place % 2 == 1
@@ -501,7 +509,9 @@ impl Writer<'_> {
                 size,
                 ..Look::default()
             };
-            for ((cell, column), &width) in row.cells.iter().zip(&table.columns).zip(&widths) {
+            for (((cell, column), &width), &pen) in
+                row.cells.iter().zip(&table.columns).zip(&widths).zip(&pens)
+            {
                 let mut runs = String::new();
                 match &cell.content {
                     CellContent::Rich(content) => {
@@ -531,7 +541,16 @@ impl Writer<'_> {
                         .is_some_and(TypeName::can_sum)
                     && !matches!(cell.content, CellContent::Marker { .. });
                 let style = if number { "TableNumber" } else { "TableText" };
-                self.cell(width, &fill, style, &runs);
+                if pen && boxed {
+                    let sides: String = ["top", "left", "bottom", "right"]
+                        .iter()
+                        .map(|side| edge(side, "single", 4, 0, &self.colors.muted, "text2"))
+                        .collect();
+                    let properties = format!("<w:tcBorders>{sides}</w:tcBorders>{fill}");
+                    self.cell(width, &properties, style, &runs);
+                } else {
+                    self.cell(width, &fill, style, &runs);
+                }
             }
             self.body.push_str("</w:tr>");
         }
@@ -568,6 +587,38 @@ impl Writer<'_> {
         self.body.push_str("</w:tbl>");
         self.paragraph("<w:pStyle w:val=\"TableText\"/>", end);
         Ok(())
+    }
+}
+
+/// The height and the least width of a place for a pen, in twips: 25 mm and
+/// 40 mm.
+const PEN_HEIGHT: u64 = 1417;
+const PEN_WIDTH: u64 = 2268;
+
+/// Widens the columns for a pen. The other columns give up what is too much
+/// for the page, down to half an inch each.
+fn make_room(widths: &mut [u64], pens: &[bool], page: u64) {
+    const NARROWEST: u64 = 720;
+    for (width, &pen) in widths.iter_mut().zip(pens) {
+        if pen {
+            *width = (*width).max(PEN_WIDTH);
+        }
+    }
+    let over = widths.iter().sum::<u64>().saturating_sub(page);
+    let spare: u64 = widths
+        .iter()
+        .zip(pens)
+        .filter(|w| !w.1)
+        .map(|w| w.0.saturating_sub(NARROWEST))
+        .sum();
+    if over == 0 || spare == 0 || !pens.contains(&true) {
+        return;
+    }
+    for (width, &pen) in widths.iter_mut().zip(pens) {
+        if !pen {
+            let own = width.saturating_sub(NARROWEST);
+            *width -= (over.min(spare) * own).div_ceil(spare);
+        }
     }
 }
 

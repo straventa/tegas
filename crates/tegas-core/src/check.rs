@@ -239,6 +239,14 @@ impl Walk<'_, '_> {
                         );
                         continue;
                     }
+                    if v.type_name == "handwritten" {
+                        self.sink.add(
+                            1503,
+                            v.type_pos,
+                            "`handwritten` is only the type of a column",
+                        );
+                        continue;
+                    }
                     let resolved = resolve(
                         &v.type_name,
                         v.argument.as_deref(),
@@ -505,6 +513,16 @@ impl Walk<'_, '_> {
                         .add(1503, ty.pos, "Write `{math}`, with no argument or `list`");
                     return None;
                 }
+                if ty.name == "handwritten"
+                    && (ty.argument.is_some() || c.list || c.sum || c.optional)
+                {
+                    self.sink.add(
+                        1503,
+                        ty.pos,
+                        "Write `{handwritten}`, with no argument or option",
+                    );
+                    return None;
+                }
                 resolve(
                     &ty.name,
                     ty.argument.as_deref(),
@@ -632,7 +650,9 @@ impl Walk<'_, '_> {
                         self.rich(content);
                     }
                 } else if row.kind == RowKind::Data {
-                    self.typed_cell(cell, &types[n], c.list, c.optional, true);
+                    // A place for a pen is blank in the source.
+                    let optional = c.optional || c.is_handwritten();
+                    self.typed_cell(cell, &types[n], c.list, optional, true);
                 } else if !cell.is_blank() {
                     self.typed_cell(cell, &types[n], c.list, true, true);
                 }
