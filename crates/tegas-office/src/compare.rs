@@ -30,7 +30,7 @@ fn load<'a>(
         .ok_or_else(|| OfficeError::new("The embedded source has errors"))?;
     let theme = render::theme_of(&document, options.themes)?;
     let profile = document.front_value("profile").and_then(|id| {
-        let bytes = tegas_core::builtin_profile(id)?;
+        let bytes = (options.profiles)(id)?;
         tegas_core::profile::Profile::parse(id, &bytes).ok()
     });
     Ok(Loaded {
@@ -39,6 +39,21 @@ fn load<'a>(
         theme,
         files,
     })
+}
+
+/// A profile gives the labels and types that the file shows. Without it, say
+/// that first, since it can be the reason for the differences.
+fn say_unknown_profile(loaded: &Loaded, differences: &mut Vec<String>) {
+    let named = loaded.document.front_value("profile");
+    let Some(name) = named.filter(|_| loaded.profile.is_none() && !differences.is_empty()) else {
+        return;
+    };
+    differences.insert(
+        0,
+        format!(
+            "The profile `{name}` is not known here, so its labels could not be compared. Give its file"
+        ),
+    );
 }
 
 /// `https://host` and `https://host/` ask for the same page, and some
@@ -319,10 +334,12 @@ pub(crate) fn docx(embedded: Embedded, file: &Docx, options: &ImportOptions) -> 
             .collect();
         let loaded = load(&embedded.source, options, &files)?;
         let again = read_docx::read(&zip::open(&docx::write(&loaded, None)?)?)?;
-        Ok(difference(
+        let mut found = difference(
             &docx_lines(&again, &images),
             &docx_lines(file, &HashMap::new()),
-        ))
+        );
+        say_unknown_profile(&loaded, &mut found);
+        Ok(found)
     })();
     let mut not_compared = vec![
         "Heading ids, tags and column types are not shown in the file",
@@ -338,7 +355,9 @@ pub(crate) fn xlsx(embedded: Embedded, file: &Xlsx, options: &ImportOptions) -> 
     let differences = (|| {
         let loaded = load(&embedded.source, options, &[])?;
         let again = read_xlsx::read(&zip::open(&xlsx::write(&loaded, None, true, None)?)?)?;
-        Ok(difference(&xlsx_lines(&again), &xlsx_lines(file)))
+        let mut found = difference(&xlsx_lines(&again), &xlsx_lines(file));
+        say_unknown_profile(&loaded, &mut found);
+        Ok(found)
     })();
     result(
         embedded,

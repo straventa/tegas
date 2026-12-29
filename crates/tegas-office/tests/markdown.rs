@@ -1,7 +1,11 @@
 //! Markdown import.
 
 use proptest::prelude::*;
-use tegas_office::{import_md, Import};
+use tegas_office::{Import, ImportOptions, OfficeError};
+
+fn import_md(bytes: &[u8]) -> Result<Import, OfficeError> {
+    tegas_office::import_md(bytes, &ImportOptions::default())
+}
 
 /// The draft of a Markdown file, which must have no error.
 fn draft(text: &str) -> Import {
@@ -658,4 +662,89 @@ fn a_formula_that_ends_in_an_operator_is_checked() {
     let import = draft("## A\n\n$x^+$ and $A^*$ and $x_-$\n");
     let raised = import.report.dropped.join("\n");
     assert!(!raised.contains("may be money"), "{raised}");
+}
+
+/// A draft with another profile than `record@1.0`.
+fn draft_as(profile: &str, text: &str) -> Import {
+    let options = ImportOptions {
+        profile,
+        ..ImportOptions::default()
+    };
+    tegas_office::import_md(text.as_bytes(), &options).unwrap()
+}
+
+#[test]
+fn a_quoted_title_and_the_same_heading_give_one_title() {
+    let import = draft("---\ntitle: \"Offer: one\"\n---\n\n# Offer: one\n\n## A\n");
+    assert!(
+        import.tegas.contains("title: Offer: one\n"),
+        "{}",
+        import.tegas
+    );
+    assert_eq!(import.tegas.matches("Offer").count(), 1, "{}", import.tegas);
+    assert!(
+        import.report.dropped.is_empty(),
+        "{:?}",
+        import.report.dropped
+    );
+}
+
+#[test]
+fn another_heading_stays_under_the_title_of_the_metadata() {
+    let import = draft("---\ntitle: 'Offer'\nlang: id\n---\n\n# Scope\n\n## A\n");
+    for wanted in ["title: Offer\n", "lang: id\n", "## Scope"] {
+        assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
+    }
+}
+
+#[test]
+fn metadata_goes_to_the_fields_of_the_profile() {
+    let text = "---\ndate: 2026-01-02\nowner: Ana\nversion: 1.2\nproduct: Kit\n---\n\n## A\n";
+    let import = draft(text);
+    for wanted in ["date: 2026-01-02\n", "owner: Ana\n"] {
+        assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
+    }
+    assert!(!import.tegas.contains("product:"), "{}", import.tegas);
+    said(&import, "a line of the metadata: version: 1.2");
+    said(&import, "a line of the metadata: product: Kit");
+
+    let import = draft_as("user-guide@1.0", text);
+    for wanted in [
+        "profile: user-guide@1.0\n",
+        "version: 1.2\n",
+        "product: Kit\n",
+    ] {
+        assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
+    }
+    said(&import, "a line of the metadata: owner: Ana");
+}
+
+#[test]
+fn metadata_that_is_not_one_plain_value_is_said() {
+    let text = "---\nowner: [a, b]\ndate: 2026-13-99\ntitle: A\n  and more\nstatus: accepted\nstatus: rejected\nreplaced-by: x # old\n---\n\n## A\n";
+    let import = draft(text);
+    for key in ["owner:", "date:", "status:", "replaced-by:"] {
+        assert!(!import.tegas.contains(key), "{key}\n{}", import.tegas);
+    }
+    for line in [
+        "owner: [a, b]",
+        "date: 2026-13-99",
+        "title: A",
+        "and more",
+        "status: accepted",
+        "status: rejected",
+        "replaced-by: x # old",
+    ] {
+        said(&import, &format!("a line of the metadata: {line}"));
+    }
+}
+
+#[test]
+fn an_unknown_profile_gives_no_draft() {
+    let options = ImportOptions {
+        profile: "none@1.0",
+        ..ImportOptions::default()
+    };
+    let error = tegas_office::import_md(b"## A\n", &options).unwrap_err();
+    assert_eq!(error.message, "The profile `none@1.0` was not found");
 }

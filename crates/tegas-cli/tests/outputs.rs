@@ -5,6 +5,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use common::{command, folder, text};
 
 fn sample(name: &str) -> PathBuf {
@@ -204,4 +205,85 @@ fn broken_input_is_an_error_and_not_a_crash() {
     }
     let out = run(&dir, &["verify", "a.tegasx"]);
     assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn an_own_profile_and_the_embedded_source() {
+    let dir = folder("own-profile");
+    std::fs::write(
+        dir.join("own@1.0.json"),
+        r#"{"profile-format":1,"rule-set":1,"name":"own","version":"1.0","title":"Own","untagged-total":"warning","fields":{"period":"period"},"labels":{"id":{"profile":"Profil","period":"Masa"}},"rules":[]}"#,
+    )
+    .unwrap();
+    // A PNG of one pixel.
+    std::fs::write(
+        dir.join("a.png"),
+        STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==")
+            .unwrap(),
+    )
+    .unwrap();
+    let source = "---\nformat: 1\nprofile: own@1.0\ntitle: A\nlang: id\nperiod: 2026-12-01/2026-12-04\n---\n\n![A dot](a.png)\n";
+    std::fs::write(dir.join("own.tegas"), source).unwrap();
+    done(
+        &dir,
+        &[
+            "export",
+            "docx",
+            "own.tegas",
+            "-o",
+            "own.docx",
+            "--embed-source",
+            "--profile-dir",
+            ".",
+        ],
+    );
+    std::fs::create_dir(dir.join("back")).unwrap();
+    let import = ["import", "own.docx", "--use-source", "-o", "back/own.tegas"];
+
+    // Without the profile the list of differences is printed, line by line.
+    let out = run(&dir, &import);
+    assert_eq!(out.status.code(), Some(2));
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains(
+            "\ndifference: The profile `own@1.0` is not known here, so its labels could not be compared. Give its file\n"
+        ),
+        "{errors}"
+    );
+    assert!(
+        !errors.contains("\\u{a}") && !errors.contains(" ... "),
+        "{errors}"
+    );
+    assert!(!dir.join("back/own.tegas").exists());
+
+    let out = run(&dir, &[&import[..], &["--profile-dir", "."]].concat());
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("The pictures were not written."));
+    assert_eq!(
+        std::fs::read(dir.join("back/own.tegas")).unwrap(),
+        source.as_bytes()
+    );
+    assert_eq!(std::fs::read_dir(dir.join("back")).unwrap().count(), 1);
+}
+
+#[test]
+fn the_profile_of_a_draft_is_chosen() {
+    let dir = folder("draft-profile");
+    std::fs::write(dir.join("a.md"), "## A\n").unwrap();
+    std::fs::write(dir.join("a.json"), r#"{"port": 1}"#).unwrap();
+    for args in [
+        ["import", "a.md", "-o", "a.tegas", "--profile", "none@1.0"],
+        ["import", "a.json", "-o", "a.tegas", "--profile", "uat@1.0"],
+    ] {
+        let out = run(&dir, &args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(!dir.join("a.tegas").exists(), "{args:?}");
+    }
+    done(
+        &dir,
+        &["import", "a.md", "-o", "a.tegas", "--profile", "uat@1.0"],
+    );
+    let draft = std::fs::read(dir.join("a.tegas")).unwrap();
+    assert!(text(&draft).contains("\nprofile: uat@1.0\n"));
 }

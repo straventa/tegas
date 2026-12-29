@@ -29,7 +29,7 @@ const MAX_NOTES: usize = 200;
 
 /// One line of text that the format can hold, in NFC. NFC comes first: it can
 /// make a character that needs an escape.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.nfc()
         .filter_map(|c| match c {
             '\t' | '\n' | '\r' | '\u{A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' => Some(' '),
@@ -511,7 +511,14 @@ impl Draft {
         self.body.push('\n');
     }
 
-    fn finish(mut self, title: &str, lang: Option<&str>, source: EmbeddedSource) -> Import {
+    fn finish(
+        mut self,
+        profile: &str,
+        title: &str,
+        lang: Option<&str>,
+        fields: &[(String, String)],
+        source: EmbeddedSource,
+    ) -> Import {
         let title = clean(title).trim().to_string();
         let title = if title.is_empty() {
             self.drop_note("There was no title. Write one");
@@ -522,8 +529,9 @@ impl Draft {
         let lang = lang
             .filter(|l| value::check(TypeName::Language, l, None).is_some())
             .map_or(String::new(), |l| format!("lang: {l}\n"));
+        let fields: String = fields.iter().map(|(k, v)| format!("{k}: {v}\n")).collect();
         let mut tegas = format!(
-            "---\nformat: 1\nprofile: record@1.0\ntitle: {title}\n{lang}---\n\n{}",
+            "---\nformat: 1\nprofile: {profile}\ntitle: {title}\n{lang}{fields}---\n\n{}",
             self.body.trim_end()
         );
         tegas.truncate(tegas.trim_end().len());
@@ -597,7 +605,7 @@ fn fence(text: &str) -> String {
     "`".repeat((longest + 1).max(3))
 }
 
-pub(crate) fn from_docx(read: Docx, source: EmbeddedSource) -> Import {
+pub(crate) fn from_docx(read: Docx, source: EmbeddedSource, profile: &str) -> Import {
     let mut draft = Draft::default();
     let lang = read.lang;
     let mut title = String::new();
@@ -806,7 +814,7 @@ pub(crate) fn from_docx(read: Docx, source: EmbeddedSource) -> Import {
     for odd in &read.odd {
         draft.drop_note(format!("Left out: {odd}"));
     }
-    draft.finish(&title, lang.as_deref(), source)
+    draft.finish(profile, &title, lang.as_deref(), &read.fields, source)
 }
 
 /// The text of a date for the number Excel keeps.
@@ -1017,7 +1025,7 @@ fn sheet_table(draft: &mut Draft, sheet: &Sheet) {
     draft.table(&header, &rows, &[], &known, &marks, None);
 }
 
-pub(crate) fn from_xlsx(read: Xlsx, source: EmbeddedSource) -> Import {
+pub(crate) fn from_xlsx(read: Xlsx, source: EmbeddedSource, profile: &str) -> Import {
     let mut draft = Draft::default();
     let title = read
         .sheets
@@ -1038,7 +1046,7 @@ pub(crate) fn from_xlsx(read: Xlsx, source: EmbeddedSource) -> Import {
     for odd in &read.odd {
         draft.drop_note(format!("Left out: {odd}"));
     }
-    draft.finish(&title, None, source)
+    draft.finish(profile, &title, None, &[], source)
 }
 
 #[cfg(test)]
@@ -1059,7 +1067,7 @@ mod tests {
             blocks: vec![item(1), hidden, item(2)],
             ..Docx::default()
         };
-        let import = from_docx(read, EmbeddedSource::None);
+        let import = from_docx(read, EmbeddedSource::None, "record@1.0");
         assert!(import.tegas.contains("2. a"), "{}", import.tegas);
     }
 
@@ -1088,7 +1096,7 @@ mod tests {
                 blocks: vec![block],
                 ..Docx::default()
             };
-            let import = from_docx(read, EmbeddedSource::None);
+            let import = from_docx(read, EmbeddedSource::None, "record@1.0");
             assert!(!import.tegas.contains("secret"), "{}", import.tegas);
             let dropped = import.report.dropped.join("\n");
             assert!(dropped.contains("Hidden text"), "{dropped}");

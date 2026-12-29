@@ -30,6 +30,7 @@ use std::fmt;
 
 use tegas_core::ast::BlockKind;
 use tegas_core::diag::Diagnostic;
+use tegas_core::profile::Profile;
 
 /// What export is given besides the source.
 #[derive(Clone, Copy)]
@@ -74,12 +75,19 @@ impl Default for ExportOptions<'_> {
 pub struct ImportOptions<'a> {
     /// Gives the bytes of the theme `name@version`.
     pub themes: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+    /// Gives the bytes of the profile `name@version`, for the draft and for
+    /// the comparison with an embedded source.
+    pub profiles: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+    /// The profile of the draft, as `name@version`.
+    pub profile: &'a str,
 }
 
 impl Default for ImportOptions<'_> {
     fn default() -> Self {
         ImportOptions {
             themes: &builtin_themes,
+            profiles: &tegas_core::builtin_profile,
+            profile: "record@1.0",
         }
     }
 }
@@ -291,8 +299,19 @@ fn shown(heading: &str) -> String {
     out.chars().take(60).collect()
 }
 
+/// The profile that the draft names. A draft with a profile that cannot be
+/// used is not written.
+fn draft_profile(options: &ImportOptions) -> Result<Profile, OfficeError> {
+    let id = options.profile;
+    let bytes = (options.profiles)(id)
+        .ok_or_else(|| OfficeError::new(format!("The profile `{id}` was not found")))?;
+    Profile::parse(id, &bytes)
+        .map_err(|why| OfficeError::new(format!("The profile `{id}` cannot be used: {why}")))
+}
+
 /// Reads a Word file.
 pub fn import_docx(bytes: &[u8], options: &ImportOptions) -> Result<Import, OfficeError> {
+    draft_profile(options)?;
     let package = zip::open(bytes)?;
     let read = read_docx::read(&package)?;
     let source = match embed::find(&package) {
@@ -300,17 +319,19 @@ pub fn import_docx(bytes: &[u8], options: &ImportOptions) -> Result<Import, Offi
         Ok(None) => EmbeddedSource::None,
         Ok(Some(source)) => compare::docx(source, &read, options),
     };
-    checked(draft::from_docx(read, source), "section")
+    checked(draft::from_docx(read, source, options.profile), "section")
 }
 
 /// Reads a Markdown file (GFM). There is no embedded source.
-pub fn import_md(bytes: &[u8]) -> Result<Import, OfficeError> {
-    let draft = draft::from_docx(read_md::read(bytes)?, EmbeddedSource::None);
+pub fn import_md(bytes: &[u8], options: &ImportOptions) -> Result<Import, OfficeError> {
+    let read = read_md::read(bytes, &draft_profile(options)?)?;
+    let draft = draft::from_docx(read, EmbeddedSource::None, options.profile);
     checked(draft, "section")
 }
 
 /// Reads an Excel file.
 pub fn import_xlsx(bytes: &[u8], options: &ImportOptions) -> Result<Import, OfficeError> {
+    draft_profile(options)?;
     let package = zip::open(bytes)?;
     let read = read_xlsx::read(&package)?;
     let source = match embed::find(&package) {
@@ -318,7 +339,7 @@ pub fn import_xlsx(bytes: &[u8], options: &ImportOptions) -> Result<Import, Offi
         Ok(None) => EmbeddedSource::None,
         Ok(Some(source)) => compare::xlsx(source, &read, options),
     };
-    checked(draft::from_xlsx(read, source), "sheet")
+    checked(draft::from_xlsx(read, source, options.profile), "sheet")
 }
 
 #[cfg(test)]

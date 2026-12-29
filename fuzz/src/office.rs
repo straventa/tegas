@@ -29,7 +29,7 @@ fn zipped(bytes: &[u8]) {
 /// Any bytes as a Word, an Excel and a Markdown file.
 pub fn office(data: &[u8]) {
     zipped(data);
-    draft(import_md(data));
+    draft(import_md(data, &ImportOptions::default()));
 }
 
 /// The parts of a Word or Excel file in a good zip.

@@ -1,13 +1,16 @@
 //! Reading what a Markdown file (GFM) shows, as the blocks of a draft. Nothing
 //! is run or fetched: HTML, pictures and addresses are only text.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use tegas_core::math;
+use tegas_core::profile::Profile;
+use tegas_core::value::{self, TypeName};
 
+use crate::draft::clean;
 use crate::limits::{note, too_much, MAX_GRID, MAX_TEXT_BYTES};
 use crate::read_docx::{Block, Cell, Docx, Kind, Run};
 use crate::OfficeError;
@@ -37,6 +40,8 @@ struct Read {
     picture: Option<(String, String)>,
     /// A picture that may be alone in its paragraph.
     alone: Option<(String, String)>,
+    /// The title that the metadata gives.
+    title: Option<String>,
     rows: Vec<Vec<Cell>>,
     cells: usize,
     /// The bytes of link addresses, each use counted.
@@ -374,9 +379,7 @@ impl Read {
                     return;
                 };
                 let path = percent_decoded(&dest);
-                let usable =
-                    tegas_core::value::check(tegas_core::value::TypeName::Evidence, &path, None)
-                        .is_some();
+                let usable = value::check(TypeName::Evidence, &path, None).is_some();
                 let beside_text = self.runs.iter().any(|r| !r.text.trim().is_empty());
                 if usable && !beside_text && self.alone.is_none() {
                     if let Some(link) = self.link.clone() {
@@ -478,6 +481,121 @@ fn dollar_check(latex: &str, letter_after: bool) -> Option<String> {
     }
 }
 
+/// `key: value` on one line at the top level, without the quotes around the
+/// value. A list, a map, a block text and other forms of YAML are not read.
+fn simple_line(line: &str) -> Option<(&str, &str)> {
+    let (key, value) = line.split_once(": ")?;
+    if key.starts_with('#') || key.contains(char::is_whitespace) {
+        return None;
+    }
+    let value = value.trim();
+    if let Some(quote) = value.chars().next().filter(|&c| c == '"' || c == '\'') {
+        let inner = value[1..].strip_suffix(quote)?;
+        return (!inner.contains([quote, '\\'])).then_some((key, inner));
+    }
+    let other = value.starts_with(['[', '{', '|', '>', '&', '*', '!', '#'])
+        || value.contains(" #")
+        || matches!(value, "" | "~" | "null");
+    (!other).then_some((key, value))
+}
+
+impl Read {
+    /// Puts one value of the metadata into the draft, if it has a place there.
+    fn metadata_value(&mut self, key: &str, value: &str, profile: &Profile) -> bool {
+        let value = clean(value).trim().to_string();
+        if value.is_empty() || key.len() + 2 + value.chars().count() > tegas_core::MAX_LINE {
+            return false;
+        }
+        if key == "title" {
+            self.title = Some(value);
+        } else if key == "lang" {
+            if value::check(TypeName::Language, &value, None).is_none() {
+                return false;
+            }
+            self.out.lang = Some(value);
+        } else {
+            // A key that the profile does not have is an error in a document.
+            let fits = profile.fields.get(key).is_some_and(|(name, list)| {
+                let words = list.as_ref().and_then(|l| profile.enums.get(l));
+                TypeName::from_name(name)
+                    .is_some_and(|ty| value::check(ty, &value, words.map(Vec::as_slice)).is_some())
+            });
+            if !fits {
+                return false;
+            }
+            self.out.fields.push((key.to_string(), value));
+        }
+        true
+    }
+
+    /// Takes the values that the draft can hold, and says the other lines.
+    /// `lines` are those between the two fences.
+    fn metadata(&mut self, lines: &[&str], profile: &Profile) {
+        let mut keys: HashMap<&str, usize> = HashMap::new();
+        for line in lines.iter().filter(|l| !l.starts_with([' ', '\t'])) {
+            if let Some((key, _)) = line.split_once(':') {
+                *keys.entry(key).or_default() += 1;
+            }
+        }
+        let mut left = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            // An indented line after it would be a part of the value.
+            let goes_on = lines[i + 1..]
+                .iter()
+                .find(|l| !l.trim().is_empty())
+                .is_some_and(|l| l.starts_with([' ', '\t']));
+            let used = simple_line(line).is_some_and(|(key, value)| {
+                !goes_on && keys.get(key) == Some(&1) && self.metadata_value(key, value, profile)
+            });
+            if !used {
+                left.push(line.trim());
+            }
+        }
+        if left.is_empty() {
+            return;
+        }
+        let first = lines.iter().find(|line| !line.trim().is_empty());
+        let first: String = first.map_or("", |l| l.trim()).chars().take(80).collect();
+        self.odd(&format!(
+            "the metadata at the top ({} lines, the first is `{first}`)",
+            lines.len()
+        ));
+        for line in left {
+            self.odd(&format!("a line of the metadata: {line}"));
+        }
+    }
+
+    /// The title of the metadata goes first. A first `#` heading with the same
+    /// text would only say it again.
+    fn put_title(&mut self) {
+        let Some(title) = self.title.take() else {
+            return;
+        };
+        let words = |t: &str| clean(t).split_whitespace().collect::<Vec<_>>().join(" ");
+        let blocks = &mut self.out.blocks;
+        let heading = blocks
+            .iter()
+            .position(|b| matches!(b, Block::Paragraph(Kind::Title, _)));
+        if let Some(at) = heading {
+            let same = matches!(&blocks[at], Block::Paragraph(_, runs)
+                if runs.iter().all(|r| r.link.is_none() && r.math.is_none())
+                    && words(&runs.iter().map(|r| r.text.as_str()).collect::<String>())
+                        == words(&title));
+            if same {
+                blocks.remove(at);
+            }
+        }
+        let run = Run {
+            text: title,
+            ..Run::default()
+        };
+        blocks.insert(0, Block::Paragraph(Kind::Title, vec![run]));
+    }
+}
+
 /// Notes the link definitions that no link uses, which show nothing. `spans`
 /// are those of the parser, `used` the starts of those a link took, and `shown`
 /// is the text that is code, HTML or part of the draft.
@@ -550,7 +668,7 @@ fn after_metadata(text: &str) -> Option<&str> {
     None
 }
 
-pub(crate) fn read(bytes: &[u8]) -> Result<Docx, OfficeError> {
+pub(crate) fn read(bytes: &[u8], profile: &Profile) -> Result<Docx, OfficeError> {
     if bytes.len() > tegas_core::MAX_BYTES {
         return Err(OfficeError::new("The file is too large"));
     }
@@ -566,16 +684,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Docx, OfficeError> {
         Some(body) => {
             // Without the two fences.
             let lines: Vec<&str> = text[..text.len() - body.len()].lines().collect();
-            let lines = &lines[1..lines.len() - 1];
-            let first = lines.iter().find(|line| !line.trim().is_empty());
-            let first: String = first.map_or("", |l| l.trim()).chars().take(80).collect();
-            read.odd(&format!(
-                "the metadata at the top ({} lines, the first is `{first}`)",
-                lines.len()
-            ));
-            for line in lines.iter().filter(|line| !line.trim().is_empty()) {
-                read.odd(&format!("a line of the metadata: {}", line.trim()));
-            }
+            read.metadata(&lines[1..lines.len() - 1], profile);
             body
         }
         None => text,
@@ -671,5 +780,6 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Docx, OfficeError> {
         .collect();
     let spans = definitions.iter().map(|d| d.1.span.clone()).collect();
     unused_definitions(&mut read, text, spans, &used, shown);
+    read.put_title();
     Ok(read.out)
 }
