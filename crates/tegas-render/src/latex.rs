@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use sha2::{Digest, Sha256};
-use tegas_core::ast::RowKind;
+use tegas_core::ast::{RowKind, Signers};
 use tegas_core::math::{self, Accent, Node as Math, Space, Style};
 use tegas_core::profile::contents_depth;
 use tegas_core::Report;
@@ -652,6 +652,82 @@ fn table(columns: &[Head], rows: &[Line], out: &mut String) -> Result<(), Render
     Ok(())
 }
 
+/// The width of the text of one signer, two beside each other, in points.
+const SIGNER_WIDTH: f64 = TEXT_WIDTH / 2.0 - 13.0;
+
+/// The most characters of one signer, so that no block is taller than a page.
+const SIGNER_CHARS: usize = 800;
+
+/// Whether each value that must stay whole fits the block of its signer, and each
+/// block fits a page.
+fn fits_beside(columns: &[Head], rows: &[Line], signers: &Signers) -> bool {
+    let whole = |nodes: &[Node]| {
+        let mut pieces = Pieces::default();
+        pieces.nodes(nodes, false, false);
+        pieces.whole
+    };
+    let shown = signers
+        .head
+        .iter()
+        .chain(signers.lines.iter().map(|l| &l.0));
+    let mut shown = shown.filter(|&&i| i < columns.len());
+    let short = |row: &Line| {
+        let mut text = String::new();
+        row.cells.iter().for_each(|c| inline(c, &mut text));
+        text.chars().count() <= SIGNER_CHARS
+    };
+    shown.all(|&i| rows.iter().all(|r| whole(&r.cells[i]) <= SIGNER_WIDTH))
+        && rows.iter().all(short)
+}
+
+/// A block for each signer, two beside each other.
+fn signature_blocks(columns: &[Head], rows: &[Line], signers: &Signers, out: &mut String) {
+    let cells = |pair: &[Line], one: &dyn Fn(&Line) -> String, out: &mut String| {
+        let shown: Vec<String> = pair.iter().map(one).collect();
+        let _ = writeln!(out, "{} \\\\", shown.join(" & "));
+    };
+    for pair in rows.chunks(2) {
+        let _ = writeln!(
+            out,
+            "\\noindent\\begin{{tabular}}{{|*{{{}}}{{p{{{SIGNER_WIDTH}pt}}|}}}}\n\\hline",
+            pair.len()
+        );
+        let head = |row: &Line| {
+            let lines = signers.head.iter().map(|&i| &row.cells[i]);
+            let lines = lines.filter(|c| !c.is_empty()).map(|cell| {
+                let mut text = String::new();
+                inline(&narrowed(cell, SIGNER_WIDTH), &mut text);
+                text
+            });
+            let lines: Vec<String> = lines.collect();
+            format!(r"{{\centering {}\par}}", lines.join(r"\par "))
+        };
+        cells(pair, &head, out);
+        out.push_str("\\hline\n");
+        for (at, &(i, pen)) in signers.lines.iter().enumerate() {
+            let line = |row: &Line| {
+                let mut name = vec![Node::Text(format!("{}: ", columns[i].name))];
+                name.extend(row.cells[i].iter().cloned());
+                let mut text = String::from(r"{\raggedright ");
+                inline(&narrowed(&name, SIGNER_WIDTH), &mut text);
+                // A strut, so that there is room to write.
+                if pen {
+                    text.push_str(r"\rule[-25mm]{0pt}{25mm}");
+                } else if row.cells[i].is_empty() {
+                    text.push_str(r"\rule[-4mm]{0pt}{8mm}");
+                }
+                text.push_str(r"\par}");
+                text
+            };
+            cells(pair, &line, out);
+            if pen || signers.lines.get(at + 1).is_none_or(|next| next.1) {
+                out.push_str("\\hline\n");
+            }
+        }
+        out.push_str("\\end{tabular}\n\n\\medskip\n");
+    }
+}
+
 fn blocks(
     source: &[Block],
     contents: Option<&model::Contents>,
@@ -779,7 +855,16 @@ fn blocks(
                     out.files.push((name, bytes.to_vec()));
                 }
             }
-            Block::Table { columns, rows } => table(columns, rows, &mut out.tex)?,
+            Block::Table {
+                columns,
+                rows,
+                signers,
+            } => match signers {
+                Some(s) if fits_beside(columns, rows, s) => {
+                    signature_blocks(columns, rows, s, &mut out.tex)
+                }
+                _ => table(columns, rows, &mut out.tex)?,
+            },
             Block::Note(inner) => {
                 // LaTeX counts a `quote` as a list level. Give the level back,
                 // so that lists in a note nest as deep as elsewhere.

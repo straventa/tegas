@@ -659,7 +659,17 @@ A column without a type holds **rich text**: any inline content. Its cells may b
   | Party {text #organisation} | Name {text optional #name} | Signature {handwritten #signature} | Date {handwritten #date} |
   ```
 
-  Each output leaves room to write and adds no word, sign or line of text. In a PDF the cell is at least 40 mm wide and 25 mm high, with a 0.5 pt line in the `muted` colour on all four sides, and smaller text does not make it smaller. HTML and Word draw the same box, LaTeX leaves 25 mm, and Markdown and Excel have an empty cell. A cell of a total row has no box. A place to write by hand is not a signature.
+  Each output leaves room to write and adds no word, sign or line of text, other than the names of columns in signature blocks. In a PDF the cell is at least 40 mm wide and 25 mm high, with a 0.5 pt line in the `muted` colour on all four sides, and smaller text does not make it smaller. HTML and Word draw the same box, LaTeX leaves 25 mm, and Markdown and Excel have an empty cell. A cell of a total row has no box. A place to write by hand is not a signature.
+
+  **Signature blocks.** A table without total rows that has a `handwritten` column with the key `signature` is shown as one block for each row, two beside each other, in the order of the rows:
+
+  - The text above a block is the `role` and then the `organisation`, each if there is such a column and its cell is not blank. Without both columns, it is the first column that is not `handwritten`.
+  - Below it, each other column is a line, `Name: value`, in the order of the columns. A line whose value is blank is at least 8 mm high in a PDF.
+  - A `handwritten` column is a box at least 25 mm high, with its name inside. The key `date` is a line like any other, for a day by hand.
+  - The table layout of the theme gives the look: `rows` has a line below the head, `grid` is a form with lines on all sides, `open` has a line to sign on in place of a box, and `stripes` has a head in the `accent` colour.
+  - In a PDF, two blocks beside each other stay on one page. If they do not fit half of the page, they are below each other, and if they do not fit the page, the table is a table like any other.
+
+  PDF, HTML, Word and LaTeX show the blocks. LaTeX has one look for every theme, a form with lines on all sides, and shows a signer with more than 800 characters in a table. Word shows a table when the name of a column has a `|`. Markdown and Excel keep the table.
 
 - `list`: the cell holds one or more values, called items.
   - A comma that is followed by a space or by the end of the cell ends an item. A comma inside inline code or after a backslash never does.

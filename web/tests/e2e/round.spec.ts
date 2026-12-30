@@ -198,8 +198,8 @@ test("a box to fill with a pen is nowhere shown as a digital signature", async (
   await expect(page.getByText("0 of 1 signed")).toBeVisible();
   await page.getByRole("button", { name: "Read as text" }).click();
   const boxes = page.getByRole("region", { name: "Text view" }).locator("td.pen");
-  await expect(boxes).toHaveCount(4);
-  expect(await boxes.evaluateAll((cells) => cells.map((c) => c.outerHTML))).toEqual(Array(4).fill('<td class="pen"></td>'));
+  // A box holds only the name of its column.
+  await expect(boxes).toHaveText(["Signature:", "Signature:"]);
   await context.close();
 });
 

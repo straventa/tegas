@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use roxmltree::Node;
 
+use crate::docx::SIGNERS;
 use crate::embed::hash;
 use crate::ink::{self, Rgb};
 use crate::limits::{self, note, MAX_GRID, MAX_IMAGE_BYTES, MAX_TEXT_BYTES};
@@ -589,6 +590,100 @@ impl Paragraph {
         self.link_bytes += run.link.as_ref().map_or(0, |l| l.len());
         self.runs.push(run);
     }
+}
+
+/// The table that signature blocks came from: a row for each signer. `names` are
+/// its column names, first the `head` ones above a block and then those of its
+/// lines. Nothing when the blocks do not have the exact shape that the export
+/// gives them, so that no change of a person is lost.
+fn signers_table(rows: &[Vec<Cell>], names: &str, head: usize) -> Option<Vec<Vec<Cell>>> {
+    let blank = |cell: &Cell| cell.runs.iter().all(|r| r.text.trim().is_empty());
+    let names: Vec<&str> = names.split(" | ").collect();
+    let labels = names.get(head..).filter(|l| !l.is_empty())?;
+    let across = rows.first()?.len();
+    let regular = rows.iter().all(|r| {
+        // With three columns, the middle one is the space between two signers.
+        r.len() == across && !r.iter().any(|c| c.merged) && (across == 2 || blank(&r[1]))
+    });
+    // A blank row stands between two blocks.
+    let tall = labels.len() + 2;
+    if !(2..=3).contains(&across) || !regular || !(rows.len() + 1).is_multiple_of(tall) {
+        return None;
+    }
+    let named = |name: &&str| Cell {
+        runs: vec![Run {
+            text: (*name).into(),
+            ..Run::default()
+        }],
+        ..Cell::default()
+    };
+    let mut table = vec![names.iter().map(named).collect()];
+    for (at, block) in rows.chunks(tall).enumerate() {
+        let (block, space) = block.split_at(tall - 1);
+        if !space.iter().flatten().all(blank) {
+            return None;
+        }
+        for side in [0, across - 1] {
+            let last = (at + 1) * tall > rows.len();
+            if side > 0 && last && block.iter().all(|row| blank(&row[side])) {
+                continue;
+            }
+            let mut signer = head_lines(&block[0][side], head)?;
+            for (row, name) in block[1..].iter().zip(labels) {
+                signer.push(without_label(&row[side], name)?);
+            }
+            table.push(signer);
+        }
+    }
+    Some(table)
+}
+
+/// The lines of the text above a signature block, one cell for each.
+fn head_lines(cell: &Cell, count: usize) -> Option<Vec<Cell>> {
+    let mut lines = vec![Cell::default()];
+    for run in &cell.runs {
+        for (i, part) in run.text.split('\n').enumerate() {
+            if i > 0 {
+                lines.push(Cell::default());
+            }
+            if !part.is_empty() {
+                let text = part.into();
+                lines.last_mut()?.runs.push(Run {
+                    text,
+                    ..run.clone()
+                });
+            }
+        }
+    }
+    if count == 0 && cell.runs.is_empty() {
+        lines.clear();
+    }
+    (lines.len() == count).then_some(lines)
+}
+
+/// The value of a line of a signature block, after `Name:`.
+fn without_label(cell: &Cell, name: &str) -> Option<Cell> {
+    let mut label: Vec<char> = format!("{name}:").chars().collect();
+    let mut value = Cell::default();
+    for run in &cell.runs {
+        let same = run.text.chars().zip(&label).take_while(|(a, b)| a == *b);
+        let same = same.count();
+        let mut text: String = run.text.chars().skip(same).collect();
+        label.drain(..same);
+        if !label.is_empty() && !text.is_empty() {
+            return None;
+        }
+        if value.runs.is_empty() {
+            text = text.trim_start().into();
+        }
+        if !text.is_empty() {
+            value.runs.push(Run {
+                text,
+                ..run.clone()
+            });
+        }
+    }
+    label.is_empty().then_some(value)
 }
 
 /// The row and cell of a table that has one cell and no table inside it.
@@ -1279,6 +1374,18 @@ impl Reader<'_> {
             rows.push(cells);
         }
         self.outer = Props::default();
+        let names = properties
+            .and_then(|p| child(p, "tblDescription"))
+            .and_then(|d| attr(d, "val"));
+        let head = caption
+            .and_then(|c| c.strip_prefix(SIGNERS))
+            .and_then(|n| n.parse().ok());
+        if let (Some(head), Some(names)) = (head, names) {
+            if let Some(table) = signers_table(&rows, names, head) {
+                rows = table;
+                header = true;
+            }
+        }
         let width = rows.iter().map(Vec::len).max().unwrap_or(0).min(200);
         self.grid = self.grid.saturating_add(rows.len().saturating_mul(width));
         if self.grid > MAX_GRID {

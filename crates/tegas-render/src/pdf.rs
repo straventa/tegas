@@ -83,7 +83,7 @@ fn list(items: impl IntoIterator<Item = Value>) -> Value {
     Value::Array(items.into_iter().collect::<Array>())
 }
 
-fn dict<const N: usize>(members: [(&str, Value); N]) -> Value {
+fn dict<'a>(members: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
     Value::Dict(
         members
             .into_iter()
@@ -329,7 +329,7 @@ impl Size {
                 Block::Code { text, .. } => self.text(text),
                 Block::Math(math) => self.formula(math),
                 Block::Image { alt, .. } => self.text(alt),
-                Block::Table { columns, rows } => {
+                Block::Table { columns, rows, .. } => {
                     for column in columns {
                         self.text(&column.name);
                     }
@@ -469,7 +469,11 @@ fn blocks(source: &[Block], attachments: &Attachments, depth: i64) -> Result<Val
                     ("data", Value::Bytes(Bytes::new(bytes.to_vec()))),
                 ])
             }
-            Block::Table { columns, rows } => {
+            Block::Table {
+                columns,
+                rows,
+                signers,
+            } => {
                 let head = columns.iter().map(|c| {
                     let name = text(breakable(&c.name, 24));
                     if c.pen {
@@ -494,12 +498,22 @@ fn blocks(source: &[Block], attachments: &Attachments, depth: i64) -> Result<Val
                         ("cells", list(row.cells.iter().map(|c| inline(c, 32, None)))),
                     ])
                 });
-                dict([
+                let table = [
                     ("k", text("table")),
                     ("head", list(head)),
                     ("right", list(columns.iter().map(|c| Value::Bool(c.right)))),
                     ("rows", list(lines)),
-                ])
+                ];
+                let number = |i: usize| Value::Int(i as i64);
+                let signers = signers.iter().map(|s| {
+                    let lines = s
+                        .lines
+                        .iter()
+                        .map(|&(i, pen)| dict([("i", number(i)), ("pen", Value::Bool(pen))]));
+                    let head = list(s.head.iter().map(|&i| number(i)));
+                    ("signers", dict([("head", head), ("lines", list(lines))]))
+                });
+                dict(table.into_iter().chain(signers))
             }
         });
     }

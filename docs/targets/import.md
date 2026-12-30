@@ -41,6 +41,12 @@ Every other line is listed. So are lists, maps, block texts, empty values and ke
 
 A line that only opens or closes a `:::` block is left out, unless it is in code. `[text]{.class}` keeps only the text, and so does a heading with `{#id .class}` at its end. Each word between the braces must be `.name`, `#name` or `name=value`; other braces stay. A `{=html}` block is HTML, so it is left out and quoted. One note counts the marks.
 
+A block at the left edge that is marked `note`, `tip`, `important`, `warning` or `caution` becomes a note, also as `callout-note` of Quarto. The draft does not keep the kind, so each kind other than `note` is listed.
+
+### Chapters
+
+A draft has one title. A second `#` heading, or a first one that differs from the title in the metadata, is a chapter: it becomes `##`, and the headings after it move one level down.
+
 ### Pictures and tables
 
 `../` at the start of a picture path is removed, because an attached file may not be outside the folder of the document. A second address that would give the same path is left out and listed. A table with two columns and an empty header row gets the column names `Field` and `Value`.

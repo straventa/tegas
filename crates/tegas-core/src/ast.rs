@@ -174,6 +174,46 @@ pub struct Row {
     pub span: Span,
 }
 
+/// How a table of signers is shown: each signer has a block, with these columns
+/// from the top.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signers {
+    /// The columns above the block, by number.
+    pub head: Vec<usize>,
+    /// The other columns by number, and whether each is a box for a pen.
+    pub lines: Vec<(usize, bool)>,
+}
+
+impl Table {
+    /// Set when the table has a place to sign: a `handwritten` column with the
+    /// key `signature`. A day by hand needs only a line.
+    pub fn signers(&self) -> Option<Signers> {
+        let signed = |c: &Column| c.is_handwritten() && c.key == "signature";
+        let people = !self.rows.is_empty() && self.rows.iter().all(|r| r.kind == RowKind::Data);
+        if !people || !self.columns.iter().any(signed) {
+            return None;
+        }
+        let find = |key: &str| {
+            self.columns
+                .iter()
+                .position(|c| c.key == key && !c.is_handwritten())
+        };
+        let mut head: Vec<usize> = ["role", "organisation"]
+            .into_iter()
+            .filter_map(find)
+            .collect();
+        if head.is_empty() {
+            head.extend(self.columns.iter().position(|c| !c.is_handwritten()));
+        }
+        let lines = self.columns.iter().enumerate();
+        let lines = lines
+            .filter(|(i, _)| !head.contains(i))
+            .map(|(i, c)| (i, c.is_handwritten() && c.key != "date"))
+            .collect();
+        Some(Signers { head, lines })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub span: Span,

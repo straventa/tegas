@@ -768,11 +768,56 @@ fn pandoc_marks_are_left_out_and_counted() {
     ] {
         assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
     }
-    said(
-        &import,
-        "10 Pandoc marks were left out. Their text was kept",
-    );
+    said(&import, "8 Pandoc marks were left out. Their text was kept");
     said(&import, "HTML: <b>seven</b>");
+}
+
+#[test]
+fn a_note_block_of_pandoc_or_quarto_becomes_a_note() {
+    let import = draft(
+        "## A\n\n- a\n\n::: {.note}\nOne\nline.\n\n- b\n::::: {.tip}\nIn.\n:::::\n:::\n\nBetween.\n\n::: warning\nTwo.\n:::\n::: {.callout-tip title=\"x\"}\nThree.\n:::\nAfter.\n",
+    );
+    for wanted in [
+        "- a\n\n> One line.\n>\n> - b\n>\n> In.\n\nBetween.\n",
+        "\n\n> Two.\n",
+        "> Three.\n\nAfter.\n",
+    ] {
+        assert!(import.tegas.contains(wanted), "{wanted}\n{}", import.tegas);
+    }
+    said(&import, "the kind of a note: warning");
+    said(&import, "the kind of a note: tip");
+    said(&import, "2 Pandoc marks were left out. Their text was kept");
+}
+
+#[test]
+fn a_note_block_that_is_open_or_in_a_list_makes_no_note() {
+    for text in [
+        "::: {.note}\nOne.\n\nTwo.\n",
+        "1. a\n\n   ::: {.note}\n   One.\n   :::\n\n2. b\n",
+        "```\n::: {.note}\nOne.\n:::\n```\n",
+    ] {
+        let import = draft(&format!("## A\n\n{text}"));
+        assert!(!import.tegas.contains("> "), "{text}\n{}", import.tegas);
+        assert!(import.tegas.contains("One."), "{}", import.tegas);
+    }
+}
+
+#[test]
+fn chapters_keep_their_sections_below_them() {
+    let body = "# One\n\n## A\n\n### B\n\n# Two\n\n## C\n";
+    let wanted = "## One\n\n### A\n\n#### B\n\n## Two\n\n### C\n";
+    for top in ["# Book\n\n", "---\ntitle: Book\n---\n\n"] {
+        let import = draft(&format!("{top}{body}"));
+        assert!(import.tegas.contains("title: Book\n"), "{}", import.tegas);
+        assert!(import.tegas.ends_with(wanted), "{}", import.tegas);
+    }
+    // One `#` heading is the title, and nothing moves.
+    let import = draft("# Book\n\n## A\n\n### B\n");
+    assert!(
+        import.tegas.ends_with("## A\n\n### B\n"),
+        "{}",
+        import.tegas
+    );
 }
 
 #[test]

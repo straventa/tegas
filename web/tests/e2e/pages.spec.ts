@@ -409,7 +409,7 @@ test("a document with contents, a note and a column to fill with a pen", async (
   const preview = page.getByRole("region", { name: "Preview" });
   await expect(preview.locator('a[href^="#"]').filter({ hasText: "Decision" })).toBeVisible();
   await expect(preview.locator(".note")).toHaveText("Only an admin sees this tab.");
-  await expect(preview.locator("td.pen")).toHaveText("");
+  await expect(preview.locator("td.pen")).toHaveText("Signature:");
 
   await page.getByRole("tab", { name: "Export" }).click();
   const saved = async (format: string) => {

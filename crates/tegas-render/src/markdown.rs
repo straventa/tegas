@@ -197,7 +197,7 @@ fn block(block: &Block) -> String {
             address(path, true, &mut out);
             out.push(')');
         }
-        Block::Table { columns, rows } => table(columns, rows, &mut out),
+        Block::Table { columns, rows, .. } => table(columns, rows, &mut out),
         Block::Note(blocks) => {
             let parts: Vec<String> = blocks.iter().map(self::block).collect();
             for (n, line) in parts.join("\n\n").split('\n').enumerate() {

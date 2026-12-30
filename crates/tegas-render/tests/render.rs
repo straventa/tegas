@@ -105,8 +105,21 @@ impl Expected<'_> {
                 BlockKind::Note(blocks) => self.blocks(blocks, data),
                 BlockKind::Code { text, .. } => self.text(text),
                 BlockKind::Table(table) => {
-                    for column in &table.columns {
-                        self.text(&column.name);
+                    match table.signers() {
+                        // Each signer has the name of each line, and the text
+                        // above a block has none.
+                        Some(signers) => {
+                            for _ in &table.rows {
+                                for (i, _) in &signers.lines {
+                                    self.text(&format!("{}:", table.columns[*i].name));
+                                }
+                            }
+                        }
+                        None => {
+                            for column in &table.columns {
+                                self.text(&column.name);
+                            }
+                        }
                     }
                     for row in &table.rows {
                         for (cell, column) in row.cells.iter().zip(&table.columns) {

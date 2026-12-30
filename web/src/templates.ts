@@ -4,9 +4,9 @@ import type { Lang } from "./i18n.ts";
 
 /** By file name without the language of the document: English, Indonesian. */
 const titles: Record<string, [string, string]> = {
-  "uat-payment-page": ["User acceptance test: payment page", "Uji terima pengguna: halaman pembayaran"],
-  "uat-absensi": ["User acceptance test: attendance", "Uji terima pengguna: absensi"],
-  "uat-warehouse": ["User acceptance test: warehouse", "Uji terima pengguna: gudang"],
+  "uat-payment-page": ["User acceptance test: payment page", "Uji penerimaan pengguna: halaman pembayaran"],
+  "uat-absensi": ["User acceptance test: attendance", "Uji penerimaan pengguna: absensi"],
+  "uat-warehouse": ["User acceptance test: warehouse", "Uji penerimaan pengguna: gudang"],
   "deliverable-website": ["Deliverable handover: website", "Serah terima hasil kerja: situs web"],
   "deliverable-pelatihan": ["Deliverable handover: training", "Serah terima hasil kerja: pelatihan"],
   "deliverable-data-migration": ["Deliverable handover: data migration", "Serah terima hasil kerja: migrasi data"],
