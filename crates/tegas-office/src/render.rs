@@ -1,7 +1,7 @@
 //! A checked document with its theme, and the text that both targets show.
 
 use tegas_core::ast::{self, Block, BlockKind, Cell, CellContent, Column, Document};
-use tegas_core::profile::{contents_depth, field_label, Profile};
+use tegas_core::profile::{contents_depth, field_label, wants_page_code, Profile};
 use tegas_core::value::TypeName;
 use tegas_theme::Theme;
 
@@ -123,6 +123,9 @@ impl Loaded<'_> {
                 field.key.as_str(),
                 "format" | "profile" | "title" | "lang" | "theme"
             ) || (field.key == "contents" && self.contents().is_some())
+                // Only a PDF prints the page code (TARGETS).
+                || (field.key == "page-code"
+                    && wants_page_code(&self.document, self.profile.as_ref()))
             {
                 continue;
             }

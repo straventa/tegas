@@ -8,5 +8,15 @@
   "nonce": "zEhmkIX_yWFDqUpfC5cdf2y2fbVGBjj0wWblFci715E",
   "signature": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
   "token": "aa.bb.cc",
-  "stamped-hash": "183a114a15c78487f570416379e86796db42bc495e1c583ec8177806c851011d"
+  "stamped-hash": "183a114a15c78487f570416379e86796db42bc495e1c583ec8177806c851011d",
+  "page-code-source": "---\nformat: 1\nprofile: blank@1.0\ntitle: Gate check\npage-code: yes\n---\n\n![Gate](gate.png)\n",
+  "page-code-profile": "made-up profile bytes",
+  "page-code-theme-id": "default@1.0",
+  "page-code-theme": "made-up theme bytes",
+  "page-code-file-name": "gate.png",
+  "page-code-file": "made-up picture bytes",
+  "page-code-input": "000000000000001274656761732d706167652d636f64652d763100000000000000200a0aadfec5628de12819b23e758999115fb0555ba638527a35344265cd96eaac0000000000000009626c616e6b40312e30000000000000002073d611175ce9623e411b6678d272877cc39a513902c8f42dd9b6bdd100cbc916000000000000000b64656661756c7440312e30000000000000002073eaa01f7937bb7061ebc57a2589e001c00ccfa2d56a280d1a61b22adaa238eb0000000000000008676174652e706e67000000000000002005bf52b4fc6b5200d56ec10870e426219627ba43d90c59e556deaca89c665fc5",
+  "page-code-hash": "4d94c646ecce4f9d7cb6561f2914f3b7fab61ec2571fd8bea9d281d424a3af58",
+  "page-code-printed": "9PAC-CHQC-SS7S-TZ5P",
+  "page-code-payload": "TEGAS1 2/5 9PACCHQCSS7STZ5PARFJJ57KPZXBC7P2AWFXHFN9TA0X8953NXC0"
 }

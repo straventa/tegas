@@ -216,6 +216,39 @@ fn parts() {
         stamped_hash(&signature, text("token")).to_vec(),
         bytes("stamped-hash")
     );
+
+    let source = text("page-code-source").as_bytes();
+    let report = tegas_core::check(
+        source,
+        &tegas_core::Options {
+            profiles: &tegas_core::builtin_profile,
+            attachments: &[text("page-code-file-name").to_string()],
+            baseline: None,
+        },
+    );
+    let files = [(
+        text("page-code-file-name").to_string(),
+        text("page-code-file").as_bytes().to_vec(),
+    )]
+    .into();
+    let hash = tegas_core::page_code::page_code(
+        source,
+        &report,
+        &|_| Some(text("page-code-profile").as_bytes().to_vec()),
+        text("page-code-theme-id"),
+        text("page-code-theme").as_bytes(),
+        &files,
+    )
+    .unwrap();
+    assert_eq!(hash.to_vec(), bytes("page-code-hash"));
+    assert_eq!(
+        tegas_core::page_code::printed(&hash),
+        text("page-code-printed")
+    );
+    assert_eq!(
+        tegas_core::page_code::payload(&hash, 2, 5),
+        text("page-code-payload")
+    );
 }
 
 /// Every code in the spec is one of the crate, with the same words.

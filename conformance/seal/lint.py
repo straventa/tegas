@@ -189,6 +189,17 @@ def main():
     check(framed == parts["nonce-input"], "parts: nonce-input")
     stamped = sha(frame("tegas-timestamp-v1-preview", signature, token)).hex()
     check(stamped == parts["stamped-hash"], "parts: stamped-hash")
+    text = {k[len("page-code-"):]: v.encode() for k, v in parts.items() if k.startswith("page-code-")}
+    framed = frame("tegas-page-code-v1", sha(text["source"]), b"blank@1.0", sha(text["profile"]),
+                   text["theme-id"], sha(text["theme"]), text["file-name"], sha(text["file"]))
+    check(framed.hex() == parts["page-code-input"], "parts: page-code-input")
+    hashed = sha(framed)
+    check(hashed.hex() == parts["page-code-hash"], "parts: page-code-hash")
+    bits = bin(int.from_bytes(hashed, "big"))[2:].zfill(256) + "0000"
+    letters = "".join("0123456789ABCDEFGHJKMNPQRSTVWXYZ"[int(bits[i:i + 5], 2)] for i in range(0, 260, 5))
+    printed = "-".join(letters[i:i + 4] for i in range(0, 16, 4))
+    check(printed == parts["page-code-printed"], "parts: page-code-printed")
+    check(f"TEGAS1 2/5 {letters}" == parts["page-code-payload"], "parts: page-code-payload")
 
     rows = json.loads((HERE / "lists.json").read_text())
     used = {r["code"] for r in rows if r["code"]}

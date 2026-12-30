@@ -2580,6 +2580,38 @@ fn lists() -> String {
 }
 
 /// Small inputs and outputs for the byte rules.
+/// The page code of a made-up document (SPEC 4).
+fn page_code_parts() -> String {
+    let source = "---\nformat: 1\nprofile: blank@1.0\ntitle: Gate check\npage-code: yes\n---\n\n![Gate](gate.png)\n";
+    let (profile, theme_id, theme) = (
+        "made-up profile bytes",
+        "default@1.0",
+        "made-up theme bytes",
+    );
+    let (name, file) = ("gate.png", "made-up picture bytes");
+    let framed = frame(
+        "tegas-page-code-v1",
+        &[
+            &sha(source.as_bytes()),
+            b"blank@1.0",
+            &sha(profile.as_bytes()),
+            theme_id.as_bytes(),
+            &sha(theme.as_bytes()),
+            name.as_bytes(),
+            &sha(file.as_bytes()),
+        ],
+    );
+    let hash = sha(&framed);
+    format!(
+        "  \"page-code-source\": \"{}\",\n  \"page-code-profile\": \"{profile}\",\n  \"page-code-theme-id\": \"{theme_id}\",\n  \"page-code-theme\": \"{theme}\",\n  \"page-code-file-name\": \"{name}\",\n  \"page-code-file\": \"{file}\",\n  \"page-code-input\": \"{}\",\n  \"page-code-hash\": \"{}\",\n  \"page-code-printed\": \"{}\",\n  \"page-code-payload\": \"{}\"",
+        escape(source).replace('\n', "\\n"),
+        hex(&framed),
+        hex(&hash),
+        tegas_core::page_code::printed(&hash),
+        tegas_core::page_code::payload(&hash, 2, 5)
+    )
+}
+
 fn parts() -> String {
     let record = record_json(&hex(&sha(b"statement")), "signer", None);
     let key: Vec<u8> = (0..32).collect();
@@ -2592,7 +2624,7 @@ fn parts() -> String {
         &[&signature, token.as_bytes()],
     ));
     format!(
-        "{{\n  \"record\": \"{}\",\n  \"payload-type\": \"{TYPE}\",\n  \"pae\": \"{}\",\n  \"public-key\": \"{}\",\n  \"salt\": \"{}\",\n  \"nonce-input\": \"{}\",\n  \"nonce\": \"{}\",\n  \"signature\": \"{}\",\n  \"token\": \"{token}\",\n  \"stamped-hash\": \"{}\"\n}}\n",
+        "{{\n  \"record\": \"{}\",\n  \"payload-type\": \"{TYPE}\",\n  \"pae\": \"{}\",\n  \"public-key\": \"{}\",\n  \"salt\": \"{}\",\n  \"nonce-input\": \"{}\",\n  \"nonce\": \"{}\",\n  \"signature\": \"{}\",\n  \"token\": \"{token}\",\n  \"stamped-hash\": \"{}\",\n{}\n}}\n",
         escape(&record),
         escape(&pae),
         hex(&key),
@@ -2600,7 +2632,8 @@ fn parts() -> String {
         hex(&frame("tegas-login-v1-preview", &[&key, &salt, record.as_bytes()])),
         nonce(&key, &salt, &record),
         hex(&signature),
-        hex(&stamped)
+        hex(&stamped),
+        page_code_parts()
     )
 }
 
