@@ -10,7 +10,7 @@
 
 use hayro::hayro_syntax::content::ops::TypedInstruction as Op;
 use hayro::hayro_syntax::content::TypedIter;
-use hayro::hayro_syntax::object::{Array, Dict, FromBytes, Name, Number, Object, Stream};
+use hayro::hayro_syntax::object::{Array, Dict, FromBytes, MaybeRef, Name, Number, Object, Stream};
 use hayro::hayro_syntax::page::{Page, Resources};
 use hayro::hayro_syntax::Pdf;
 
@@ -57,8 +57,11 @@ pub fn plain_catalog(pdf: &Pdf) -> bool {
     let check = || {
         let xref = pdf.xref();
         let root = xref.get::<Dict<'_>>(xref.root_id())?;
-        let other = ["OCProperties", "NeedsRendering", "OpenAction", "AA"];
+        let other = ["OCProperties", "NeedsRendering", "AA"];
         if other.iter().any(|k| root.contains_key(k)) {
+            return None;
+        }
+        if root.contains_key("OpenAction") && !goes_to_a_place(&root) {
             return None;
         }
         if root.contains_key("Names") && root.get::<Dict<'_>>("Names")?.contains_key("JavaScript") {
@@ -74,6 +77,29 @@ pub fn plain_catalog(pdf: &Pdf) -> bool {
         Some(())
     };
     check().is_some()
+}
+
+/// Whether the `OpenAction` of a catalog only shows a place in the file: an
+/// explicit destination, or a `GoTo` action with nothing after it.
+fn goes_to_a_place(root: &Dict<'_>) -> bool {
+    if let Some(to) = root.get::<Array<'_>>("OpenAction") {
+        let mut items = to.raw_iter();
+        let page = matches!(
+            items.next(),
+            Some(MaybeRef::Ref(_) | MaybeRef::NotRef(Object::Number(_)))
+        );
+        let fit: [&[u8]; 8] = [
+            b"XYZ", b"Fit", b"FitH", b"FitV", b"FitR", b"FitB", b"FitBH", b"FitBV",
+        ];
+        return page
+            && matches!(
+                items.next(),
+                Some(MaybeRef::NotRef(Object::Name(n))) if fit.contains(&&*n)
+            );
+    }
+    root.get::<Dict<'_>>("OpenAction").is_some_and(|action| {
+        action.get::<Name<'_>>("S").is_some_and(|s| &*s == b"GoTo") && !action.contains_key("Next")
+    })
 }
 
 /// The `Resources` of a page, its own or of the nearest node above it.
@@ -123,8 +149,11 @@ enum Token<'a> {
     Number(f64),
     Name(Name<'a>),
     Text,
-    /// An array of strings and numbers, as `TJ` takes it.
-    List,
+    /// An array of strings and numbers, as `TJ` takes it; `true` when it holds
+    /// numbers only.
+    List(bool),
+    /// An inline property list that names no optional content.
+    Properties,
     Operator(&'a [u8]),
 }
 
@@ -210,19 +239,71 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The next token, `Ok(None)` at the end. Comments, dictionaries and all
-    /// else that is not named here are an error.
+    fn name(&mut self) -> Option<Name<'a>> {
+        let start = self.at;
+        self.at += 1;
+        self.run();
+        let name = Name::from_bytes(&self.data[start..self.at])?;
+        Some(name)
+    }
+
+    /// An inline dictionary that starts here: names, each with a plain value,
+    /// and nothing that speaks of optional content.
+    fn properties(&mut self, depth: usize) -> Option<()> {
+        self.at += 2;
+        loop {
+            self.space();
+            if self.data.get(self.at..)?.starts_with(b">>") {
+                self.at += 2;
+                return Some(());
+            }
+            if self.data.get(self.at) != Some(&b'/') || layer(&self.name()?) {
+                return None;
+            }
+            self.value(depth)?;
+        }
+    }
+
+    fn value(&mut self, depth: usize) -> Option<()> {
+        if depth > 4 {
+            return None;
+        }
+        self.space();
+        match *self.data.get(self.at)? {
+            b'/' => (!layer(&self.name()?)).then_some(()),
+            b'<' if self.data.get(self.at + 1) == Some(&b'<') => self.properties(depth + 1),
+            b'(' | b'<' => self.text(),
+            b'[' => {
+                self.at += 1;
+                loop {
+                    self.space();
+                    if self.data.get(self.at) == Some(&b']') {
+                        self.at += 1;
+                        return Some(());
+                    }
+                    self.value(depth + 1)?;
+                }
+            }
+            _ => {
+                let word = self.run();
+                let plain = matches!(word, b"true" | b"false" | b"null");
+                (plain || Self::number(word).is_some()).then_some(())
+            }
+        }
+    }
+
+    /// The next token, `Ok(None)` at the end. Comments and all else that is not
+    /// named here are an error.
     fn next(&mut self) -> Result<Option<Token<'a>>, ()> {
         self.space();
         let Some(&first) = self.data.get(self.at) else {
             return Ok(None);
         };
         let token = match first {
-            b'/' => {
-                let start = self.at;
-                self.at += 1;
-                self.run();
-                Token::Name(Name::from_bytes(&self.data[start..self.at]).ok_or(())?)
+            b'/' => Token::Name(self.name().ok_or(())?),
+            b'<' if self.data.get(self.at + 1) == Some(&b'<') => {
+                self.properties(0).ok_or(())?;
+                Token::Properties
             }
             b'(' | b'<' => {
                 self.text().ok_or(())?;
@@ -230,18 +311,22 @@ impl<'a> Reader<'a> {
             }
             b'[' => {
                 self.at += 1;
+                let mut numbers = true;
                 loop {
                     self.space();
                     match self.data.get(self.at).ok_or(())? {
                         b']' => break,
-                        b'(' | b'<' => self.text().ok_or(())?,
+                        b'(' | b'<' => {
+                            numbers = false;
+                            self.text().ok_or(())?;
+                        }
                         _ => {
                             Self::number(self.run()).ok_or(())?;
                         }
                     }
                 }
                 self.at += 1;
-                Token::List
+                Token::List(numbers)
             }
             b if regular(b) => {
                 let word = self.run();
@@ -255,6 +340,29 @@ impl<'a> Reader<'a> {
         };
         Ok(Some(token))
     }
+}
+
+/// The names by which optional content is spoken of.
+fn layer(name: &[u8]) -> bool {
+    matches!(name, b"OC" | b"OCG" | b"OCGs" | b"OCMD" | b"OCProperties")
+}
+
+/// Whether the property list of a marked content operator, inline or named in
+/// the resources, holds no optional content.
+fn no_layer(properties: &Token<'_>, resources: &Dict<'_>) -> bool {
+    let name = match properties {
+        Token::Properties => return true,
+        Token::Name(name) => name,
+        _ => return false,
+    };
+    resources
+        .get::<Dict<'_>>("Properties")
+        .and_then(|all| all.get::<Dict<'_>>(&**name))
+        .is_some_and(|set| {
+            let typed = !set.contains_key("Type")
+                || set.get::<Name<'_>>("Type").is_some_and(|t| !layer(&t));
+            typed && set.keys().all(|key| !layer(&key))
+        })
 }
 
 /// Whether a graphics state changes nothing of how a picture is painted.
@@ -286,6 +394,8 @@ fn read<'a>(data: &'a [u8], resources: &Dict<'_>) -> Option<(Name<'a>, M)> {
     };
     let (mut saved, mut operands) = (Vec::new(), Vec::new());
     let (mut inside, mut picture, mut left) = (false, None, OPERATORS);
+    // Marked content that is open.
+    let mut marked = 0usize;
     while let Some(token) = reader.next().ok()? {
         let Token::Operator(operator) = token else {
             if operands.len() == 32 {
@@ -331,6 +441,26 @@ fn read<'a>(data: &'a [u8], resources: &Dict<'_>) -> Option<(Name<'a>, M)> {
             }
             b"ET" => std::mem::replace(&mut inside, false) && count(0),
             b"Tc" | b"Tw" | b"Tz" | b"TL" | b"Ts" => count(1),
+            // How lines and colours are drawn, of which a picture has none.
+            b"i" | b"w" | b"J" | b"j" | b"M" => count(1),
+            b"ri" => matches!(operands.as_slice(), [Token::Name(_)]),
+            b"d" => matches!(operands.as_slice(), [Token::List(true), Token::Number(_)]),
+            // Marks for programs, which show and hide nothing.
+            b"BMC" | b"MP" => {
+                marked += usize::from(operator == b"BMC");
+                matches!(operands.as_slice(), [Token::Name(tag)] if !layer(tag))
+            }
+            b"BDC" | b"DP" => {
+                marked += usize::from(operator == b"BDC");
+                matches!(
+                    operands.as_slice(),
+                    [Token::Name(tag), set] if !layer(tag) && no_layer(set, resources)
+                )
+            }
+            b"EMC" => {
+                marked = marked.checked_sub(1)?;
+                count(0)
+            }
             b"Tr" => {
                 state.mode = *numbers.first()?;
                 count(1)
@@ -341,7 +471,7 @@ fn read<'a>(data: &'a [u8], resources: &Dict<'_>) -> Option<(Name<'a>, M)> {
             b"T*" => inside && count(0),
             b"Tj" | b"'" | b"TJ" | b"\"" => {
                 let shape = match operator {
-                    b"TJ" => matches!(operands.as_slice(), [Token::List]),
+                    b"TJ" => matches!(operands.as_slice(), [Token::List(_)]),
                     b"\"" => matches!(
                         operands.as_slice(),
                         [Token::Number(_), Token::Number(_), Token::Text]
@@ -371,7 +501,7 @@ fn read<'a>(data: &'a [u8], resources: &Dict<'_>) -> Option<(Name<'a>, M)> {
         }
         operands.clear();
     }
-    let done = operands.is_empty() && saved.is_empty() && !inside;
+    let done = operands.is_empty() && saved.is_empty() && !inside && marked == 0;
     picture.filter(|_| done)
 }
 

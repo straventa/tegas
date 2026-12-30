@@ -181,6 +181,25 @@ fn from_sealed(path: &Path, bytes: &[u8], global: &Global) -> Result<Original, S
     tegas_compare::from_sealed(&container, &verdict).map_err(|why| refused(path, why))
 }
 
+/// Runs `work` on a thread of its own and waits for `time`, no longer. A thread
+/// that is late is left running: the command ends then.
+fn within<T: Send + 'static>(
+    time: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, &'static str> {
+    let (send, done) = mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || {
+            let _ = send.send(work());
+        })
+        .map_err(|_| "cannot start the comparison")?;
+    done.recv_timeout(time).map_err(|why| match why {
+        RecvTimeoutError::Timeout => "took too long. Nothing was compared",
+        RecvTimeoutError::Disconnected => "cannot be read",
+    })
+}
+
 /// Compares every page of every scan file.
 fn scan(args: &Args, original: &Original) -> Result<Vec<Scanned>, String> {
     let limits = Limits::default();
@@ -189,23 +208,14 @@ fn scan(args: &Args, original: &Original) -> Result<Vec<Scanned>, String> {
         let shown = context::safe_path(path);
         let why = |e: Error| format!("{shown}: {}", tegas_compare::scan_words(&e));
         let pages = scan_pages(&bytes, &limits).map_err(why)?;
-        let (send, done) = mpsc::channel();
         let pdf = original.pdf.clone();
-        // It is left running when the time is up: the command ends then.
-        std::thread::Builder::new()
-            .stack_size(8 << 20)
-            .spawn(move || {
-                let _ = send.send(compare(&pdf, &bytes, &Options { limits, page }));
-            })
-            .map_err(|e| format!("cannot start the comparison: {e}"))?;
         let time = PER_PAGE * u32::try_from(pages.max(1)).unwrap_or(1);
-        match done.recv_timeout(time) {
-            Ok(report) => report.map(|r| r.pages).map_err(why),
-            Err(RecvTimeoutError::Timeout) => {
-                Err(format!("{shown}: took too long. Nothing was compared"))
-            }
-            Err(RecvTimeoutError::Disconnected) => Err(format!("{shown}: cannot be read")),
-        }
+        within(time, move || {
+            compare(&pdf, &bytes, &Options { limits, page })
+        })
+        .map_err(|late| format!("{shown}: {late}"))?
+        .map(|r| r.pages)
+        .map_err(why)
     };
     let mut files = Vec::new();
     for path in &args.scans {
@@ -364,5 +374,18 @@ impl Summary<'_> {
             out += "\nTo save the pictures that this answer covers, give --output DIR.\n";
         }
         out + "\n" + NOTE + "\n"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_comparison_that_takes_too_long_is_given_up() {
+        assert_eq!(within(Duration::from_secs(30), || 7), Ok(7));
+        let (_hold, never) = mpsc::channel::<()>();
+        let late = within(Duration::from_millis(50), move || never.recv().is_ok());
+        assert_eq!(late, Err("took too long. Nothing was compared"));
     }
 }

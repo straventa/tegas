@@ -212,6 +212,94 @@ fn ordinary_scans_are_read() {
     clean(&form.pdf(), "an empty form");
 }
 
+/// What macOS writes for a scan (Quartz PDFContext), and marks that show
+/// nothing.
+#[test]
+fn a_scan_written_by_macos_and_marked_content_are_read() {
+    let quartz = format!("q Q q /Perceptual ri q {W} 0 0 {H} 0 0 cm /P Do Q Q");
+    clean(&Scan::drawing(&quartz).pdf(), "Quartz");
+    let marks = "1 i 0.5 w 1 J 1 j 10 M [3 2] 0 d /Artifact BMC /Span << /MCID 0 /Lang (id) \
+                 /A [1 true null << /B /C >>] >> BDC BT 3 Tr /F 9 Tf (x) Tj ET EMC /P /Plain DP \
+                 /Tag MP EMC";
+    // `/Plain` is a property list of the resources.
+    clean(
+        &with_properties(&Scan::after(marks).pdf()),
+        "marked content",
+    );
+
+    let not = |content: &str| {
+        let scan = with_properties(&Scan::after(content).pdf());
+        assert_eq!(status(&scan), Status::NotPictures, "{content}");
+    };
+    not("/OC /Plain BDC EMC");
+    not("/OC BMC EMC");
+    not("/O#43 /Plain BDC EMC");
+    not("/Span /Layer BDC EMC");
+    not("/Span /Member BDC EMC");
+    not("/Span /Gone BDC EMC");
+    not("/Span << /OC /Plain >> BDC EMC");
+    not("/Span << /A << /Type /OCMD >> >> BDC EMC");
+    not("/Span << /A 1 0 R >> BDC EMC");
+    not("/Span BMC");
+    not("EMC");
+    not("1 2 w");
+    not("[(a)] 0 d");
+}
+
+/// Adds `Properties` to the resources of a page of [`Scan`].
+fn with_properties(pdf: &[u8]) -> Vec<u8> {
+    let mut document = lopdf::Document::load_mem(pdf).expect("a PDF");
+    let page = *document.get_pages().get(&1).expect("a page");
+    let entry = |value: &str| {
+        let mut d = lopdf::Dictionary::new();
+        d.set("Type", lopdf::Object::Name(value.into()));
+        lopdf::Object::Dictionary(d)
+    };
+    let mut all = lopdf::Dictionary::new();
+    all.set("Plain", entry("Something"));
+    all.set("Layer", entry("OCG"));
+    all.set("Member", entry("OCMD"));
+    let page = document.get_dictionary_mut(page).expect("a page");
+    let resources = page.get_mut(b"Resources").expect("resources");
+    resources
+        .as_dict_mut()
+        .expect("a dictionary")
+        .set("Properties", all);
+    let mut out = Vec::new();
+    document.save_to(&mut out).expect("in memory");
+    out
+}
+
+#[test]
+fn an_open_action_may_only_go_to_a_place() {
+    let with = |action: &str| {
+        status(
+            &Scan {
+                catalog: format!("/OpenAction {action}"),
+                ..Scan::default()
+            }
+            .pdf(),
+        )
+    };
+    for action in [
+        "[3 0 R /Fit]",
+        "[3 0 R /XYZ null null 0]",
+        "<< /S /GoTo /D [3 0 R /FitH 800] >>",
+    ] {
+        assert_eq!(with(action), Status::Compared, "{action}");
+    }
+    for action in [
+        "<< /S /JavaScript /JS (x) >>",
+        "<< /S /GoTo /D [3 0 R /Fit] /Next << /S /JavaScript /JS (x) >> >>",
+        "<< /S /Launch >>",
+        "[3 0 R /JavaScript]",
+        "99 0 R",
+        "(place)",
+    ] {
+        assert_eq!(with(action), Status::NotPictures, "{action}");
+    }
+}
+
 /// Group 4 fax data: white lines of `width` with a black square of 64 pixels.
 fn fax(height: u32) -> Vec<u8> {
     let mut bits = String::new();

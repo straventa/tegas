@@ -106,7 +106,7 @@ The code helps to find sheets that were mixed up or lost by mistake. It does not
 
 The exit code is 0 when all pages were compared and nothing was found, 1 when print differs or does not match, or a page is of another document, 3 when a person must look, and 2 when it could not run. A signed paper gives 3, because of the signature. `--json` prints the report for programs.
 
-A scan PDF is read only in a small, strict form: each page holds one picture, upright or turned by quarters, and at most invisible text from text recognition. A second picture, visible text, a drawing, a note, a layer, a form or a script makes it `not-pictures`. Many scanning apps write more than this. PNG or JPEG is the surest format.
+Accepted are scan PDFs whose every page is one picture, upright or turned by quarters, with at most invisible text written straight on the page, and with no visible text, drawing, note, layer, form or script; a PDF with a text layer kept as a form, or with several pictures, must be saved as PNG or JPEG, which is also the surest format.
 
 **The answer covers only the pictures shown in the report.** Another program may show a crafted PDF differently. Keep and use those pictures (`-o` saves them), not the scan PDF.
 
