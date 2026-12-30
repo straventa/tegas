@@ -1179,6 +1179,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "g2gen"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c5c1b042097b9fc05991db35ac14ce81de96911ac373fbfc800a3d87dcac148"
+dependencies = [
+ "g2poly",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "g2p"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a2fb2916a5196656eaeda350632a13fb562ff01f0c2aecdcee1fe45eceede0e"
+dependencies = [
+ "g2gen",
+ "g2poly",
+]
+
+[[package]]
+name = "g2poly"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a961754eeacdb04c44ab933048356f612bdcd729c9a35c942208b796ee518b1c"
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2021,6 +2049,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lru"
+version = "0.18.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5"
+dependencies = [
+ "hashbrown",
+]
+
+[[package]]
 name = "md-5"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2654,6 +2691,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "quick-error"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2900,6 +2943,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "rqrr"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d084c50c5cfa397a081850da329566c8667b0b6c4e81da16abff1fef27de93b"
+dependencies = [
+ "g2p",
+ "lru",
 ]
 
 [[package]]
@@ -3516,6 +3569,23 @@ dependencies = [
  "tegas-core",
  "tegas-theme",
  "unicode-normalization",
+]
+
+[[package]]
+name = "tegas-paper"
+version = "0.4.0"
+dependencies = [
+ "hayro",
+ "image",
+ "lopdf",
+ "png",
+ "qrcodegen",
+ "rqrr",
+ "sha2",
+ "tegas-core",
+ "tegas-render",
+ "tegas-theme",
+ "zune-jpeg",
 ]
 
 [[package]]

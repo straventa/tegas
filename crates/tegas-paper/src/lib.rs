@@ -1,0 +1,217 @@
+//! Compares a scan or photo of a printed page with the page of its PDF, and
+//! marks what differs. No files and no network.
+//!
+//! It compares pictures. It does not say that a paper or a signature is
+//! genuine: a page code and a QR are copied along with a page, and a person
+//! decides.
+
+mod fit;
+mod image;
+mod ink;
+mod input;
+mod local;
+mod page;
+mod regions;
+
+use std::fmt;
+
+use crate::image::Gray;
+pub use crate::page::Code;
+
+/// Pixels of one millimetre in the frame in which pages are compared (300 dpi).
+const MM: f64 = 300.0 / 25.4;
+
+/// Bounds on what is read. A scan comes from anyone.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// Bytes of the reference PDF and of the scan, each.
+    pub max_bytes: usize,
+    /// Pages of the reference PDF and of the scan, each.
+    pub max_pages: usize,
+    /// Pixels of one page.
+    pub max_pixels: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_bytes: 100 << 20,
+            max_pages: 100,
+            max_pixels: 50_000_000,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    pub limits: Limits,
+    /// The page number of a scanned page that has no page code, from 1. The
+    /// pages after it in the same scan count on from there.
+    pub page: Option<u32>,
+}
+
+/// Why nothing could be compared.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    /// A photo in the HEIC format.
+    Heic,
+    /// Neither PDF, PNG nor JPEG.
+    UnknownFormat,
+    /// Over one of the [`Limits`].
+    TooLarge(&'static str),
+    Unreadable(&'static str),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Heic => f.write_str(
+                "HEIC photos are not read; save the photo as JPEG or PNG and try again",
+            ),
+            Error::UnknownFormat => f.write_str("the scan is not a PDF, PNG or JPEG file"),
+            Error::TooLarge(what) => write!(f, "{what} is too large"),
+            Error::Unreadable(what) => write!(f, "{what} cannot be read"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// What a marked region says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// The print is not what the original says.
+    Different,
+    /// Ink that the original does not have.
+    Added,
+    /// Print under added ink or a stamp: not checked.
+    Covered,
+    /// Too faint, too blurred or outside the picture: not checked.
+    Unclear,
+}
+
+/// A marked box, in millimetres from the top left corner of the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Region {
+    pub kind: Kind,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Compared,
+    /// Compared, but at under 250 dpi small marks can be missed.
+    ComparedCoarse,
+    /// Under 150 dpi: not checked.
+    TooCoarse,
+    /// The page code names another document, version or page count.
+    Foreign,
+    /// No page code was read and no page number was given.
+    NoPage,
+    /// The page could not be laid over the original.
+    NotMatched,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScanPage {
+    /// The page of the original that it was taken for, from 1.
+    pub page: Option<u32>,
+    pub code: Option<Code>,
+    pub status: Status,
+    /// Measured on the fitted page, not taken from the file.
+    pub dpi: Option<f32>,
+    pub regions: Vec<Region>,
+    /// The page as a PNG with the regions drawn on it.
+    pub marked: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Report {
+    /// One for each page of the scan, in its order.
+    pub pages: Vec<ScanPage>,
+    pub reference_pages: u32,
+    /// Pages of the original that no scanned page is.
+    pub missing: Vec<u32>,
+    /// Pages of the original that more than one scanned page is.
+    pub repeated: Vec<u32>,
+    /// Scanned pages, from 1, that are not of this document.
+    pub foreign: Vec<u32>,
+}
+
+/// A reference page as it is compared.
+struct Original {
+    gray: Gray,
+    code: Option<([(f64, f64); 4], String)>,
+}
+
+/// Compares each page of `scan` (PDF, PNG or JPEG) with its page of the
+/// `reference` PDF.
+pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Report, Error> {
+    let limits = &options.limits;
+    let original = input::Pdf::open(reference, limits, "the original PDF")?;
+    let scan = input::Scan::open(scan, limits)?;
+    let count = original.pages() as u32;
+    let mut pages = Vec::new();
+    // The last reference page that was drawn: clean runs ask for it again.
+    let mut drawn: Option<(u32, Original)> = None;
+    for index in 0..scan.pages() {
+        let picture = scan.page(index, limits)?;
+        let found = page::find(&picture.gray());
+        let code = found.as_ref().and_then(|(_, text)| Code::parse(text));
+        let given = options.page.map(|p| p.saturating_add(index as u32));
+        let number = code.as_ref().map(|c| c.page).or(given);
+        let mut result = ScanPage {
+            page: None,
+            code: code.clone(),
+            status: Status::NoPage,
+            dpi: None,
+            regions: Vec::new(),
+            marked: None,
+        };
+        let Some(number) = number else {
+            pages.push(result);
+            continue;
+        };
+        if number == 0 || number > count || code.as_ref().is_some_and(|c| c.pages != count) {
+            result.status = Status::Foreign;
+            pages.push(result);
+            continue;
+        }
+        if drawn.as_ref().is_none_or(|d| d.0 != number) {
+            let gray = original.draw(number as usize - 1, limits)?.gray();
+            let code = page::find(&gray);
+            drawn = Some((number, Original { gray, code }));
+        }
+        let original = &drawn.as_ref().expect("drawn above").1;
+        let printed = original.code.as_ref().and_then(|(_, t)| Code::parse(t));
+        if let (Some(ours), Some(theirs)) = (&printed, &code) {
+            if ours.hash != theirs.hash || ours.page != theirs.page {
+                result.status = Status::Foreign;
+                pages.push(result);
+                continue;
+            }
+        }
+        result.page = Some(number);
+        let corners = match (&found, &original.code) {
+            (Some((s, _)), Some((r, _))) if code.is_some() => Some((*r, *s)),
+            _ => None,
+        };
+        ink::compare(&original.gray, &picture, corners, original.code.as_ref(), &mut result);
+        pages.push(result);
+    }
+    let times = |n: u32| pages.iter().filter(|p| p.page == Some(n)).count();
+    Ok(Report {
+        reference_pages: count,
+        missing: (1..=count).filter(|&n| times(n) == 0).collect(),
+        repeated: (1..=count).filter(|&n| times(n) > 1).collect(),
+        foreign: (1u32..)
+            .zip(&pages)
+            .filter(|(_, p)| p.status == Status::Foreign)
+            .map(|(i, _)| i)
+            .collect(),
+        pages,
+    })
+}

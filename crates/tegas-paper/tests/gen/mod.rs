@@ -1,0 +1,638 @@
+//! Made-up paper: exports a sample, puts a page code on it, has it "printed"
+//! and then scanned or photographed. All of it is seeded.
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use sha2::{Digest, Sha256};
+use tegas_paper::{Kind, Limits, Region, ScanPage};
+
+pub const MM: f64 = 300.0 / 25.4;
+
+pub struct Rng(u64);
+impl Rng {
+    pub fn new(seed: u64) -> Rng {
+        let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        for _ in 0..8 {
+            r.next();
+        }
+        r
+    }
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    /// From 0 to under 1.
+    pub fn f(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+    pub fn range(&mut self, a: f64, b: f64) -> f64 {
+        a + (b - a) * self.f()
+    }
+    pub fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+    fn normal(&mut self) -> f64 {
+        (-2.0 * (1.0 - self.f()).ln()).sqrt() * (std::f64::consts::TAU * self.f()).cos()
+    }
+}
+
+pub fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The names of the made-up samples, in order.
+pub fn samples() -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(root().join("conformance/samples"))
+        .expect("the samples")
+        .filter_map(|e| {
+            let p = e.ok()?.path();
+            (p.extension()? == "tegas").then(|| p.file_stem()?.to_str().map(str::to_string))?
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+pub fn source(name: &str) -> String {
+    std::fs::read_to_string(root().join(format!("conformance/samples/{name}.tegas"))).expect("a sample")
+}
+
+/// The PDF of a document in a theme, with a bottom margin that leaves room for
+/// the page code and the code on each page. `None` when it does not export.
+pub fn export(source: &str, theme_id: &str) -> Option<Vec<u8>> {
+    let profiles = |id: &str| std::fs::read(root().join(format!("profiles/{id}.json"))).ok();
+    let samples = root().join("conformance/samples");
+    let mut options = tegas_core::Options {
+        profiles: &profiles,
+        attachments: &[],
+        baseline: None,
+    };
+    let first = tegas_core::check(source.as_bytes(), &options);
+    let mut files = BTreeMap::new();
+    for name in first.document.as_ref()?.referenced_files() {
+        if let Ok(bytes) = std::fs::read(samples.join(&name)) {
+            files.insert(name, bytes);
+        }
+    }
+    let names: Vec<String> = files.keys().cloned().collect();
+    options.attachments = &names;
+    let report = tegas_core::check(source.as_bytes(), &options);
+    if report.has_errors() {
+        eprintln!("{:?}", &report.diagnostics);
+        return None;
+    }
+    let theme = String::from_utf8(tegas_theme::builtin_theme(theme_id)?.to_vec()).ok()?;
+    // A released name stands for its released bytes, so the changed one gets
+    // another.
+    let name = theme_id.split('@').next()?;
+    let changed = room(&theme).replacen(&format!("\"name\": \"{name}\""), &format!("\"name\": \"{name}-paper\""), 1);
+    let theme = tegas_theme::Theme::parse(&format!("{name}-paper@1.0"), changed.as_bytes()).map_err(|e| eprintln!("{e}")).ok()?;
+    let stamp = tegas_render::Stamp {
+        year: 2026,
+        month: 1,
+        day: 2,
+        hour: 3,
+        minute: 4,
+        second: 5,
+        id: "paper".into(),
+    };
+    let pdf = tegas_render::render_pdf(&report, &theme, &files, &stamp).map_err(|e| eprintln!("{e}")).ok()?;
+    let hash = base32(&Sha256::digest(format!("{theme_id}\n{source}").as_bytes()));
+    Some(add_code(&pdf, &hash))
+}
+
+/// Raises the bottom margin of a theme to 32 mm.
+fn room(theme: &str) -> String {
+    let at = theme.find("\"bottom\": \"").expect("a margin") + 11;
+    let end = at + theme[at..].find(" mm").expect("a margin in mm");
+    let mm: f64 = theme[at..end].parse().expect("a number");
+    format!("{}{}{}", &theme[..at], mm.max(32.0), &theme[end..])
+}
+
+fn base32(bytes: &[u8]) -> String {
+    let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let bits: Vec<u8> = bytes.iter().flat_map(|b| (0..8).rev().map(move |i| (b >> i) & 1)).collect();
+    bits.chunks(5)
+        .map(|c| letters[(c.iter().fold(0, |v, b| v << 1 | b) << (5 - c.len())) as usize] as char)
+        .collect()
+}
+
+/// A white box of 20.5 mm with the QR, 4 mm above the bottom edge.
+fn add_code(pdf: &[u8], hash: &str) -> Vec<u8> {
+    use lopdf::{Document, Object, Stream};
+    use qrcodegen::{Mask, QrCode, QrCodeEcc, QrSegment, Version};
+    let mut doc = Document::load_mem(pdf).expect("the PDF just made");
+    let pages: Vec<_> = doc.get_pages().into_values().collect();
+    for (i, &id) in pages.iter().enumerate() {
+        let text = format!("TEGAS1 {}/{} {hash}", i + 1, pages.len());
+        let qr = QrCode::encode_segments_advanced(
+            &QrSegment::make_segments(&text),
+            QrCodeEcc::Quartile,
+            Version::new(4),
+            Version::new(4),
+            Some(Mask::new(2)),
+            false,
+        )
+        .expect("it fits version 4");
+        let pt = 72.0 / 25.4;
+        let size = |doc: &Document| -> f64 {
+            let mut at = id;
+            loop {
+                let dict = doc.get_dictionary(at).expect("a page");
+                if let Ok(b) = dict.get(b"MediaBox").and_then(Object::as_array) {
+                    return b[2].as_float().expect("a width") as f64;
+                }
+                at = dict.get(b"Parent").and_then(Object::as_reference).expect("a parent");
+            }
+        };
+        let (x0, top) = ((size(&doc) - 20.5 * pt) / 2.0, 24.5 * pt);
+        let mut ops = format!("q 1 g {x0:.3} {:.3} {:.3} {:.3} re f 0 g\n", 4.0 * pt, 20.5 * pt, 20.5 * pt);
+        for y in 0..33 {
+            for x in 0..33 {
+                if qr.get_module(x, y) {
+                    ops += &format!(
+                        "{:.3} {:.3} {:.3} {:.3} re\n",
+                        x0 + (2.0 + 0.5 * x as f64) * pt,
+                        top - (2.5 + 0.5 * y as f64) * pt,
+                        0.5 * pt,
+                        0.5 * pt
+                    );
+                }
+            }
+        }
+        ops += "f Q\n";
+        // The page content may leave a transform behind, so it is wrapped.
+        let open = doc.add_object(Stream::new(Default::default(), b"q\n".to_vec()));
+        let close = doc.add_object(Stream::new(Default::default(), format!("Q\n{ops}").into_bytes()));
+        let old = doc.get_dictionary(id).expect("a page").get(b"Contents").expect("contents").clone();
+        let mut list = vec![Object::Reference(open)];
+        match old {
+            Object::Array(a) => list.extend(a),
+            other => list.push(other),
+        }
+        list.push(Object::Reference(close));
+        doc.get_dictionary_mut(id).expect("a page").set("Contents", Object::Array(list));
+    }
+    let mut out = Vec::new();
+    doc.save_to(&mut out).expect("written to memory");
+    out
+}
+
+/// A page as printed: RGB.
+#[derive(Clone)]
+pub struct Sheet {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u8>,
+}
+
+pub fn page_count(pdf: &[u8]) -> usize {
+    lopdf::Document::load_mem(pdf).expect("a PDF").get_pages().len()
+}
+
+pub fn has_pdftoppm() -> bool {
+    Command::new("pdftoppm").arg("-v").output().is_ok()
+}
+
+/// Draws a page with a second renderer, so that the test does not compare
+/// hayro with itself. Without pdftoppm, hayro has to do.
+pub fn print(pdf: &[u8], page: usize, dpi: u32) -> Sheet {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if !has_pdftoppm() {
+        return hayro_print(pdf, page, dpi);
+    }
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stem = std::env::temp_dir().join(format!("tegas-paper-{}-{n}", std::process::id()));
+    let file = stem.with_extension("pdf");
+    std::fs::write(&file, pdf).expect("a temporary file");
+    let p = (page + 1).to_string();
+    let ok = Command::new("pdftoppm")
+        .args(["-r", &dpi.to_string(), "-f", &p, "-l", &p, "-singlefile"])
+        .arg(&file)
+        .arg(&stem)
+        .status()
+        .expect("pdftoppm runs")
+        .success();
+    assert!(ok, "pdftoppm failed");
+    let out = stem.with_extension("ppm");
+    let data = std::fs::read(&out).expect("its picture");
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(&out);
+    // P6, width, height, 255, each on a line.
+    let mut lines = data.splitn(4, |&b| b == b'\n');
+    assert_eq!(lines.next(), Some(&b"P6"[..]));
+    let size = std::str::from_utf8(lines.next().expect("a size")).expect("text");
+    let (w, h) = size.split_once(' ').expect("two numbers");
+    lines.next();
+    Sheet {
+        w: w.parse().expect("a width"),
+        h: h.parse().expect("a height"),
+        px: lines.next().expect("pixels").to_vec(),
+    }
+}
+
+fn hayro_print(pdf: &[u8], page: usize, dpi: u32) -> Sheet {
+    use hayro::vello_cpu::color::palette::css::WHITE;
+    let pdf = hayro::hayro_syntax::Pdf::new(pdf.to_vec()).expect("a PDF");
+    let s = dpi as f32 / 72.0;
+    let settings = hayro::RenderSettings {
+        x_scale: s,
+        y_scale: s,
+        bg_color: WHITE,
+        ..Default::default()
+    };
+    let map = hayro::render(&pdf.pages()[page], &hayro::RenderCache::new(), &Default::default(), &settings);
+    Sheet {
+        w: map.width() as usize,
+        h: map.height() as usize,
+        px: map.data_as_u8_slice().chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect(),
+    }
+}
+
+/// Where two prints of a page differ, as a box in mm; `None` when they do not.
+pub fn changed(a: &Sheet, b: &Sheet, dpi: u32) -> Option<[f64; 4]> {
+    if (a.w, a.h) != (b.w, b.h) {
+        return None;
+    }
+    let mut out: Option<[f64; 4]> = None;
+    let k = dpi as f64 / 25.4;
+    for i in 0..a.w * a.h {
+        if a.px[i * 3].abs_diff(b.px[i * 3]) > 90 {
+            let (x, y) = ((i % a.w) as f64 / k, (i / a.w) as f64 / k);
+            let o = out.get_or_insert([x, y, x, y]);
+            *o = [o[0].min(x), o[1].min(y), o[2].max(x), o[3].max(y)];
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Edit {
+    Digit,
+    Letter,
+    Word,
+    Punctuation,
+}
+
+/// A change of the source: at a byte, so many bytes, become this.
+pub type Change = (usize, usize, String);
+
+/// The source with changes that do not overlap.
+pub fn apply(source: &str, changes: &[Change]) -> String {
+    let mut sorted = changes.to_vec();
+    sorted.sort_by_key(|c| std::cmp::Reverse(c.0));
+    let mut out = source.to_string();
+    for (at, n, new) in sorted {
+        out.replace_range(at..at + n, &new);
+    }
+    out
+}
+
+/// Every place in the body where `kind` of edit can be made. The front matter, table rules and the marks of the format are left
+/// alone.
+pub fn edits(source: &str, kind: Edit, rng: &mut Rng) -> Vec<Change> {
+    let body = source.match_indices("\n---\n").next().map_or(0, |(i, _)| i + 5);
+    let mut spots: Vec<(usize, usize, String)> = Vec::new();
+    let mut at = body;
+    for line in source[body..].split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let t = line.trim_start();
+        if t.starts_with(['#', ':', '!', '`', '{', '$']) || t.starts_with("|-") || t.starts_with("| -") {
+            continue;
+        }
+        // Spans in braces, brackets and parentheses name things.
+        let mut depth = 0;
+        let mut plain = vec![false; line.len()];
+        for (i, c) in line.char_indices() {
+            match c {
+                '{' | '[' | '(' | '<' | '`' if c != '`' || depth == 0 => depth += 1,
+                '}' | ']' | ')' | '>' | '`' => depth -= 1,
+                _ => plain[i] = depth == 0,
+            }
+        }
+        let bytes = line.as_bytes();
+        match kind {
+            Edit::Digit => {
+                // Not the number of a list item.
+                let skip = t.find(". ").filter(|&i| t[..i].bytes().all(|b| b.is_ascii_digit()));
+                let skip = skip.map_or(0, |i| line.len() - t.len() + i);
+                for (i, &b) in bytes.iter().enumerate().skip(skip) {
+                    if plain[i] && b.is_ascii_digit() {
+                        let pairs = [b'7', b'8', b'8', b'8', b'9', b'6', b'8', b'1', b'3', b'8'];
+                        let new = pairs[(b - b'0') as usize];
+                        let new = if new == b { b'3' } else { new };
+                        spots.push((start + i, 1, (new as char).to_string()));
+                    }
+                }
+            }
+            Edit::Letter => {
+                for i in 1..bytes.len().saturating_sub(1) {
+                    let b = bytes[i];
+                    if plain[i] && b.is_ascii_lowercase() && bytes[i - 1].is_ascii_alphabetic() && bytes[i + 1].is_ascii_alphabetic() {
+                        let new = match b {
+                            b'a' => "o",
+                            b'e' => "c",
+                            b'i' => "l",
+                            b'o' => "a",
+                            b'n' => "r",
+                            b'r' => "n",
+                            b'u' => "v",
+                            b't' => "f",
+                            _ => "e",
+                        };
+                        if new.as_bytes()[0] != b {
+                            spots.push((start + i, 1, new.to_string()));
+                        }
+                    }
+                }
+            }
+            Edit::Word => {
+                let mut i = 0;
+                for word in line.split_inclusive(|c: char| !c.is_ascii_alphabetic()) {
+                    let n = word.trim_end_matches(|c: char| !c.is_ascii_alphabetic()).len();
+                    if n >= 4 && plain[i..i + n].iter().all(|&p| p) {
+                        let others = ["dan", "atas", "lain", "tidak", "hanya", "shall", "never", "every", "other", "monthly", "sebagian"];
+                        let pick = others.iter().filter(|w| w.len().abs_diff(n) <= 2).collect::<Vec<_>>();
+                        if !pick.is_empty() {
+                            let new = pick[rng.below(pick.len())];
+                            if !word.starts_with(new) {
+                                spots.push((start + i, n, new.to_string()));
+                            }
+                        }
+                    }
+                    i += word.len();
+                }
+            }
+            Edit::Punctuation => {
+                for i in 1..bytes.len() {
+                    let b = bytes[i];
+                    let next = bytes.get(i + 1).copied().unwrap_or(b'\n');
+                    let word = bytes[i - 1].is_ascii_alphanumeric();
+                    if !plain[i] || !word || !(next == b' ' || next == b'\n' || next.is_ascii_digit()) {
+                        continue;
+                    }
+                    // A comma or full stop removed, changed into the other, or
+                    // a comma added.
+                    match b {
+                        b',' => spots.push((start + i, 1, [".", ""][rng.below(2)].to_string())),
+                        b'.' if next != b'\n' || rng.f() < 0.7 => {
+                            if !t[..line.len() - t.len() + 1].bytes().all(|c| c.is_ascii_digit()) {
+                                spots.push((start + i, 1, [",", ""][rng.below(2)].to_string()))
+                            }
+                        }
+                        b' ' if rng.f() < 0.15 => spots.push((start + i, 0, ",".to_string())),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    // A seeded shuffle, so that the edits are spread over the document.
+    for i in (1..spots.len()).rev() {
+        spots.swap(i, rng.below(i + 1));
+    }
+    spots
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pen {
+    /// A signature on blank paper.
+    Blank,
+    /// A stroke through a line of print.
+    OverPrint,
+    /// A round stamp over print.
+    Stamp,
+}
+
+/// Draws with a pen or stamp on a sheet printed at `dpi`, in blue or black.
+/// Gives the box of what was drawn, in mm.
+pub fn pen(sheet: &mut Sheet, dpi: u32, kind: Pen, blue: bool, rng: &mut Rng) -> Option<[f64; 4]> {
+    let k = dpi as f64 / 25.4;
+    let colour = if blue { [30, 55, 165] } else { [28, 28, 30] };
+    let (w, h) = (sheet.w, sheet.h);
+    let dark = |s: &Sheet, x: usize, y: usize| s.px[(y * w + x) * 3] < 128;
+    let area_dark = |s: &Sheet, x0: f64, y0: f64, x1: f64, y1: f64| {
+        let mut n = 0;
+        for y in ((y0 * k) as usize..(y1 * k) as usize).step_by(3) {
+            for x in ((x0 * k) as usize..(x1 * k) as usize).step_by(3) {
+                n += (x < w && y < h && dark(s, x, y)) as usize;
+            }
+        }
+        n
+    };
+    // Where, in mm.
+    let (ox, oy) = (0..4000).find_map(|_| {
+        let x = rng.range(25.0, w as f64 / k - 70.0);
+        let y = rng.range(30.0, h as f64 / k - 60.0);
+        let fits = match kind {
+            Pen::Blank => area_dark(sheet, x - 3.0, y - 9.0, x + 39.0, y + 9.0) == 0,
+            Pen::OverPrint => area_dark(sheet, x, y - 0.7, x + 14.0, y + 0.7) > 40,
+            Pen::Stamp => area_dark(sheet, x - 8.0, y - 8.0, x + 8.0, y + 8.0) > 150,
+        };
+        fits.then_some((x, y))
+    })?;
+    let mut bb = [f64::MAX, f64::MAX, 0.0, 0.0];
+    let mut line = |sheet: &mut Sheet, a: (f64, f64), b: (f64, f64), r: f64| {
+        let n = ((b.0 - a.0).hypot(b.1 - a.1) * k) as usize + 1;
+        for s in 0..=n {
+            let t = s as f64 / n as f64;
+            let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            let (px, py, pr) = ((x * k) as i64, (y * k) as i64, (r * k) as i64);
+            for j in -pr..=pr {
+                for i in -pr..=pr {
+                    let (u, v) = (px + i, py + j);
+                    if i * i + j * j <= pr * pr && u >= 0 && v >= 0 && (u as usize) < w && (v as usize) < h {
+                        let at = (v as usize * w + u as usize) * 3;
+                        // Ink over toner leaves the toner.
+                        for c in 0..3 {
+                            sheet.px[at + c] = sheet.px[at + c].min(colour[c]);
+                        }
+                    }
+                }
+            }
+            bb = [bb[0].min(x - r), bb[1].min(y - r), bb[2].max(x + r), bb[3].max(y + r)];
+        }
+    };
+    let (p1, p2) = (rng.range(0.0, 6.0), rng.range(0.0, 6.0));
+    match kind {
+        Pen::Blank | Pen::OverPrint => {
+            let blank = kind == Pen::Blank;
+            let (len, amp, steps) = if blank { (36.0, 5.5, 120) } else { (14.0, 0.8, 60) };
+            let at = |t: f64| {
+                if blank {
+                    (ox + len * t + 2.5 * (t * 23.0 + p1).sin(), oy + amp * (t * 17.0 + p2).sin() * (0.4 + 0.6 * (t * 5.0 + p1).sin().abs()))
+                } else {
+                    (ox + len * t, oy + amp * (t * 9.0 + p1).sin())
+                }
+            };
+            for s in 0..steps {
+                line(sheet, at(s as f64 / steps as f64), at((s + 1) as f64 / steps as f64), 0.23);
+            }
+        }
+        Pen::Stamp => {
+            for radius in [11.0, 8.0] {
+                let at = |i: usize| {
+                    let a = i as f64 / 90.0 * std::f64::consts::TAU;
+                    (ox + radius * a.cos(), oy + radius * a.sin())
+                };
+                for i in 0..90 {
+                    line(sheet, at(i), at(i + 1), 0.35);
+                }
+            }
+            for i in 0..14 {
+                let x = ox - 6.5 + i as f64;
+                line(sheet, (x, oy - 1.5), (x + 0.6, oy + 1.5), 0.25);
+            }
+        }
+    }
+    Some(bb)
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Capture {
+    /// A flat scanner at 300 dpi.
+    Scan,
+    /// A phone at 250 dpi: slant, a slight bend and uneven light.
+    Phone,
+    /// A scanner at 200 dpi.
+    Scan200,
+    /// Too coarse to check.
+    Scan120,
+}
+
+/// The sheet as a JPEG of a scan or photo, turned by `turns` quarter turns.
+pub fn capture(sheet: &Sheet, sheet_dpi: u32, how: Capture, turns: usize, rng: &mut Rng) -> Vec<u8> {
+    let phone = how == Capture::Phone;
+    let dpi = match how {
+        Capture::Scan => 300.0,
+        Capture::Phone => 262.0,
+        Capture::Scan200 => 200.0,
+        Capture::Scan120 => 120.0,
+    };
+    let (w, h) = (sheet.w, sheet.h);
+    let (page_w, page_h) = (w as f64 / sheet_dpi as f64, h as f64 / sheet_dpi as f64);
+    let (ow, oh) = ((page_w * dpi).round() as usize, (page_h * dpi).round() as usize);
+    let s = rng.range(0.94, 1.0) * dpi / sheet_dpi as f64;
+    let angle = rng.range(-1.6f64, 1.6).to_radians();
+    let (sn, cs) = angle.sin_cos();
+    let (tx, ty) = (rng.range(-0.01, 0.01) * ow as f64, rng.range(-0.01, 0.01) * oh as f64);
+    // Slant: how much the far side shrinks. Bend: a wave of up to 0.6 mm.
+    let (kx, ky) = if phone { (rng.range(-0.04, 0.04), rng.range(-0.05, 0.05)) } else { (0.0, 0.0) };
+    let bend = if phone { rng.range(0.2, 0.6) * sheet_dpi as f64 / 25.4 } else { 0.0 };
+    let phase = rng.range(0.0, 6.0);
+    let mut grey = vec![[0f32; 3]; ow * oh];
+    for v in 0..oh {
+        for u in 0..ow {
+            let mut acc = [0u32; 3];
+            for (i, j) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                let du = u as f64 + i - ow as f64 / 2.0 - tx;
+                let dv = v as f64 + j - oh as f64 / 2.0 - ty;
+                let d = 1.0 + kx * du / ow as f64 + ky * dv / oh as f64;
+                let x = (cs * du + sn * dv) / d / s + w as f64 / 2.0;
+                let mut y = (-sn * du + cs * dv) / d / s + h as f64 / 2.0;
+                if bend != 0.0 {
+                    y += bend * (x / w as f64 * 3.5 + phase).sin() * (y / h as f64 * std::f64::consts::PI).sin();
+                }
+                if x >= 0.0 && y >= 0.0 && (x as usize) < w && (y as usize) < h {
+                    let p = (y as usize * w + x as usize) * 3;
+                    for c in 0..3 {
+                        acc[c] += sheet.px[p + c] as u32;
+                    }
+                } else {
+                    for a in &mut acc {
+                        *a += 255;
+                    }
+                }
+            }
+            // Toner gain: mid greys go darker.
+            grey[v * ow + u] = acc.map(|a| {
+                let a = a as f32 / 1020.0;
+                a * a.sqrt().sqrt() * 255.0
+            });
+        }
+    }
+    let sigma: f32 = if phone { 0.9 } else { 0.7 };
+    let kernel: [f32; 5] = std::array::from_fn(|i| (-((i as f32 - 2.0).powi(2)) / (2.0 * sigma * sigma)).exp());
+    let sum: f32 = kernel.iter().sum();
+    for (dx, dy) in [(1usize, 0usize), (0, 1)] {
+        let src = grey.clone();
+        for y in 2..oh - 2 {
+            for x in 2..ow - 2 {
+                for c in 0..3 {
+                    let mut t = 0.0;
+                    for (k, f) in kernel.iter().enumerate() {
+                        t += src[(y + k * dy - 2 * dy) * ow + x + k * dx - 2 * dx][c] * f;
+                    }
+                    grey[y * ow + x][c] = t / sum;
+                }
+            }
+        }
+    }
+    let shade = if phone { rng.range(0.2, 0.42) } else { rng.range(0.0, 0.06) };
+    let noise = if phone { 4.0 } else { 2.5 };
+    let flip = rng.f() < 0.5;
+    let mut out = Vec::with_capacity(ow * oh * 3);
+    for (i, p) in grey.iter().enumerate() {
+        let across = (i % ow) as f64 / ow as f64;
+        let across = if flip { 1.0 - across } else { across };
+        let ramp = (across * 0.6 + (i / ow) as f64 / oh as f64 * 0.4).powi(2);
+        let light = (0.96 * (1.0 - shade * ramp)) as f32;
+        let n = (rng.normal() * noise) as f32;
+        out.extend(p.map(|v| ((v * 0.9 + 14.0) * light + n).clamp(0.0, 255.0) as u8));
+    }
+    let mut picture = image::RgbImage::from_raw(ow as u32, oh as u32, out).expect("the size fits");
+    picture = match turns % 4 {
+        1 => image::imageops::rotate90(&picture),
+        2 => image::imageops::rotate180(&picture),
+        3 => image::imageops::rotate270(&picture),
+        _ => picture,
+    };
+    let quality = if phone { 60 + rng.below(20) as u8 } else { 75 + rng.below(15) as u8 };
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality)
+        .encode_image(&picture)
+        .expect("written to memory");
+    jpeg
+}
+
+/// Compares one captured page, taken as page `page` of the document.
+pub fn compare(pdf: &[u8], scan: &[u8]) -> ScanPage {
+    let options = tegas_paper::Options {
+        limits: Limits::default(),
+        page: None,
+    };
+    let mut report = tegas_paper::compare(pdf, scan, &options).expect("a readable scan");
+    report.pages.remove(0)
+}
+
+/// Whether a region of one of `kinds` lies over the box, 1.5 mm to spare.
+pub fn over(regions: &[Region], b: [f64; 4], kinds: &[Kind]) -> bool {
+    regions.iter().any(|r| {
+        kinds.contains(&r.kind)
+            && (r.x as f64) < b[2] + 1.5
+            && (r.x + r.width) as f64 > b[0] - 1.5
+            && (r.y as f64) < b[3] + 1.5
+            && (r.y + r.height) as f64 > b[1] - 1.5
+    })
+}
+
+pub fn has(regions: &[Region], kind: Kind) -> bool {
+    regions.iter().any(|r| r.kind == kind)
+}
+
+/// Puts the page code of `original` on `forged`, as a forger who copies the
+/// page would have it.
+pub fn copy_code(forged: &mut Sheet, original: &Sheet, dpi: u32) {
+    let k = dpi as f64 / 25.4;
+    let (x0, x1) = (forged.w / 2 - (10.5 * k) as usize, forged.w / 2 + (10.5 * k) as usize);
+    for y in forged.h - (25.0 * k) as usize..forged.h - (3.5 * k) as usize {
+        let (a, b) = ((y * forged.w + x0) * 3, (y * forged.w + x1) * 3);
+        forged.px[a..b].copy_from_slice(&original.px[a..b]);
+    }
+}

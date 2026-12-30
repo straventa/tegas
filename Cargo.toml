@@ -15,3 +15,14 @@ unicode-normalization = "=0.1.24"
 sha2 = "0.11"
 clap = { version = "4", features = ["derive"] }
 proptest = "1"
+
+# The comparison of paper is slow without optimising, in tests too.
+[profile.dev.package]
+tegas-paper.opt-level = 3
+hayro.opt-level = 3
+hayro-interpret.opt-level = 3
+hayro-syntax.opt-level = 3
+vello_cpu.opt-level = 3
+vello_common.opt-level = 3
+rqrr.opt-level = 3
+png.opt-level = 3

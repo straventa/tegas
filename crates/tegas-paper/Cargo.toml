@@ -1,0 +1,27 @@
+[package]
+name = "tegas-paper"
+description = "Compares a scan or photo of a printed Tegas page with its PDF"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Draws the PDF pages. Default features off, so that feature merging cannot
+# change what Typst does.
+hayro = { version = "=0.7.1", default-features = false }
+# Reads the page code.
+rqrr = { version = "0.11", default-features = false }
+png = "0.18"
+zune-jpeg = "0.5"
+
+[dev-dependencies]
+tegas-core = { path = "../tegas-core" }
+tegas-render = { path = "../tegas-render" }
+tegas-theme = { path = "../tegas-theme", features = ["more-fonts"] }
+sha2.workspace = true
+# Only to make the test pages: draws a page code and puts it on a PDF, and
+# writes the simulated scans as JPEG.
+qrcodegen = "=1.8.0"
+lopdf = { version = "=0.48.0", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

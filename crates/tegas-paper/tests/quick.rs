@@ -1,0 +1,158 @@
+//! A small set of made-up paper, for every run. `large.rs` measures.
+
+mod gen;
+
+use gen::{Capture, Edit, Pen, Rng};
+use tegas_paper::{Code, Error, Kind, Options, Status};
+
+fn document() -> (String, Vec<u8>) {
+    let source = gen::source("contract-pengadaan-id");
+    let pdf = gen::export(&source, "straventa@1.0").expect("the sample exports");
+    (source, pdf)
+}
+
+#[test]
+fn clean_pages_and_turns() {
+    let (_, pdf) = document();
+    let sheet = gen::print(&pdf, 0, 600);
+    for (seed, how, turns) in [(1, Capture::Scan, 0), (2, Capture::Phone, 1), (3, Capture::Scan, 2), (4, Capture::Scan200, 3)] {
+        let scan = gen::capture(&sheet, 600, how, turns, &mut Rng::new(seed));
+        let page = gen::compare(&pdf, &scan);
+        let want = if how == Capture::Scan200 { Status::ComparedCoarse } else { Status::Compared };
+        assert_eq!(page.status, want, "{how:?} turned {turns}: {:?}", page.dpi);
+        assert_eq!(page.page, Some(1));
+        assert!(page.regions.is_empty(), "{how:?} turned {turns}: {:?}", page.regions);
+        assert!(page.marked.is_some_and(|m| m.starts_with(b"\x89PNG")));
+    }
+}
+
+#[test]
+fn a_changed_digit_is_different() {
+    let (source, pdf) = document();
+    let sheet = gen::print(&pdf, 0, 600);
+    let edited = source.replacen("Jalan Contoh 2, Sidoarjo", "Jalan Contoh 7, Sidoarjo", 1);
+    let other = gen::export(&edited, "straventa@1.0").expect("the edit exports");
+    let mut changed = gen::print(&other, 0, 600);
+    gen::copy_code(&mut changed, &sheet, 600);
+    let place = gen::changed(&sheet, &changed, 600).expect("page 1 changed");
+    // The forger copied the code of the original along.
+    let forged = changed;
+    let page = gen::compare(&pdf, &gen::capture(&forged, 600, Capture::Scan, 0, &mut Rng::new(5)));
+    assert!(gen::over(&page.regions, place, &[Kind::Different]), "{place:?} {:?}", page.regions);
+}
+
+#[test]
+fn pen_and_stamp() {
+    let (_, pdf) = document();
+    let clean = gen::print(&pdf, 0, 600);
+    for (seed, kind, blue) in [(11, Pen::Blank, true), (12, Pen::OverPrint, true), (13, Pen::Stamp, false)] {
+        let mut rng = Rng::new(seed);
+        let mut sheet = clean.clone();
+        let place = gen::pen(&mut sheet, 600, kind, blue, &mut rng).expect("room for it");
+        let page = gen::compare(&pdf, &gen::capture(&sheet, 600, Capture::Scan, 0, &mut rng));
+        let wanted: &[Kind] = match kind {
+            Pen::Blank => &[Kind::Added],
+            _ => &[Kind::Covered, Kind::Different],
+        };
+        assert!(gen::over(&page.regions, place, wanted), "{kind:?}: {:?}", page.regions);
+        if kind == Pen::Blank {
+            assert!(!gen::has(&page.regions, Kind::Different), "{:?}", page.regions);
+        }
+    }
+}
+
+#[test]
+fn another_document_is_foreign_and_pages_are_listed() {
+    let (source, pdf) = document();
+    let other = gen::export(&source.replacen("221/PKS", "222/PKS", 1), "straventa@1.0").expect("it exports");
+    let scan = gen::capture(&gen::print(&other, 0, 600), 600, Capture::Scan, 0, &mut Rng::new(7));
+    let report = tegas_paper::compare(&pdf, &scan, &Options::default()).expect("readable");
+    assert_eq!(report.pages[0].status, Status::Foreign);
+    assert_eq!(report.foreign, [1]);
+    assert!(report.pages[0].regions.is_empty());
+    assert_eq!(report.missing, (1..=report.reference_pages).collect::<Vec<_>>());
+    let code = report.pages[0].code.as_ref().expect("its code was read");
+    assert_eq!((code.page, code.hash.len()), (1, 52));
+    // The original itself, as a scan in a PDF: every page is there once.
+    let report = tegas_paper::compare(&pdf, &pdf, &Options::default()).expect("readable");
+    assert!(report.missing.is_empty() && report.repeated.is_empty() && report.foreign.is_empty());
+    assert!(report.pages.iter().all(|p| p.status == Status::Compared && p.regions.is_empty()), "{:?}", report.pages.iter().map(|p| &p.regions).collect::<Vec<_>>());
+}
+
+#[test]
+fn too_coarse_is_not_checked() {
+    let (_, pdf) = document();
+    let scan = gen::capture(&gen::print(&pdf, 0, 600), 600, Capture::Scan120, 0, &mut Rng::new(8));
+    let page = gen::compare(&pdf, &scan);
+    // Its code may not be readable at all.
+    assert!(matches!(page.status, Status::TooCoarse | Status::NoPage), "{:?}", page.status);
+    let options = Options { page: Some(1), ..Options::default() };
+    let report = tegas_paper::compare(&pdf, &scan, &options).expect("readable");
+    assert_eq!(report.pages[0].status, Status::TooCoarse);
+    assert!(gen::has(&report.pages[0].regions, Kind::Unclear));
+}
+
+#[test]
+fn a_page_without_a_code_needs_its_number() {
+    let (_, pdf) = document();
+    let mut sheet = gen::print(&pdf, 0, 600);
+    let k = 600.0 / 25.4;
+    let start = (sheet.h - (26.0 * k) as usize) * sheet.w * 3;
+    sheet.px[start..].fill(255);
+    let scan = gen::capture(&sheet, 600, Capture::Scan, 0, &mut Rng::new(9));
+    assert_eq!(gen::compare(&pdf, &scan).status, Status::NoPage);
+    let options = Options { page: Some(1), ..Options::default() };
+    let report = tegas_paper::compare(&pdf, &scan, &options).expect("readable");
+    assert_eq!(report.pages[0].status, Status::Compared);
+}
+
+#[test]
+fn hostile_input_is_refused() {
+    let (_, pdf) = document();
+    let fail = |scan: &[u8]| tegas_paper::compare(&pdf, scan, &Options::default()).map(|_| ()).expect_err("refused");
+    assert_eq!(fail(b"\0\0\0\x18ftypheic"), Error::Heic);
+    assert_eq!(fail(b"hello"), Error::UnknownFormat);
+    assert!(matches!(fail(b"%PDF-1.7 nothing"), Error::Unreadable(_)));
+    assert!(matches!(fail(&[0xff, 0xd8, 0xff, 0]), Error::Unreadable(_)));
+    // A PNG that says it is 2 000 000 000 pixels wide and high.
+    let mut huge = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    let mut chunk = b"IHDR".to_vec();
+    chunk.extend([0x77, 0x35, 0x94, 0, 0x77, 0x35, 0x94, 0, 8, 2, 0, 0, 0]);
+    huge.truncate(12);
+    huge.extend(&chunk);
+    huge.extend(crc(&chunk).to_be_bytes());
+    huge.extend(b"\0\0\0\0IDAT\x35\xaf\x06\x1e");
+    assert!(matches!(fail(&huge), Error::TooLarge(_) | Error::Unreadable(_)));
+    // Cut and flipped files must not panic.
+    let scan = gen::capture(&gen::print(&pdf, 0, 150), 150, Capture::Scan120, 0, &mut Rng::new(10));
+    let mut rng = Rng::new(20);
+    for _ in 0..20 {
+        let mut bad = scan.clone();
+        let at = rng.below(bad.len());
+        bad[at] ^= 0x55;
+        bad.truncate(rng.below(bad.len()) + 1);
+        let _ = tegas_paper::compare(&pdf, &bad, &Options::default());
+    }
+}
+
+fn crc(data: &[u8]) -> u32 {
+    let mut c = !0u32;
+    for &b in data {
+        c ^= b as u32;
+        for _ in 0..8 {
+            c = (c >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(c & 1));
+        }
+    }
+    !c
+}
+
+#[test]
+fn the_payload_is_parsed_strictly() {
+    let hash = "A".repeat(52);
+    let code = Code::parse(&format!("TEGAS1 2/5 {hash}")).expect("well formed");
+    assert_eq!((code.page, code.pages, code.hash), (2, 5, hash.clone()));
+    for bad in [format!("TEGAS2 2/5 {hash}"), format!("TEGAS1 6/5 {hash}"), format!("TEGAS1 0/5 {hash}"), format!("TEGAS1 +2/5 {hash}"), "TEGAS1 2/5 AAAA".into(), format!("TEGAS1 2/5 {hash} x")] {
+        assert!(Code::parse(&bad).is_none(), "{bad}");
+    }
+    let _ = Edit::Digit;
+}

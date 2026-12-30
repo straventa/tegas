@@ -1,0 +1,307 @@
+//! Sorting what differs into regions, and drawing them.
+
+use crate::fit::{self, H};
+use crate::image::Rgb;
+use crate::ink::Ink;
+use crate::local::Field;
+use crate::{Kind, Region, MM};
+
+/// Ink of the original and of the scan: darker than this.
+const INK: u8 = 150;
+/// Print that counts as there, when looking for missing or added ink.
+const SCAN_NEAR: u8 = 205;
+const REFERENCE_NEAR: u8 = 215;
+/// The window in which differing ink is summed: 1.5 mm.
+const WINDOW: usize = 18;
+/// The least differing ink in a window that is reported, in mm².
+const THRESHOLD: f64 = 0.07;
+/// Added ink higher or wider than this is more than a letter.
+const TALL: f64 = 9.0;
+const WIDE: f64 = 16.0;
+/// A scan whose darkest ink is closer to the paper than this is faint.
+const FAINT: u32 = 95;
+/// Below this, there is no ink at all.
+const BLANK: u32 = 35;
+/// The steepest edge of a sharp block, as a part of its contrast.
+const SHARP: f64 = 0.22;
+/// The side of the cells that are judged unclear: 12 mm.
+const CELL: usize = 142;
+
+/// A box in pixels of the original: left, top, right, bottom.
+type Area = [usize; 4];
+
+fn mask(px: &[u8], w: usize, h: usize, below: u8, grow: bool) -> Vec<bool> {
+    let m: Vec<bool> = px.iter().map(|&v| v < below).collect();
+    if !grow {
+        return m;
+    }
+    let mut out = m.clone();
+    for y in 1..h.saturating_sub(1) {
+        for x in 1..w.saturating_sub(1) {
+            if m[y * w + x] {
+                for j in y - 1..=y + 1 {
+                    out[j * w + x - 1..j * w + x + 2].fill(true);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Sums of a mask, for any box in four reads.
+struct Sums {
+    w: usize,
+    v: Vec<u32>,
+}
+
+impl Sums {
+    fn new(m: &[bool], w: usize, h: usize) -> Sums {
+        let mut v = vec![0u32; (w + 1) * (h + 1)];
+        for y in 0..h {
+            let mut row = 0;
+            for x in 0..w {
+                row += m[y * w + x] as u32;
+                v[(y + 1) * (w + 1) + x + 1] = v[y * (w + 1) + x + 1] + row;
+            }
+        }
+        Sums { w: w + 1, v }
+    }
+
+    fn of(&self, [x0, y0, x1, y1]: Area) -> u32 {
+        let at = |x: usize, y: usize| self.v[y * self.w + x];
+        at(x1, y1) + at(x0, y0) - at(x1, y0) - at(x0, y1)
+    }
+}
+
+/// Cells of `step` pixels that hold a set pixel, joined with their neighbours.
+fn groups(set: impl Fn(usize) -> bool, w: usize, h: usize, step: usize) -> Vec<Vec<(usize, usize)>> {
+    let (gw, gh) = (w.div_ceil(step), h.div_ceil(step));
+    let mut on = vec![false; gw * gh];
+    for y in 0..h {
+        for x in 0..w {
+            if set(y * w + x) {
+                on[y / step * gw + x / step] = true;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for start in 0..gw * gh {
+        if !on[start] {
+            continue;
+        }
+        on[start] = false;
+        let mut todo = vec![start];
+        let mut cells = Vec::new();
+        while let Some(i) = todo.pop() {
+            let (cx, cy) = (i % gw, i / gw);
+            cells.push((cx, cy));
+            for j in cy.saturating_sub(1)..(cy + 2).min(gh) {
+                for k in cx.saturating_sub(1)..(cx + 2).min(gw) {
+                    if on[j * gw + k] {
+                        on[j * gw + k] = false;
+                        todo.push(j * gw + k);
+                    }
+                }
+            }
+        }
+        out.push(cells);
+    }
+    out
+}
+
+/// The most differing ink in any window over the group, in mm².
+fn score(sums: &Sums, cells: &[(usize, usize)], step: usize, w: usize, h: usize) -> f64 {
+    let half = WINDOW / 2;
+    cells
+        .iter()
+        .map(|&(cx, cy)| {
+            let (x, y) = (cx * step + step / 2, cy * step + step / 2);
+            sums.of([
+                x.saturating_sub(half),
+                y.saturating_sub(half),
+                (x + half).min(w),
+                (y + half).min(h),
+            ])
+        })
+        .max()
+        .unwrap_or(0) as f64
+        / (MM * MM)
+}
+
+fn bounds(cells: &[(usize, usize)], step: usize, w: usize, h: usize) -> Area {
+    cells.iter().fold([w, h, 0, 0], |a, &(cx, cy)| {
+        [
+            a[0].min(cx * step),
+            a[1].min(cy * step),
+            a[2].max(((cx + 1) * step).min(w)),
+            a[3].max(((cy + 1) * step).min(h)),
+        ]
+    })
+}
+
+fn region(kind: Kind, a: Area) -> Region {
+    let mm = |v: usize| (v as f64 / MM) as f32;
+    Region {
+        kind,
+        x: mm(a[0]),
+        y: mm(a[1]),
+        width: mm(a[2] - a[0]),
+        height: mm(a[3] - a[1]),
+    }
+}
+
+/// The cells whose print cannot be judged: faint, blurred or not in the scan.
+fn unclear(ink: &Ink) -> (Vec<bool>, usize) {
+    let (w, h) = (ink.reference.w, ink.reference.h);
+    let gw = w.div_ceil(CELL);
+    let gh = h.div_ceil(CELL);
+    let mut out = vec![false; gw * gh];
+    for cy in 0..gh {
+        for cx in 0..gw {
+            let (mut printed, mut lost, mut total) = (0, 0, 0u32);
+            let mut dark = [0u32; 256];
+            let mut steep = [0u32; 256];
+            for y in cy * CELL..((cy + 1) * CELL).min(h) {
+                for x in cx * CELL..((cx + 1) * CELL).min(w) {
+                    let i = y * w + x;
+                    if ink.masked[i] {
+                        continue;
+                    }
+                    let print = ink.reference.px[i] < INK;
+                    printed += print as u32;
+                    if ink.outside[i] {
+                        lost += print as u32;
+                        continue;
+                    }
+                    let v = ink.scan.px[i];
+                    total += 1;
+                    dark[v as usize] += 1;
+                    let next = ink.scan.at(x as isize + 2, y as isize).abs_diff(v);
+                    let below = ink.scan.at(x as isize, y as isize + 2).abs_diff(v);
+                    steep[next.max(below) as usize] += 1;
+                }
+            }
+            if printed < 40 {
+                continue;
+            }
+            // The value that a fifth of the print, or 1 pixel in 200, is beyond.
+            let few = (printed / 5).min(total / 200) + 1;
+            let beyond = |hist: &[u32; 256], values: &mut dyn Iterator<Item = usize>| {
+                let mut seen = 0;
+                for v in values {
+                    seen += hist[v];
+                    if seen >= few {
+                        return v as u32;
+                    }
+                }
+                0
+            };
+            let contrast = 255 - beyond(&dark, &mut (0..256)).min(255);
+            let edge = beyond(&steep, &mut (0..256).rev());
+            let faint = contrast >= BLANK && contrast < FAINT;
+            let blurred = contrast >= FAINT && (edge as f64) < SHARP * contrast as f64;
+            out[cy * gw + cx] = lost > 20 || faint || blurred;
+        }
+    }
+    (out, gw)
+}
+
+pub fn find(ink: &Ink) -> Vec<Region> {
+    let (w, h) = (ink.reference.w, ink.reference.h);
+    let reference = mask(&ink.reference.px, w, h, INK, false);
+    let reference_near = mask(&ink.reference.px, w, h, REFERENCE_NEAR, true);
+    let scan = mask(&ink.scan.px, w, h, INK, false);
+    let scan_near = mask(&ink.scan.px, w, h, SCAN_NEAR, true);
+    let (doubt, gw) = unclear(ink);
+    let sure = |i: usize| !ink.masked[i] && !ink.outside[i] && !doubt[i / w / CELL * gw + i % w / CELL];
+    let missing: Vec<bool> = (0..w * h).map(|i| sure(i) && reference[i] && !scan_near[i]).collect();
+    let added: Vec<bool> = (0..w * h).map(|i| sure(i) && scan[i] && !reference_near[i]).collect();
+    let mut out = Vec::new();
+
+    let sums = Sums::new(&missing, w, h);
+    for cells in groups(|i| missing[i], w, h, 6) {
+        if score(&sums, &cells, 6, w, h) >= THRESHOLD {
+            out.push(region(Kind::Different, bounds(&cells, 6, w, h)));
+        }
+    }
+
+    // Cells of 0.5 mm join the strokes of a pen or a stamp.
+    let sums = Sums::new(&added, w, h);
+    let print = Sums::new(&reference, w, h);
+    for cells in groups(|i| added[i], w, h, 6) {
+        if score(&sums, &cells, 6, w, h) < THRESHOLD {
+            continue;
+        }
+        let area = bounds(&cells, 6, w, h);
+        let (mut n, mut coloured, mut touches) = (0u32, 0u32, false);
+        for &(cx, cy) in &cells {
+            for y in cy * 6..((cy + 1) * 6).min(h) {
+                for x in cx * 6..((cx + 1) * 6).min(w) {
+                    if !added[y * w + x] {
+                        continue;
+                    }
+                    n += 1;
+                    coloured += (ink.chroma.px[y * w + x] > 55) as u32;
+                    touches |= print.of([x.saturating_sub(4), y.saturating_sub(4), (x + 5).min(w), (y + 5).min(h)]) > 0;
+                }
+            }
+        }
+        let large = (area[3] - area[1]) as f64 > TALL * MM || (area[2] - area[0]) as f64 > WIDE * MM;
+        if !touches {
+            out.push(region(Kind::Added, area));
+        } else if large || coloured * 2 > n {
+            out.push(region(Kind::Added, area));
+            out.push(region(Kind::Covered, area));
+        } else {
+            out.push(region(Kind::Different, area));
+        }
+    }
+
+    for cells in groups(|i| doubt[i / w / CELL * gw + i % w / CELL], w, h, CELL) {
+        out.push(region(Kind::Unclear, bounds(&cells, CELL, w, h)));
+    }
+    out
+}
+
+/// The scan laid on the page at 150 dpi, with a frame round each region: red
+/// for different, blue for added, orange for covered, purple for unclear.
+pub fn mark(picture: &Rgb, map: &H, field: Option<&Field>, w: usize, h: usize, regions: &[Region]) -> Option<Vec<u8>> {
+    let (mw, mh) = (w / 2, h / 2);
+    let mut px = vec![0u8; mw * mh * 3];
+    for y in 0..mh {
+        for x in 0..mw {
+            let (u, v) = (x as f64 * 2.0 + 0.5, y as f64 * 2.0 + 0.5);
+            let (dx, dy) = field.map_or((0.0, 0.0), |f| f.at(u, v));
+            let p = fit::apply(map, u + dx, v + dy);
+            px[(y * mw + x) * 3..][..3].copy_from_slice(&picture.sample(p.0, p.1));
+        }
+    }
+    for r in regions {
+        let colour = match r.kind {
+            Kind::Different => [220, 20, 30],
+            Kind::Added => [20, 90, 220],
+            Kind::Covered => [235, 140, 0],
+            Kind::Unclear => [140, 60, 180],
+        };
+        // A little outside the region, and Covered outside Added.
+        let pad = if r.kind == Kind::Covered { 7 } else { 3 };
+        let at = |v: f32| (v as f64 * MM / 2.0) as usize;
+        let (x0, y0) = (at(r.x).saturating_sub(pad), at(r.y).saturating_sub(pad));
+        let (x1, y1) = ((at(r.x + r.width) + pad).min(mw), (at(r.y + r.height) + pad).min(mh));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if x < x0 + 3 || x + 3 >= x1 || y < y0 + 3 || y + 3 >= y1 {
+                    px[(y * mw + x) * 3..][..3].copy_from_slice(&colour);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, mw as u32, mh as u32);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(&px).ok()?;
+    writer.finish().ok()?;
+    Some(out)
+}
