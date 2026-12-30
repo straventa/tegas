@@ -1171,7 +1171,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "sha2",
  "unicode-normalization",
@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-office"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "miniz_oxide 0.9.1",
  "pulldown-cmark",
@@ -1214,7 +1214,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-seal"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -1231,7 +1231,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-theme"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "sha2",
  "tegas-core",

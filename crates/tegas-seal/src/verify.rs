@@ -412,7 +412,13 @@ fn check_pdf(
                     ),
                 );
             }
-            match sign::render(container, engine) {
+            // A fault of this computer can spoil one PDF, so a difference must
+            // show two times before the file is called wrong.
+            let made = match sign::render(container, engine) {
+                Ok(pdf) if pdf != container.pdf => sign::render(container, engine),
+                made => made,
+            };
+            match made {
                 Ok(pdf) if pdf == container.pdf => ("yes", None),
                 Ok(_) => (
                     "no",

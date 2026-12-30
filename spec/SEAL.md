@@ -249,7 +249,7 @@ The program that signs does this, in this order:
 6. Check the token as in section 6, and also that the present time is not later than `exp` plus the clock margin, and that `iat` is not earlier than the start of the login minus the clock margin (S5012). A token that is not confirmed is not used.
 7. Sign, delete the throwaway key, and write the signature file.
 
-Sealing is the same, with the role `author`, as the first signature in the file. `seal` makes the PDF itself from the source. It never takes a PDF from outside.
+Sealing is the same, with the role `author`, as the first signature in the file. `seal` makes the PDF itself from the source, two times, and refuses if the two differ (S3009). It never takes a PDF from outside.
 
 The PDF depends only on the source, the profile, the theme and the attachments, never on the time. If the engine needs a date, for the sealed PDF or the signature page, it is 1980-01-01T00:00:00Z. If it needs a name for the document, that is the SHA-256 of the source, in hex. A document with `page-code: yes` also prints a hash of these same inputs on each page (SPEC 4), so the PDF still depends on nothing else.
 
@@ -466,7 +466,7 @@ Any change to the content makes a new version with its own statement, and everyo
 
 ## 11. The final PDF
 
-`finalize` takes a sealed file for which `verify` finds no failure and answers that the PDF matches its source (S7001). Adding the page means reading `document.pdf`, and a program reads only a PDF that it has just made again itself. So a file sealed by another engine version is finalized with that version, or with one that makes the same bytes (12.1). The marker and the signature page name the engine that makes the added part. It adds a signature page behind the sealed PDF and does not make the signed pages again.
+`finalize` takes a sealed file for which `verify` finds no failure and answers that the PDF matches its source (S7001). Adding the page means reading `document.pdf`, and a program reads only a PDF that it has just made again itself. So a file sealed by another engine version is finalized with that version, or with one that makes the same bytes (12.1). The marker and the signature page name the engine that makes the added part. It adds a signature page behind the sealed PDF, also made two times, and does not make the signed pages again.
 
 ```text
 final = document.pdf  marker  added part
@@ -516,7 +516,7 @@ The first row that fits gives the state.
    The names in the third row were first released with engine `0.3.0`. A file that an older engine sealed may hold its own profile with such a name, so it stays `custom` and is never `released`. A statement that claims an older engine gains nothing by it.
 
    A profile that cannot be read is one that breaks a rule of SPEC section 14, such as a member that is missing, wrong or unknown (14.1). It is `wrong` (S3002), unless it is `unknown`. A theme that breaks SPEC section 15 is `wrong`, unless it is `unknown`. For an `unknown` profile the rules are "not checked" if the program cannot read it.
-4. The PDF. If the engine version is the program's own, or one whose PDFs the program makes byte for byte the same, make the PDF again and compare all bytes (S3006). If the engine fails, it is S3009 and the answer is "not checked", because nothing was compared. If step 2 or 3 found that the document, the profile or the theme cannot be used, the PDF is "not checked" (S3007). A higher version is "not checked" (S3007), and the program asks for an update. Any other lower version that was released is "not checked", and the program names the git tag to build it from (S3007). A lower version that never was released is S3008. A program without an engine says "not checked".
+4. The PDF. If the engine version is the program's own, or one whose PDFs the program makes byte for byte the same, make the PDF again and compare all bytes (S3006). If they differ, make it a second time before saying so, because a fault of the computer can spoil one PDF. If the engine fails, it is S3009 and the answer is "not checked", because nothing was compared. If step 2 or 3 found that the document, the profile or the theme cannot be used, the PDF is "not checked" (S3007). A higher version is "not checked" (S3007), and the program asks for an update. Any other lower version that was released is "not checked", and the program names the git tag to build it from (S3007). A lower version that never was released is S3008. A program without an engine says "not checked".
 
    The released engine versions are: `0.1.1`, `0.2.0`, `0.3.0`, `0.4.0`.
 
