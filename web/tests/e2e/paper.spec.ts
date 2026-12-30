@@ -110,7 +110,8 @@ test("clean scans: nothing found, the same report as the command, and files to s
   await expect(page.locator(".verdict")).toContainText(NOTE);
   await expect(page.locator(".tag")).toHaveText("preview");
   await expect(page.getByText("The outer 5 mm of the sheet was not checked.")).toHaveCount(2);
-  await expect(page.getByText("The identity of this page was not checked")).toHaveCount(2);
+  // The fixtures carry page codes, so their identity is checked.
+  await expect(page.getByText("The identity of this page was not checked")).toHaveCount(0);
   await expect(page.getByRole("status")).toContainText("Done.");
   const report = await sameAsCommand(page, info, [ONE, TWO]);
   expect(report["exit-code"]).toBe(0);
@@ -243,8 +244,9 @@ test("a PDF page with more than pictures is not compared", async ({ page }, info
   await sameAsCommand(page, info, scans);
 });
 
-/** Page 1 with another code beside its own, or with its print moved up. */
-async function spoiled(page: Page, name: string, how: "code" | "moved"): Promise<ReturnType<typeof file>> {
+/** Page 1 with another code beside its own, without its code, or with
+ * print moved to the side. */
+async function spoiled(page: Page, name: string, how: "code" | "moved" | "bare"): Promise<ReturnType<typeof file>> {
   await page.goto("/paper.html");
   const made = await page.evaluate(
     async ([source, other, how]) => {
@@ -262,9 +264,15 @@ async function spoiled(page: Page, name: string, how: "code" | "moved"): Promise
       context.drawImage(image, 0, 0);
       const mm = image.width / 210;
       if (how === "moved") {
-        // As after a removed line: what is under it stands 6 mm higher.
-        const [from, to, line] = [150 * mm, image.height - 40 * mm, 6 * mm].map(Math.round) as [number, number, number];
-        context.drawImage(image, 0, from + line, image.width, to - from - line, 0, from, image.width, to - from - line);
+        // The lower part stands 14 mm to the side: sharp print that is not where
+        // the original has it.
+        const [from, to, side] = [100 * mm, image.height - 40 * mm, 14 * mm].map(Math.round) as [number, number, number];
+        context.fillStyle = "white";
+        context.fillRect(0, from, image.width, to - from);
+        context.drawImage(image, 0, from, image.width - side, to - from, side, from, image.width - side, to - from);
+      } else if (how === "bare") {
+        context.fillStyle = "white";
+        context.fillRect(2000, 3150, 250, 250);
       } else {
         // The QR code of another document, with its white margin.
         context.drawImage(await picture(other!), 2000, 3150, 250, 250, 1050, 3100, 250, 250);
@@ -290,6 +298,18 @@ test("a page with two codes that differ is not compared", async ({ page }, info)
   await verdict(page, "A person must look");
   await expect(page.locator(".paper-page").filter({ hasText: "two-codes.png" })).toContainText("a page code that is not valid");
   await sameAsCommand(page, info, scans);
+});
+
+test("a page without a code, compared by its number, says its identity was not checked", async ({ page }) => {
+  const scans = [await spoiled(page, "bare.png", "bare"), TWO];
+  await page.goto("/paper.html");
+  await choose(page, scans);
+  await page.getByLabel("Page number of the first scanned page (optional)").fill("1");
+  await page.getByRole("button", { name: "Compare" }).click();
+  await expect(page.locator("#result")).toBeFocused({ timeout: 120_000 });
+  const bare = page.locator(".paper-page").filter({ hasText: "bare.png" });
+  await expect(bare).toContainText("The identity of this page was not checked");
+  await expect(bare).toContainText("The outer 5 mm of the sheet was not checked.");
 });
 
 test("an encrypted or unread PDF says what to do", async ({ page }) => {
