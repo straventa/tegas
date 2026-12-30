@@ -5,10 +5,17 @@
 
 #![forbid(unsafe_code)]
 
+// The build for the comparison of paper leaves out what it does not use, to
+// stay small.
+#[cfg(any(feature = "engine", not(feature = "paper")))]
 mod document;
 #[cfg(feature = "engine")]
 mod engine;
+#[cfg(any(feature = "engine", not(feature = "paper")))]
 mod export;
+#[cfg(feature = "paper")]
+mod paper;
+#[cfg(any(feature = "engine", not(feature = "paper")))]
 mod sealed;
 
 use wasm_bindgen::prelude::wasm_bindgen;

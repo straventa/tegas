@@ -12,8 +12,13 @@ crate-type = ["cdylib", "rlib"]
 [features]
 # The PDF engine. The pages load the build with it only when it is needed.
 engine = ["tegas-theme/more-fonts"]
+# The comparison of paper. `web/paper.html` loads a build that holds only it,
+# besides the few lines that every build has.
+paper = ["dep:tegas-compare", "dep:tegas-paper"]
 
 [dependencies]
+tegas-compare = { path = "../tegas-compare", optional = true }
+tegas-paper = { path = "../tegas-paper", optional = true }
 tegas-core = { path = "../tegas-core" }
 tegas-data = { path = "../tegas-data" }
 tegas-office = { path = "../tegas-office" }
