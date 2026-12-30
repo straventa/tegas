@@ -73,17 +73,17 @@ HEIC is refused with a clear message.
 6. **Local fit.** 12 mm blocks, normalised correlation, sub-pixel, smoothed. A block may not leave its neighbours by more than 0.5 mm; otherwise it is "moved", so a shifted line is not hidden.
 7. **Ink maps.** Divide the scan by its local paper brightness, which removes shadow. Threshold the reference as a printer would. This matters: without it, clean pages scored as high as a 3 changed to 8 [sim].
 8. **Two differences**, with 1 pixel tolerance: *missing* = printed in the original, absent on paper; *added* = ink on paper only. Sum each in a 1.5 mm window.
-9. **Sort each region:**
+9. **Sort each region.** The print is compared tile by tile: the original, blurred like the scan, is fitted to each tile of 20 px, and what is left over is measured against the local contrast. Where the page cannot be matched, nothing on it is called different: **if under 75 % of the tiles of a page correlate above 0.8, the page is Unclear as a whole and has no Different boxes.**
 
 | Region | Report |
 |---|---|
-| missing print | **Different** |
-| added, touches print, letter-sized (3 to 8, period to comma) | **Different**, also if made by pen |
+| print that differs from the fitted original | **Different**, also if made by pen |
+| the same, inside or touching a stamp or pen group (large or coloured added ink) | **Covered, not checked** |
 | added, clear of print (margin, blank field, signature box) | **Added** |
 | added, touches print, larger than about 2 line heights or coloured | **Added**, and the print under it is **Covered, not checked** |
 | little contrast or sharpness | **Unclear, not checked** |
 
-Colour only helps; black pen is separated by size and shape. If in doubt, choose Different. A page with crisp ink that does not correlate is Different, never Unclear.
+Colour only helps; black pen is separated by size and shape. If in doubt, choose Different, except on a page that is Unclear as a whole. Boxes of one kind that touch or overlap are one box.
 
 10. **Across pages:** order does not matter. List missing, repeated and foreign pages. The QR box is masked, since its payload was compared.
 

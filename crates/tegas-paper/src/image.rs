@@ -72,6 +72,32 @@ impl Gray {
     }
 }
 
+/// A Gaussian blur over seven pixels. The three pixels along each edge are left
+/// as they are across, and become zero at the top and bottom.
+pub fn blur(v: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
+    let k: [f32; 7] =
+        std::array::from_fn(|i| (-((i as f32 - 3.0).powi(2)) / (2.0 * sigma * sigma)).exp());
+    let sum: f32 = k.iter().sum();
+    let k = k.map(|v| v / sum);
+    let mut across = v.to_vec();
+    for y in 0..h {
+        let row = &v[y * w..(y + 1) * w];
+        for x in 3..w.saturating_sub(3) {
+            across[y * w + x] = row[x - 3..x + 4].iter().zip(k).map(|(v, k)| v * k).sum();
+        }
+    }
+    let mut out = vec![0f32; w * h];
+    for y in 3..h.saturating_sub(3) {
+        for (i, f) in k.iter().enumerate() {
+            let from = &across[(y + i - 3) * w..(y + i - 2) * w];
+            for (o, v) in out[y * w..(y + 1) * w].iter_mut().zip(from) {
+                *o += v * f;
+            }
+        }
+    }
+    out
+}
+
 /// A scanned page, three bytes a pixel.
 pub struct Rgb {
     pub w: usize,

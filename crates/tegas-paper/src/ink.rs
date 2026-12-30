@@ -4,7 +4,7 @@
 use crate::fit::{self, Point, H};
 use crate::image::{Gray, Rgb};
 use crate::page::Found;
-use crate::{local, regions, ScanPage, Status, MM};
+use crate::{glyph, local, regions, ScanPage, Status, MM};
 
 /// The ink of the two pictures on the grid of the original.
 pub struct Ink<'a> {
@@ -81,8 +81,11 @@ pub fn compare(
         }
     }
     let field = local::fit(reference, &first);
-    let ink = lay(reference, picture, &flat, &map, &field, code);
-    result.regions = regions::find(&ink);
+    let mut ink = lay(reference, picture, &flat, &map, &field, code);
+    let glyphs = glyph::compare(reference, &ink.scan, &ink.masked);
+    glyphs.settle(&mut ink.scan);
+    glyphs.settle(&mut ink.chroma);
+    result.regions = regions::find(&ink, &glyphs);
     result.marked = regions::mark(picture, &map, Some(&field), w, h, &result.regions);
 }
 

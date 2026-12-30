@@ -1,6 +1,7 @@
 //! Sorting what differs into regions, and drawing them.
 
 use crate::fit::{self, H};
+use crate::glyph::Glyphs;
 use crate::image::Rgb;
 use crate::ink::Ink;
 use crate::local::Field;
@@ -10,12 +11,11 @@ use crate::{Kind, Region, MM};
 const INK: u8 = 150;
 /// Text is darker than this; the rules of a table often are not.
 const TEXT: u8 = 110;
-/// Print that counts as there, when looking for missing or added ink.
-const SCAN_NEAR: u8 = 205;
+/// Print that counts as there, when looking for added ink.
 const REFERENCE_NEAR: u8 = 215;
-/// The window in which differing ink is summed: 1.5 mm.
+/// The window in which added ink is summed: 1.5 mm.
 const WINDOW: usize = 18;
-/// The least differing ink in a window that is reported, in mm².
+/// The least added ink in a window that is reported, in mm².
 const THRESHOLD: f64 = 0.035;
 /// Added ink higher or wider than this is more than a letter.
 const TALL: f64 = 9.0;
@@ -26,6 +26,8 @@ const FAINT: u32 = 95;
 const BLANK: u32 = 35;
 /// The steepest edge of a sharp block, as a part of its contrast.
 const SHARP: f64 = 0.22;
+/// Under this share of well matching tiles, the page is not judged.
+const MATCHED: f32 = 0.75;
 /// The side of the cells that are judged unclear: 12 mm.
 const CELL: usize = 142;
 
@@ -116,7 +118,7 @@ fn groups(
     out
 }
 
-/// The most differing ink in any window over the group, in mm².
+/// The most added ink in any window over the group, in mm².
 fn score(sums: &Sums, cells: &[(usize, usize)], step: usize, w: usize, h: usize) -> f64 {
     let half = WINDOW / 2;
     cells
@@ -245,31 +247,64 @@ fn bleeding(reference: &[bool], w: usize, h: usize) -> Vec<bool> {
         .collect()
 }
 
-pub fn find(ink: &Ink) -> Vec<Region> {
+/// Whether two boxes touch or overlap, with `pad` pixels to spare.
+fn meet(a: Area, b: Area, pad: usize) -> bool {
+    a[0] <= b[2] + pad && b[0] <= a[2] + pad && a[1] <= b[3] + pad && b[1] <= a[3] + pad
+}
+
+/// Boxes that touch or overlap, joined into one, until none do.
+fn join(mut areas: Vec<Area>, w: usize, h: usize) -> Vec<Area> {
+    // Cells of 0.5 mm; neighbouring cells count as touching.
+    const STEP: usize = 6;
+    let gw = w.div_ceil(STEP);
+    loop {
+        let mut on = vec![false; gw * h.div_ceil(STEP)];
+        for a in &areas {
+            for y in a[1] / STEP..a[3].div_ceil(STEP) {
+                on[y * gw + a[0] / STEP..y * gw + a[2].div_ceil(STEP)].fill(true);
+            }
+        }
+        let parts = groups(|i| on[i / w / STEP * gw + i % w / STEP], w, h, STEP);
+        let mut part = vec![0; on.len()];
+        for (n, cells) in parts.iter().enumerate() {
+            for &(x, y) in cells {
+                part[y * gw + x] = n;
+            }
+        }
+        let mut joined = vec![[w, h, 0, 0]; parts.len()];
+        for a in &areas {
+            let j = &mut joined[part[a[1] / STEP * gw + a[0] / STEP]];
+            *j = [
+                j[0].min(a[0]),
+                j[1].min(a[1]),
+                j[2].max(a[2]),
+                j[3].max(a[3]),
+            ];
+        }
+        let done = joined.len() == areas.len();
+        areas = joined;
+        if done {
+            return areas;
+        }
+    }
+}
+
+pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
     let (w, h) = (ink.reference.w, ink.reference.h);
     let reference = mask(&ink.reference.px, w, h, INK, false);
     let reference_near = mask(&ink.reference.px, w, h, REFERENCE_NEAR, true);
     let scan = mask(&ink.scan.px, w, h, INK, false);
-    let scan_near = mask(&ink.scan.px, w, h, SCAN_NEAR, true);
     let (doubt, gw) = unclear(ink);
     let bar = bleeding(&reference, w, h);
     let sure = |i: usize| {
         !ink.masked[i] && !ink.outside[i] && !bar[i] && !doubt[i / w / CELL * gw + i % w / CELL]
     };
-    let missing: Vec<bool> = (0..w * h)
-        .map(|i| sure(i) && reference[i] && !scan_near[i])
-        .collect();
     let added: Vec<bool> = (0..w * h)
         .map(|i| sure(i) && scan[i] && !reference_near[i])
         .collect();
-    let mut out = Vec::new();
-
-    let sums = Sums::new(&missing, w, h);
-    for cells in groups(|i| missing[i], w, h, 6) {
-        if score(&sums, &cells, 6, w, h) >= THRESHOLD {
-            out.push(region(Kind::Different, bounds(&cells, 6, w, h)));
-        }
-    }
+    let (mut different, mut marks, mut covered) = (Vec::new(), Vec::new(), Vec::new());
+    // Stamps and pen: added ink that is large or coloured.
+    let mut pens = Vec::new();
 
     // Cells of 0.5 mm join the strokes of a pen or a stamp.
     let sums = Sums::new(&added, w, h);
@@ -299,18 +334,49 @@ pub fn find(ink: &Ink) -> Vec<Region> {
         }
         let large =
             (area[3] - area[1]) as f64 > TALL * MM || (area[2] - area[0]) as f64 > WIDE * MM;
+        let pen = large || coloured * 2 > n;
+        if pen {
+            pens.push(area);
+        }
+        // Small ink on print is for the comparison of the print to judge.
         if !touches {
-            out.push(region(Kind::Added, area));
-        } else if large || coloured * 2 > n {
-            out.push(region(Kind::Added, area));
-            out.push(region(Kind::Covered, area));
-        } else {
-            out.push(region(Kind::Different, area));
+            marks.push(area);
+        } else if pen {
+            marks.push(area);
+            covered.push(area);
         }
     }
 
-    for cells in groups(|i| doubt[i / w / CELL * gw + i % w / CELL], w, h, CELL) {
-        out.push(region(Kind::Unclear, bounds(&cells, CELL, w, h)));
+    let bad: Vec<bool> = (0..w * h).map(|i| sure(i) && glyphs.differs(i)).collect();
+    let pad = MM as usize;
+    for cells in groups(|i| bad[i], w, h, 6) {
+        let area = bounds(&cells, 6, w, h);
+        if pens.iter().any(|&p| meet(p, area, pad)) {
+            covered.push(area);
+        } else {
+            different.push(area);
+        }
+    }
+
+    // A page that mostly does not match is not judged at all.
+    let lost = glyphs.matched() < MATCHED;
+    if lost {
+        different.clear();
+    }
+    let mut out = Vec::new();
+    for (kind, areas) in [
+        (Kind::Different, different),
+        (Kind::Added, marks),
+        (Kind::Covered, covered),
+    ] {
+        out.extend(join(areas, w, h).into_iter().map(|a| region(kind, a)));
+    }
+    if lost {
+        out.push(region(Kind::Unclear, [0, 0, w, h]));
+    } else {
+        for cells in groups(|i| doubt[i / w / CELL * gw + i % w / CELL], w, h, CELL) {
+            out.push(region(Kind::Unclear, bounds(&cells, CELL, w, h)));
+        }
     }
     out
 }

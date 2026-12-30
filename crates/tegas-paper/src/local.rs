@@ -2,7 +2,6 @@
 
 use crate::fit::Block;
 use crate::image::Gray;
-use crate::MM;
 
 /// 12 mm blocks, half over each other.
 const SIZE: usize = 142;
@@ -31,56 +30,105 @@ impl Field {
     }
 }
 
-/// The offset of a block, along each axis that its print says something of.
-type Offset = (Option<f64>, Option<f64>);
+/// How much a bend of the sheet costs against a block that is off it.
+const STIFF: f64 = 1.0;
 
-/// How far each block of the original stands from the same place in `warped`.
-/// A block may not leave the median of its neighbours by more than 0.5 mm, so
-/// that a shifted line is not followed and hidden.
+/// How far each block of the original stands from the same place in `warped`,
+/// as a smooth sheet: a block far off it, such as a shifted line, stops
+/// counting, so that it is not followed and hidden.
 pub fn fit(reference: &Gray, warped: &Gray) -> Field {
     let w = reference.w.saturating_sub(SIZE) / STEP + 1;
     let h = reference.h.saturating_sub(SIZE) / STEP + 1;
-    let raw: Vec<Offset> = (0..w * h)
+    let (xs, ys): (Vec<_>, Vec<_>) = (0..w * h)
         .map(|i| {
             let Some(block) = Block::new(reference, i % w * STEP, i / w * STEP, SIZE, 3) else {
                 return (None, None);
             };
             let (dx, dy, c) = block.search(warped, 14);
-            let good = c > 0.5;
+            let good = c > 0.6;
             (
                 (good && block.holds.0).then_some(dx),
                 (good && block.holds.1).then_some(dy),
             )
         })
-        .collect();
-    let median = |mut v: Vec<f64>| {
-        v.sort_by(f64::total_cmp);
-        v.get(v.len() / 2).copied()
-    };
-    // The median of the blocks around, further out where there is little print.
-    let around = |i: usize, pick: fn(&Offset) -> Option<f64>| {
-        let (x, y) = (i % w, i / w);
-        for reach in [2, 5, w.max(h)] {
-            let near: Vec<f64> = (y.saturating_sub(reach)..(y + reach + 1).min(h))
-                .flat_map(|j| {
-                    (x.saturating_sub(reach)..(x + reach + 1).min(w)).map(move |k| j * w + k)
-                })
-                .filter_map(|j| pick(&raw[j]))
-                .collect();
-            if near.len() >= 3 {
-                return median(near).unwrap_or(0.0);
-            }
-        }
-        0.0
-    };
-    let most = 0.5 * MM;
-    let offset = (0..w * h)
-        .map(|i| {
-            let m = (around(i, |p| p.0), around(i, |p| p.1));
-            let x = raw[i].0.filter(|v| (v - m.0).abs() <= most).unwrap_or(m.0);
-            let y = raw[i].1.filter(|v| (v - m.1).abs() <= most).unwrap_or(m.1);
-            (x, y)
-        })
+        .unzip();
+    let offset = smooth(&xs, w, h)
+        .into_iter()
+        .zip(smooth(&ys, w, h))
         .collect();
     Field { w, h, offset }
+}
+
+/// The smoothest sheet through the offsets that agree: second differences cost,
+/// and weights fall off with the distance from the sheet. Each round is solved
+/// by conjugate gradients.
+fn smooth(raw: &[Option<f64>], w: usize, h: usize) -> Vec<f64> {
+    let mut sheet = vec![0.0; w * h];
+    if raw.iter().flatten().count() < 3 {
+        return sheet;
+    }
+    let apply = |f: &[f64], weight: &[f64]| -> Vec<f64> {
+        let mut out: Vec<f64> = f.iter().zip(weight).map(|(f, w)| f * (w + 1e-5)).collect();
+        let mut add = |at: [usize; 4], k: [f64; 4], cost: f64| {
+            let d: f64 = at.iter().zip(k).map(|(&i, k)| k * f[i]).sum();
+            for (&i, k) in at.iter().zip(k) {
+                out[i] += cost * d * k;
+            }
+        };
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                if x + 2 < w {
+                    add([i, i + 1, i + 2, i], [1.0, -2.0, 1.0, 0.0], STIFF);
+                }
+                if y + 2 < h {
+                    add([i, i + w, i + 2 * w, i], [1.0, -2.0, 1.0, 0.0], STIFF);
+                }
+                if x + 1 < w && y + 1 < h {
+                    add(
+                        [i, i + 1, i + w, i + w + 1],
+                        [1.0, -1.0, -1.0, 1.0],
+                        2.0 * STIFF,
+                    );
+                }
+            }
+        }
+        out
+    };
+    for scale in [6.0f64, 4.0, 2.5, 1.5, 1.0, 1.0] {
+        let weight: Vec<f64> = raw
+            .iter()
+            .zip(&sheet)
+            .map(|(r, f)| {
+                r.map_or(0.0, |r| {
+                    let e = (r - f) / scale;
+                    1.0 / (1.0 + e * e).powi(2)
+                })
+            })
+            .collect();
+        let target = raw.iter().zip(&weight).map(|(r, w)| r.unwrap_or(0.0) * w);
+        let mut rest: Vec<f64> = target
+            .zip(apply(&sheet, &weight))
+            .map(|(a, b)| a - b)
+            .collect();
+        let mut step = rest.clone();
+        let mut size: f64 = rest.iter().map(|v| v * v).sum();
+        for _ in 0..600 {
+            if size < 1e-8 {
+                break;
+            }
+            let q = apply(&step, &weight);
+            let a = size / step.iter().zip(&q).map(|(a, b)| a * b).sum::<f64>();
+            for i in 0..w * h {
+                sheet[i] += a * step[i];
+                rest[i] -= a * q[i];
+            }
+            let next: f64 = rest.iter().map(|v| v * v).sum();
+            for i in 0..w * h {
+                step[i] = rest[i] + next / size * step[i];
+            }
+            size = next;
+        }
+    }
+    sheet
 }

@@ -17,26 +17,26 @@ pub fn apply(h: &H, x: f64, y: f64) -> Point {
     )
 }
 
-fn solve(mut a: [[f64; 8]; 8], mut b: [f64; 8]) -> Option<H> {
-    for c in 0..8 {
-        let p = (c..8).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
+pub fn solve<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; N]> {
+    for c in 0..N {
+        let p = (c..N).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
         if a[p][c].is_nan() || a[p][c].abs() < 1e-12 {
             return None;
         }
         a.swap(c, p);
         b.swap(c, p);
-        for r in 0..8 {
+        for r in 0..N {
             if r != c {
                 let f = a[r][c] / a[c][c];
-                for k in c..8 {
+                for k in c..N {
                     a[r][k] -= f * a[c][k];
                 }
                 b[r] -= f * b[c];
             }
         }
     }
-    let mut x = [0.0; 8];
-    for i in 0..8 {
+    let mut x = [0.0; N];
+    for i in 0..N {
         x[i] = b[i] / a[i][i];
     }
     Some(x)
@@ -172,8 +172,8 @@ impl Block {
             variance += p.2 * p.2;
         }
         let holds = (
-            gx > 0.08 * gy && gx / n > 20.0,
-            gy > 0.08 * gx && gy / n > 20.0,
+            gx > 0.3 * gy && gx / n > 20.0,
+            gy > 0.3 * gx && gy / n > 20.0,
         );
         (variance / n >= 120.0).then_some(Block {
             x,
@@ -317,10 +317,271 @@ fn pass(
     (robust(&pairs, h, 0.7 * k as f64), used)
 }
 
-/// The map from the original to the scan, starting from the corners of the two
-/// codes. The blocks near the code come first and each pass reaches further, so
-/// that a slanted photo is not guessed far from what is known.
+/// The map from the original to the scan. It starts from every pixel of the two
+/// codes, once taken flat and once slanted, and from their four corners, and
+/// keeps the start that the print of the page matches best.
 pub fn from_code(
+    reference: &Gray,
+    scan: &Gray,
+    original: [Point; 4],
+    found: [Point; 4],
+) -> Option<H> {
+    let first: Vec<Pair> = original.iter().copied().zip(found).collect();
+    let near = middle_of(&original);
+    let (quarter, half) = (reference.shrink(4), reference.shrink(2));
+    let mut best: Option<(f64, H)> = None;
+    let mut offer = |fit: f64, h: H| {
+        // A later start must be clearly better.
+        if best.as_ref().is_none_or(|b| fit > b.0 * 1.01 + 0.1) {
+            best = Some((fit, h));
+        }
+    };
+    if let Some(affine) = least_squares(&first, Model::Affine) {
+        // What a slant costs, and how far off a block may be for each pixel of
+        // its distance from the code.
+        for (cost, slack) in [(1e9, 0.004), (3.0, 0.025)] {
+            let Some(mut h) = whole_code(reference, scan, affine, &original, cost) else {
+                continue;
+            };
+            let corners: Vec<Pair> = original
+                .iter()
+                .map(|&(x, y)| ((x, y), apply(&h, x, y)))
+                .collect();
+            for (reach, slack) in [
+                (60.0, slack),
+                (110.0, slack),
+                (180.0, slack),
+                (500.0, slack),
+                (500.0, 0.01),
+                (500.0, 0.0),
+            ] {
+                h = held(&quarter, scan, h, 4, 48, near, reach * MM, &corners, slack).0;
+            }
+            let (h, fit) = held(&half, scan, h, 2, 96, near, 500.0 * MM, &corners, 0.0);
+            offer(fit, h);
+        }
+    }
+    if let Some(h) = from_corners(reference, scan, original, found) {
+        let (_, fit) = held(&half, scan, h, 2, 96, near, 500.0 * MM, &first, 0.0);
+        offer(fit, h);
+    }
+    best.map(|b| b.1)
+}
+
+fn middle_of(corners: &[Point; 4]) -> Point {
+    (
+        corners.iter().map(|p| p.0).sum::<f64>() / 4.0,
+        corners.iter().map(|p| p.1).sum::<f64>() / 4.0,
+    )
+}
+
+/// Like `pass`, but the four corners are never left out. Gives the map and the
+/// sum of the correlations of the blocks that matched.
+#[allow(clippy::too_many_arguments)]
+fn held(
+    r: &Gray,
+    scan: &Gray,
+    h: H,
+    k: usize,
+    size: usize,
+    near: Point,
+    reach: f64,
+    corners: &[Pair],
+    slack: f64,
+) -> (H, f64) {
+    let warped = warp_small(scan, &h, k, r.w, r.h);
+    let step = size * 3 / 4;
+    let mut pairs: Vec<Pair> = corners.to_vec();
+    let centre = |v: usize| (v as f64 + (size as f64 - 1.0) / 2.0 + 0.5) * k as f64 - 0.5;
+    let mut sum = 0.0;
+    for y0 in (0..r.h.saturating_sub(size)).step_by(step) {
+        for x0 in (0..r.w.saturating_sub(size)).step_by(step) {
+            let (cx, cy) = (centre(x0), centre(y0));
+            let far = (cx - near.0).hypot(cy - near.1);
+            if far > reach {
+                continue;
+            }
+            let Some(block) = Block::new(r, x0, y0, size, 2) else {
+                continue;
+            };
+            if !(block.holds.0 && block.holds.1) {
+                continue;
+            }
+            let radius = 5 + (slack * far / k as f64).min(40.0) as isize;
+            let (dx, dy, c) = block.search(&warped, radius);
+            if c < 0.6 {
+                continue;
+            }
+            sum += c;
+            pairs.push(((cx, cy), apply(&h, cx + dx * k as f64, cy + dy * k as f64)));
+        }
+    }
+    let fixed = corners.len();
+    let mut out = h;
+    let miss = |h: &H, p: &Pair| {
+        let q = apply(h, p.0 .0, p.0 .1);
+        (q.0 - p.1 .0).hypot(q.1 - p.1 .1)
+    };
+    for round in 0..7 {
+        if pairs.len() <= fixed {
+            break;
+        }
+        let mut off: Vec<f64> = pairs[fixed..].iter().map(|p| miss(&out, p)).collect();
+        off.sort_by(f64::total_cmp);
+        let wide = [8.0, 4.0, 2.0].get(round).copied().unwrap_or(1.0);
+        let cut = (2.5 * off[off.len() / 2]).max(0.7 * k as f64 * wide);
+        let kept: Vec<Pair> = pairs
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| *i < fixed || miss(&out, p) <= cut)
+            .map(|p| *p.1)
+            .collect();
+        if kept.len() <= fixed {
+            break;
+        }
+        let model = if kept.len() >= fixed + 4 {
+            Model::Projective
+        } else {
+            Model::Affine
+        };
+        match least_squares(&kept, model) {
+            Some(n) => out = n,
+            None => break,
+        }
+    }
+    (out, sum)
+}
+
+/// The map fitted to every pixel of the code (Gauss-Newton), from `start`.
+/// `cost` holds the slant down. `None` when the code then matches poorly.
+fn whole_code(
+    reference: &Gray,
+    scan: &Gray,
+    start: H,
+    corners: &[Point; 4],
+    cost: f64,
+) -> Option<H> {
+    const PAD: f64 = 6.0;
+    let low = |f: fn(&Point) -> f64| corners.iter().map(f).fold(f64::MAX, f64::min) - PAD;
+    let high = |f: fn(&Point) -> f64| corners.iter().map(f).fold(0.0, f64::max) + PAD;
+    let (x0, y0) = (
+        low(|p| p.0).max(8.0) as usize,
+        low(|p| p.1).max(8.0) as usize,
+    );
+    let x1 = (high(|p| p.0) as usize).min(reference.w.saturating_sub(8));
+    let y1 = (high(|p| p.1) as usize).min(reference.h.saturating_sub(8));
+    // A code is some 20 mm; anything else is not worth the work.
+    let side = 8..(80.0 * MM) as usize;
+    if !side.contains(&x1.saturating_sub(x0)) || !side.contains(&y1.saturating_sub(y0)) {
+        return None;
+    }
+    let (bw, bh) = (x1 - x0 + 8, y1 - y0 + 8);
+    let mut print = vec![0f32; bw * bh];
+    for y in 0..bh {
+        for x in 0..bw {
+            print[y * bw + x] =
+                1.0 - reference.px[(y0 - 4 + y) * reference.w + x0 - 4 + x] as f32 / 255.0;
+        }
+    }
+    let (cx, cy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+    let dark = |x: f64, y: f64| 1.0 - scan.sample(x, y) / 255.0;
+    let mut best: Option<(f64, H)> = None;
+    for sigma in [0.7, 1.1, 1.6] {
+        let model = crate::image::blur(&print, bw, bh, sigma);
+        let (mut h, mut score, mut slant) = (start, 0.0, [0.0; 2]);
+        for round in 0..12 {
+            let mut a = [[0.0; 10]; 10];
+            let mut b = [0.0; 10];
+            let (mut n, mut sm, mut so, mut mm, mut oo, mut mo) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            for y in (y0..y1).step_by(2) {
+                for x in (x0..x1).step_by(2) {
+                    let q = model[(y - y0 + 4) * bw + x - x0 + 4] as f64;
+                    let (u, v) = apply(&h, x as f64, y as f64);
+                    let o = dark(u, v);
+                    let gu = (dark(u + 1.0, v) - dark(u - 1.0, v)) * 0.5;
+                    let gv = (dark(u, v + 1.0) - dark(u, v - 1.0)) * 0.5;
+                    let (dx, dy) = ((x as f64 - cx) / 100.0, (y as f64 - cy) / 100.0);
+                    // A small change of the map (affine, then slant), offset
+                    // and gain.
+                    let slope = gu * dx + gv * dy;
+                    let row = [
+                        gu * dx,
+                        gu * dy,
+                        gu,
+                        gv * dx,
+                        gv * dy,
+                        gv,
+                        dx * slope,
+                        dy * slope,
+                        -1.0,
+                        -q,
+                    ];
+                    for i in 0..10 {
+                        b[i] -= row[i] * o;
+                        for j in 0..10 {
+                            a[i][j] += row[i] * row[j];
+                        }
+                    }
+                    n += 1.0;
+                    sm += q;
+                    so += o;
+                    mm += q * q;
+                    oo += o * o;
+                    mo += q * o;
+                }
+            }
+            let (vm, vo) = (mm - sm * sm / n, oo - so * so / n);
+            score = (mo - sm * so / n) / (vm * vo).sqrt();
+            if round == 11 {
+                break;
+            }
+            for (i, row) in a.iter_mut().enumerate().take(8) {
+                row[i] *= 1.0 + 1e-6;
+            }
+            for i in 0..2 {
+                a[6 + i][6 + i] += cost;
+                b[6 + i] -= cost * slant[i];
+            }
+            let Some(d) = solve(a, b) else {
+                break;
+            };
+            slant = [slant[0] + d[6], slant[1] + d[7]];
+            // An exact map through the corners of the box, moved.
+            let moved: Vec<Pair> = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+                .iter()
+                .map(|&(x, y)| {
+                    let (x, y) = (x as f64, y as f64);
+                    let (dx, dy) = ((x - cx) / 100.0, (y - cy) / 100.0);
+                    let (u, v) = apply(&h, x, y);
+                    let w = d[6] * dx + d[7] * dy;
+                    (
+                        (x, y),
+                        (
+                            u + d[0] * dx + d[1] * dy + d[2] + w * dx,
+                            v + d[3] * dx + d[4] * dy + d[5] + w * dy,
+                        ),
+                    )
+                })
+                .collect();
+            match least_squares(&moved, Model::Projective) {
+                Some(next) => h = next,
+                None => break,
+            }
+            if d[..8].iter().all(|v| v.abs() < 0.002) {
+                break;
+            }
+        }
+        if score > 0.8 && best.as_ref().is_none_or(|b| score > b.0) {
+            best = Some((score, h));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// The map starting from the four corners of the two codes. The blocks near the
+/// code come first and each pass reaches further, so that a slanted photo is
+/// not guessed far from what is known.
+fn from_corners(
     reference: &Gray,
     scan: &Gray,
     original: [Point; 4],

@@ -46,24 +46,29 @@ impl Code {
 pub type Found = ([(f64, f64); 4], String);
 
 /// The first QR that starts with `TEGAS`. A small code on a whole page is
-/// missed quite often, so it is tried again on each edge of the page, larger,
-/// blurred and at fixed thresholds.
+/// missed quite often, so it is tried again on each edge and corner of the
+/// page, larger, blurred and at fixed thresholds.
 pub fn find(g: &Gray) -> Option<Found> {
     let (w, h) = (g.w, g.h);
-    // Left, top, width, height: the whole page, then the four edges.
+    // Left, top, width, height: the whole page, the four edges, the four
+    // corners.
     let areas = [
         (0, 0, w, h),
         (w / 4, h * 3 / 4, w / 2, h / 4),
         (w / 4, 0, w / 2, h / 4),
         (0, h / 4, w / 4, h / 2),
         (w * 3 / 4, h / 4, w / 4, h / 2),
+        (w * 2 / 3, h * 3 / 4, w / 3, h / 4),
+        (0, h * 3 / 4, w / 3, h / 4),
+        (0, 0, w / 3, h / 4),
+        (w * 2 / 3, 0, w / 3, h / 4),
     ];
     let attempt = |area: (usize, usize, usize, usize), way: u8| {
         catch_unwind(AssertUnwindSafe(|| read(g, area, way)))
             .ok()
             .flatten()
     };
-    // The edges first: they are cheap, and that is where the code is.
+    // The edges and corners first: they are cheap, and that is where the code is.
     areas[1..]
         .iter()
         .find_map(|&a| attempt(a, 0))

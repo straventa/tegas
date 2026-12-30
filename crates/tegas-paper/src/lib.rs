@@ -6,6 +6,7 @@
 //! decides.
 
 mod fit;
+mod glyph;
 mod image;
 mod ink;
 mod input;
