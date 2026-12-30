@@ -317,3 +317,22 @@ fn white_text_on_a_filled_area_is_added() {
         page.regions
     );
 }
+
+#[test]
+fn a_change_far_from_the_ink_of_a_long_stroke_is_different() {
+    let (source, doc) = document();
+    let sheet = gen::print(&doc.pdf, 0, 600);
+    let edited = source.replacen("Jalan Contoh 2, Sidoarjo", "Jalan Contoh 7, Sidoarjo", 1);
+    let other = gen::forge(&edited, "straventa@1.0", &doc).expect("the edit exports");
+    let mut changed = gen::print(&other, 0, 600);
+    let place = gen::changed(&sheet, &changed, 600).expect("page 1 changed");
+    assert!(place[0] > 39.0, "{place:?}");
+    gen::margin_stroke(&mut changed, 600);
+    let scan = gen::capture(&changed, 600, Capture::Scan, 0, &mut Rng::new(34));
+    let page = gen::compare(&doc.pdf, &scan);
+    assert!(
+        gen::over(&page.regions, place, &[Kind::Different]),
+        "{place:?} {:?}",
+        page.regions
+    );
+}

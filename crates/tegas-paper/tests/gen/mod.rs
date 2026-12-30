@@ -982,3 +982,12 @@ pub fn white_on_dark(sheet: &mut Sheet, dpi: u32, rng: &mut Rng) -> Option<[f64;
     }
     Some([dx, dy, dx + W, dy + H])
 }
+
+/// A thin pen line down the left margin and along the bottom one. Its box spans
+/// most of the page; its ink is nowhere near the text.
+pub fn margin_stroke(sheet: &mut Sheet, dpi: u32) {
+    let k = dpi as f64 / 25.4;
+    let (w, h) = (sheet.w as f64 / k, sheet.h as f64 / k);
+    fill(sheet, dpi, [9.0, 30.0, 9.5, h - 9.0], 40);
+    fill(sheet, dpi, [9.0, h - 9.5, w - 60.0, h - 9.0], 40);
+}
