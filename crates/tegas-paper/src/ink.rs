@@ -9,6 +9,8 @@ use crate::{glyph, local, regions, ScanPage, Status, MM};
 /// The dpi floors: 150 and 250 as documented, less 2, as the fit of a scan at
 /// just that resolution comes out a little under it.
 const COARSEST: f64 = 148.0;
+/// Two axes of a scan this near to each other are one resolution.
+const ALIKE: f64 = 0.9;
 const FULL: f64 = 248.0;
 /// The outer millimetres of the sheet in which nothing is compared: a scanner
 /// shows shadows and the edge of the paper there.
@@ -52,13 +54,29 @@ pub fn compare(
         result.status = Status::NotMatched;
         return;
     };
-    let (a, b) = (
-        fit::apply(&map, 0.0, reference.h as f64 / 2.0),
-        fit::apply(&map, reference.w as f64, reference.h as f64 / 2.0),
-    );
-    let dpi = 300.0 * (b.0 - a.0).hypot(b.1 - a.1) / reference.w as f64
-        * picture.shrunk as f64
-        * picture.fine;
+    // The pixels of the scan in one of the original, across and down, through
+    // the middle of the page.
+    let along = |from: Point, to: Point| {
+        let (a, b) = (
+            fit::apply(&map, from.0, from.1),
+            fit::apply(&map, to.0, to.1),
+        );
+        (b.0 - a.0).hypot(b.1 - a.1) / (to.0 - from.0).hypot(to.1 - from.1)
+    };
+    let (w, h) = (reference.w as f64, reference.h as f64);
+    let across = along((0.0, h / 2.0), (w, h / 2.0));
+    let down = along((w / 2.0, 0.0), (w / 2.0, h));
+    // A picture with fewer dots one way than the other, such as a fax, counts
+    // by the fewer. A small difference is the lean of a phone or the error of
+    // the fit, and does not count.
+    let scale = if down < across * ALIKE {
+        down
+    } else if across < down * ALIKE {
+        across.min(down)
+    } else {
+        across
+    };
+    let dpi = 300.0 * scale * picture.shrunk as f64 * picture.fine;
     if !dpi.is_finite() || !(20.0..=5000.0).contains(&dpi) {
         result.status = Status::NotMatched;
         return;
