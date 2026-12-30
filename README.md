@@ -142,7 +142,7 @@ tegas check response.json --against Order --schema api.tegas
 
 If a document has several data sections, name one for `json`, `yaml` and the like: `--section KEY`. `response.json` is your own file.
 
-`tegas compare scan.pdf --with report.tegasx -o checked` marks where a scan of the printed paper differs from the PDF. The web page `paper.html` does the same in the browser. It is a preview: [check a paper that comes back](docs/guides/paper-and-digital-signing.md#6-check-a-paper-that-comes-back).
+`tegas compare scan.pdf --with report.tegasx -o checked` marks where a scan of the printed paper differs from the PDF. The web page `paper.html` does the same in the browser. It is a preview: it does not check the outer 5 mm of a sheet, and finding nothing does not show that a paper or a signature is genuine. See [check a paper that comes back](docs/guides/paper-and-digital-signing.md#6-check-a-paper-that-comes-back).
 
 A target that cannot say something in your document stops with an error. `--allow NAME` accepts a loss by its name. No file is replaced without `--force`.
 

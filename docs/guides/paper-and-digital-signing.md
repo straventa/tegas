@@ -98,8 +98,25 @@ The code helps to find sheets that were mixed up or lost by mistake. It does not
 | covered, not checked | Print under a pen or a stamp. It may or may not be the same |
 | unclear, not checked | Too faint, too blurred or too bent to compare. **This is not "unchanged"** |
 | missing, twice, another document | A page was not scanned, was scanned more than once, or its code names another document or version |
+| does not match the original | The print can be read but is not where the PDF has it, such as after a removed line. The whole page is marked unclear. **Check the whole page** |
+| more than pictures (`not-pictures`) | A page of a scan PDF holds text, a drawing, a note or a layer besides its pictures. It was not compared. Look at it, or save the scan as PNG or JPEG |
+| page code not valid, or two that differ (`bad-code`) | The page was not compared. A person must look |
+| the outer 5 mm: not checked | Said for every compared page |
+| identity not checked | The scan and the original do not both have a readable page code. The report says only how the page compares, not that it is a print of this document |
 
-The exit code is 0 when all pages were compared and nothing was found, 1 when print differs or a page is of another document, 3 when a person must look, and 2 when it could not run. A signed paper gives 3, because of the signature. `--json` prints the report for programs.
+The exit code is 0 when all pages were compared and nothing was found, 1 when print differs or does not match, or a page is of another document, 3 when a person must look, and 2 when it could not run. A signed paper gives 3, because of the signature. `--json` prints the report for programs.
+
+An encrypted PDF, or one with a filter such as JBIG2 or LZW, is not read. For a scan, save it as PNG or JPEG. For the original, use a copy without a password, or the sealed file.
+
+What the check **cannot see**:
+
+- The outer 5 mm of the sheet. Writing there can go unnoticed.
+- Very light ink or light correction on an even area, and faint marks close to print (within about 0.5 mm).
+- Text moved to another line may not be marked at all.
+- Whether the paper is the sheet that was signed. A good copy, or a reprint of the same text, looks the same.
+- Who wrote a mark, or whether a signature or a stamp was copied.
+- The back of a sheet, or a page that was not scanned.
+- Without page codes, whether a page is a print of this document at all.
 
 The limits:
 

@@ -11,7 +11,7 @@ Tegas is early work. Signatures are previews: do not use them for real sign-offs
 
 The [format](../spec/SPEC.md) and [sealed files](../spec/SEAL.md) are drafts. Nothing in the format is frozen until spec version 1.0 is declared.
 
-`tegas compare`, which checks a scan of a printed paper against its PDF, is a preview. Its report, its JSON and what it marks may change in any version. Its numbers are from [simulated paper](../bench/paper-compare.md) only.
+`tegas compare`, which checks a scan of a printed paper against its PDF, is a preview. Its report, its JSON and what it marks may change in any version. Its numbers are from [simulated paper](../bench/paper-compare.md) only. It does not check the outer 5 mm of a sheet, and finding nothing does not show that a paper or a signature is genuine ([what it cannot see](guides/paper-and-digital-signing.md#6-check-a-paper-that-comes-back)).
 
 ## What a new engine version means for sealed files
 
