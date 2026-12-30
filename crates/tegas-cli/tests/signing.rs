@@ -7,7 +7,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use common::{command, folder, text, Provider, APP, GOOGLE};
+use common::{command, folder, home, text, Provider, APP, GOOGLE};
 
 const SOURCE: &str = "---\nformat: 1\nprofile: site-note@1.0\ntitle: Gate check\n---\n\n## Result\n\nThe gate opens in [3]{count} seconds. See [gate-01.txt]{evidence}.\n";
 const PROFILE: &str = r#"{
@@ -48,30 +48,6 @@ fn run(home: &Path, args: &[&str]) -> Output {
 
 fn s(path: &Path) -> &str {
     path.to_str().unwrap()
-}
-
-/// A home with the trusted list: the company file of client.example, fetched
-/// over HTTPS, and the registration of the author's company.
-fn home(dir: &Path, provider: &Provider) -> PathBuf {
-    let home = dir.join("home");
-    let mut add = command(&home);
-    add.args(["trust", "add", "client.example"])
-        .args(provider.net());
-    ok(&add.output().unwrap());
-    ok(&run(
-        &home,
-        &[
-            "trust",
-            "register",
-            "--issuer",
-            &provider.issuer,
-            "--client-id",
-            APP,
-            "--domain",
-            "vendor.example",
-        ],
-    ));
-    home
 }
 
 struct Round {

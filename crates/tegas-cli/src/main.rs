@@ -6,7 +6,8 @@
 //! Exit codes: 0 all is right, 1 a document has errors (or `fmt --check` found
 //! a file to format), 2 the command could not run, 3 `verify` or `stamp` found no
 //! failure but could not check something, or a signature was written without
-//! the time stamp that was asked for.
+//! the time stamp that was asked for, or `compare` found something that a
+//! person must look at (1: print differs or a page of another document).
 
 #![forbid(unsafe_code)]
 
@@ -69,6 +70,9 @@ enum Command {
     Finalize(commands::seal::FinalizeArgs),
     /// Check a sealed file, and its final PDF
     Verify(commands::verify::Args),
+    /// Compare a scan of a printed document with its sealed file or PDF
+    /// (preview)
+    Compare(commands::compare::Args),
     /// Put an e-Meterai on a final PDF with your own provider account (not
     /// tested with a real provider)
     Stamp(commands::stamp::Args),
@@ -103,6 +107,7 @@ fn main() -> ExitCode {
         Command::Status(args) => commands::seal::status(args, global),
         Command::Finalize(args) => commands::seal::finalize(args, global),
         Command::Verify(args) => commands::verify::run(args, global),
+        Command::Compare(args) => commands::compare::run(args, global),
         Command::Stamp(args) => commands::stamp::run(args, global),
         Command::Trust(command) => commands::trust::run(command, global),
         Command::Keys(command) => commands::keys::run(command, global),

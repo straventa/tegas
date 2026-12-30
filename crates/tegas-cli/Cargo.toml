@@ -16,6 +16,7 @@ tegas-theme = { path = "../tegas-theme", features = ["more-fonts"] }
 tegas-render = { path = "../tegas-render" }
 tegas-data = { path = "../tegas-data" }
 tegas-office = { path = "../tegas-office" }
+tegas-paper = { path = "../tegas-paper" }
 tegas-seal = { path = "../tegas-seal" }
 tegas-stamp = { path = "../tegas-stamp" }
 clap = { workspace = true, features = ["env"] }
@@ -28,6 +29,10 @@ getrandom = "0.4"
 
 [dev-dependencies]
 base64 = "0.22"
+# To make the made-up scans of the `compare` tests, with the generator of
+# tegas-paper.
+hayro = { version = "=0.7.1", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "arithmetic"] }

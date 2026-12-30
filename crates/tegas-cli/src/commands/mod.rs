@@ -1,4 +1,5 @@
 pub mod check;
+pub mod compare;
 pub mod export;
 pub mod fmt;
 pub mod import;
