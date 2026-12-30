@@ -10,7 +10,7 @@ All people, companies, providers and keys are made up. The keys come from fixed 
 
 | File | Holds |
 |---|---|
-| `parts.json` | One example each of the DSSE bytes, the login nonce and the hash for a time stamp. Binary values are in hex |
+| `parts.json` | One example each of the DSSE bytes, the login nonce, the hash for a time stamp and the hash of a page code. Binary values are in hex |
 | `lists.json` | Company files, trusted lists, key lists, key sets and discovery documents. `code` is the expected code, or `null` if the text is good. `from` is the domain or issuer that it was fetched for |
 | `common/` | The trusted list, the key list and the PDF that most cases use |
 | `cases/NAME/` | One case: `case.json`, `expected.json` and the files they name |

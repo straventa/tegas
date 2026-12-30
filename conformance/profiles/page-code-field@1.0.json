@@ -1,0 +1,10 @@
+{
+  "profile-format": 1,
+  "rule-set": 1,
+  "name": "page-code-field",
+  "version": "1.0",
+  "title": "A field named page-code, for tests",
+  "untagged-total": "error",
+  "fields": {"page-code": "count"},
+  "rules": []
+}

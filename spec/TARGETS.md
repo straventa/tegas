@@ -353,6 +353,7 @@ Word shows the layout of a theme in a simpler way: the facts are always a table,
 ## 14. PDF and HTML
 
 - **PDF.** Formulas are typeset with the maths font Libertinus Math. The text a reading program gets for a formula is its source. A formula is never cut: one that is wider than its page stops the export. A formula in a line of text does not break across lines.
+- **Page code.** A document with `page-code: yes` (SPEC 4) prints the code in the footer of its PDF only. HTML, Word, Excel, Markdown and LaTeX leave the key out of the front matter lines and print no code. A Word file that is read back does not give the key again unless it holds the source (`--embed-source`).
 - **HTML.** Formulas are MathML Core, with the source in an `annotation` of the encoding `application/x-tex`. The maths font is inside the file only if the document has maths.
 
 ## 15. CSV

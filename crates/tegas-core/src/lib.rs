@@ -25,6 +25,7 @@ pub mod json;
 pub mod math;
 pub mod model;
 mod names;
+pub mod page_code;
 mod pattern;
 pub mod profile;
 mod section;

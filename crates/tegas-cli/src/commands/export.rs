@@ -127,7 +127,8 @@ pub fn load(
     Ok((source, report, files))
 }
 
-fn theme(global: &Global, report: &Report) -> Result<Theme, String> {
+/// The theme of the document, with its name and the bytes of its file.
+fn theme(global: &Global, report: &Report) -> Result<(Theme, String, Vec<u8>), String> {
     let id = report
         .document
         .as_ref()
@@ -136,7 +137,20 @@ fn theme(global: &Global, report: &Report) -> Result<Theme, String> {
     let bytes = global
         .theme(id)
         .ok_or_else(|| format!("the theme `{id}` was not found"))?;
-    Theme::parse(id, &bytes).map_err(|e| e.to_string())
+    let theme = Theme::parse(id, &bytes).map_err(|e| e.to_string())?;
+    Ok((theme, id.to_string(), bytes))
+}
+
+/// The stamp of a PDF, with the page code if the document asks for one.
+fn stamp(
+    global: &Global,
+    source: &[u8],
+    report: &Report,
+    (theme_id, theme): (&str, &[u8]),
+    files: &Attachments,
+) -> tegas_render::Stamp {
+    let profiles = |id: &str| global.profile(id);
+    engine::page_stamp(source, report, &profiles, theme_id, theme, files)
 }
 
 /// Prints a line for each character that the fonts of a PDF or LaTeX file do
@@ -159,8 +173,8 @@ fn why_not_made(file: &Path, source: &[u8], error: &RenderError) -> String {
 /// sealing library only passes on a text, so the PDF is tried once more.
 pub fn why_not_sealed(file: &Path, attachments: Option<&Path>, global: &Global) -> Option<String> {
     let (source, report, files) = load(global, file, attachments, None).ok()?;
-    let theme = theme(global, &report).ok()?;
-    let stamp = engine::stamp(engine::hex(&source));
+    let (theme, id, bytes) = theme(global, &report).ok()?;
+    let stamp = stamp(global, &source, &report, (&id, &bytes), &files);
     let error = tegas_render::render_pdf(&report, &theme, &files, &stamp).err()?;
     matches!(error, RenderError::NoGlyph(_)).then(|| why_not_made(file, &source, &error))
 }
@@ -227,16 +241,15 @@ pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
         return Ok(Outcome::Wrong);
     }
     let bytes: Vec<u8> = match args.to {
-        To::Html => tegas_render::render_html(&report, &theme(global, &report)?, &files)
+        To::Html => tegas_render::render_html(&report, &theme(global, &report)?.0, &files)
             .map_err(|e| e.to_string())?
             .into_bytes(),
-        To::Pdf => tegas_render::render_pdf(
-            &report,
-            &theme(global, &report)?,
-            &files,
-            &engine::stamp(engine::hex(&source)),
-        )
-        .map_err(|e| why_not_made(&args.file, &source, &e))?,
+        To::Pdf => {
+            let (theme, id, bytes) = theme(global, &report)?;
+            let stamp = stamp(global, &source, &report, (&id, &bytes), &files);
+            tegas_render::render_pdf(&report, &theme, &files, &stamp)
+                .map_err(|e| why_not_made(&args.file, &source, &e))?
+        }
         To::Docx | To::Xlsx => {
             let profiles = |id: &str| global.profile(id);
             let themes = |id: &str| global.theme(id);
@@ -262,11 +275,11 @@ pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
                 )
             })?
         }
-        To::Md => tegas_render::render_markdown(&report, &theme(global, &report)?)
+        To::Md => tegas_render::render_markdown(&report, &theme(global, &report)?.0)
             .map_err(|e| e.to_string())?
             .into_bytes(),
         To::Latex => {
-            let made = tegas_render::render_latex(&report, &theme(global, &report)?, &files)
+            let made = tegas_render::render_latex(&report, &theme(global, &report)?.0, &files)
                 .map_err(|e| why_not_made(&args.file, &source, &e))?;
             write_beside(args.output.as_deref(), &made.files, args.force)?;
             for warning in &made.warnings {

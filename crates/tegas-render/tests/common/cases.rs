@@ -255,7 +255,7 @@ pub fn attachments(files: &[&str]) -> Attachments {
 
 /// The released profiles, and `blank@1.0` from the conformance files, which
 /// asks for nothing.
-fn profiles(id: &str) -> Option<Vec<u8>> {
+pub fn profiles(id: &str) -> Option<Vec<u8>> {
     match id {
         "blank@1.0" => {
             Some(include_bytes!("../../../../conformance/profiles/blank@1.0.json").to_vec())
@@ -294,6 +294,7 @@ pub fn stamp() -> Stamp {
         minute: 30,
         second: 0,
         id: "test-document".into(),
+        page_code: None,
     }
 }
 

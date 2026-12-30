@@ -147,10 +147,26 @@ These keys belong to the format. A value of the wrong type is T1502.
 | `lang` | language | no |
 | `theme` | same shape as `profile` | no |
 | `contents` | a whole number from `2` to `6` | no |
+| `page-code` | `yes` | no |
 
 **Contents list.** `contents: N` asks for a list of the headings of levels 2 to N, also those of data and model sections, in document order. Each line is the text of the heading, without the links that its values make. The list stands after the title and the front matter and before the first block. In a PDF the body then starts on a new page. If no heading fits, nothing is shown. The list is not a section. It has no key and is not in the PDF bookmarks. The key is not shown among the front matter. PDF, HTML, Word, Markdown and LaTeX show the list. Excel, CSV and JSON do not.
 
 One exception keeps older files right: a profile may declare `contents` in `fields`. Then the key is an ordinary field of that profile, and there is no list. Released profiles do not do this. A `contents` value is not checked when the profile is not known (T2001), as no output is made then.
+
+**Page code.** `page-code: yes` asks for a code on every page of a PDF, so that a printed page can be matched with its document and its page number. No key means no code; any other value is T1502. The key is not shown among the front matter. Only a PDF prints the code ([TARGETS](TARGETS.md)). As with `contents`, a profile may declare `page-code` in `fields`, and then it is an ordinary field and there is no code. **A code never shows that the words on a paper are unchanged, because it can be copied together with the page.** It helps to find sheets that were mixed up or lost by mistake, and does not stop a person who copies a code. All sheets must come from one PDF: another engine may break the pages elsewhere and print the same code.
+
+The hash, with `frame` of [SEAL](SEAL.md) section 4.4 and `H` = SHA-256 (32 bytes):
+
+```text
+hash = SHA-256(frame("tegas-page-code-v1", H(source), profile-id, H(profile), theme-id, H(theme),
+                     name1, H(file1), name2, H(file2), ...))
+```
+
+- `source` is the standard form (section 10). `profile` and `theme` are the bytes of the files used, and `profile-id` and `theme-id` their names such as `blank@1.0`.
+- The files are those that the document names, in images and `evidence` values, sorted by the bytes of their names. Other attached files are not part of the hash. If one of these parts is missing, there is no code.
+- The hash does not hold the PDF, the signers or the engine version.
+
+**What is printed.** The hash is written in base32 with the alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, from the first bit, the last character padded with zero bits: 52 characters. Each footer has the title, the page as `2/5`, the first 16 characters as `XXXX-XXXX-XXXX-XXXX`, and a QR code of the text `TEGAS1 2/5 ` followed by all 52 characters. The QR code is of version 4, level Q, mask 0, in alphanumeric mode, black on white, with 33 modules of 0.5 mm and a quiet zone of 4 modules, so a square of 20.5 mm. It holds no address and no title. A reader should not rely on one look at the whole page: it should also look at the bottom right corner alone, enlarged and with other thresholds. A document of more than 999 pages has no PDF with a code. The bottom margin is at least 32 mm, so the pages can break differently from the same document without the key. A signature page has no code and is not counted in `2/5`. The 16 printed characters are for a quick look only: an author can make two documents that share them, so a real check compares all 52 characters of the QR code. A worked example is in `conformance/seal/parts.json`.
 
 All other keys come from the profile (section 14). A key that neither declares is T2012. The order of the other keys is free and is kept.
 

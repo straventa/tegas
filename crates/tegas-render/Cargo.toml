@@ -15,6 +15,7 @@ typst = "=0.15.1"
 typst-layout = "=0.15.1"
 typst-pdf = "=0.15.1"
 comemo = "=0.5.1"
+qrcodegen = "=1.8.0"
 lopdf = { version = "=0.48.0", default-features = false }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
@@ -25,5 +26,7 @@ name = "wasm_bytes"
 crate-type = ["cdylib"]
 
 [dev-dependencies]
+# Only to read the QR codes of the pages back.
+rqrr = { version = "=0.11.0", default-features = false }
 # The tests make every style.
 tegas-theme = { path = "../tegas-theme", features = ["more-fonts"] }

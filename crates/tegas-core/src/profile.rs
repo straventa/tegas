@@ -673,6 +673,13 @@ pub fn contents_depth(document: &Document, profile: Option<&Profile>) -> Option<
     document.front_value("contents")?.parse().ok()
 }
 
+/// Whether a document asks for a page code on its pages. A profile that
+/// declares the field `page-code` takes the key over (SPEC 4).
+pub fn wants_page_code(document: &Document, profile: Option<&Profile>) -> bool {
+    !profile.is_some_and(|p| p.fields.contains_key("page-code"))
+        && document.front_value("page-code") == Some("yes")
+}
+
 /// The title of the contents list, which only the language sets.
 pub fn contents_title(lang: &str) -> &'static str {
     if lang.split('-').next() == Some("id") {
@@ -694,8 +701,17 @@ pub(crate) fn check(
         pos(f.span.start.line, f.span.end.column - f.raw.chars().count())
     });
     let close = pos(front.close, 1);
-    // A declared `contents` is found in `fields` and is then an ordinary key.
-    let core = ["format", "profile", "title", "lang", "theme", "contents"];
+    // A declared `contents` or `page-code` is found in `fields` and is then an
+    // ordinary key.
+    let core = [
+        "format",
+        "profile",
+        "title",
+        "lang",
+        "theme",
+        "contents",
+        "page-code",
+    ];
     for field in &front.fields {
         if !core.contains(&field.key.as_str()) && !profile.fields.contains_key(&field.key) {
             sink.add(

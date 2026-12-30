@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use sha2::{Digest, Sha256};
 use tegas_core::ast::RowKind;
 use tegas_core::math;
+use tegas_core::page_code::{payload, printed as printed_code};
 use tegas_core::Report;
 use tegas_theme::{font_family, Facts, Layout, PageSize, Palette, Theme, Title, FONTS, MATHS};
 use typst::diag::{FileError, FileResult, SourceDiagnostic};
@@ -18,6 +19,8 @@ use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World};
 use typst_layout::PagedDocument;
 use typst_pdf::{PdfOptions, PdfStandard, PdfStandards, Timestamp};
+
+use qrcodegen::{Mask, QrCode, QrCodeEcc, QrSegment, Version};
 
 use crate::model::{self, Block, Node};
 use crate::{Attachments, RenderError, SignaturePage, Stamp};
@@ -698,7 +701,7 @@ fn compile(
     stamp: &Stamp,
     standard: PdfStandard,
     maths: bool,
-) -> Result<Vec<u8>, RenderError> {
+) -> Result<(Vec<u8>, usize), RenderError> {
     let date = Datetime::from_ymd_hms(
         i32::from(stamp.year),
         stamp.month,
@@ -734,7 +737,7 @@ fn compile(
 }
 
 /// Whether the engine stopped at a character that no font could show.
-fn lacks_glyph(made: &Result<Vec<u8>, RenderError>) -> bool {
+fn lacks_glyph(made: &Result<(Vec<u8>, usize), RenderError>) -> bool {
     matches!(made, Err(RenderError::Engine(why)) if why.contains("could not be displayed with"))
 }
 
@@ -803,7 +806,7 @@ fn export(
     stamp: &Stamp,
     date: Datetime,
     standard: PdfStandard,
-) -> Result<Vec<u8>, RenderError> {
+) -> Result<(Vec<u8>, usize), RenderError> {
     let result = typst::compile::<PagedDocument>(world)
         .output
         .map_err(|e| match messages(&e) {
@@ -825,7 +828,10 @@ fn export(
                     .map_err(|e| RenderError::Engine(e.message().to_string()))?,
                 ..PdfOptions::default()
             };
-            typst_pdf::pdf(&document, &options).map_err(|e| RenderError::Engine(messages(&e)))
+            let pages = document.pages().len();
+            typst_pdf::pdf(&document, &options)
+                .map(|pdf| (pdf, pages))
+                .map_err(|e| RenderError::Engine(messages(&e)))
         });
     // The engine keeps results between calls. Do not let them pile up.
     comemo::evict(0);
@@ -836,7 +842,7 @@ fn document_data(
     report: &Report,
     theme: &Theme,
     attachments: &Attachments,
-) -> Result<(Value, bool), RenderError> {
+) -> Result<(Value, bool, bool), RenderError> {
     let model = model::build(report, theme)?;
     let mut size = Size::default();
     size.text(&model.title);
@@ -894,7 +900,59 @@ fn document_data(
     if let (Value::Dict(members), Some(list)) = (&mut data, &model.contents) {
         members.insert(Str::from("contents"), contents(list, 24));
     }
-    Ok((data, model.maths))
+    Ok((data, model.maths, model.page_code))
+}
+
+/// The side of a QR code of version 4, in modules.
+const MODULES: i32 = 33;
+
+/// The dark modules of the QR code of `text`, as `(x, y, width)` runs along
+/// its rows. Version 4, level Q and mask 0 are fixed, so that a page number
+/// cannot change the size of the code.
+fn qr(text: &str) -> Result<Value, RenderError> {
+    let code = QrCode::encode_segments_advanced(
+        &QrSegment::make_segments(text),
+        QrCodeEcc::Quartile,
+        Version::new(4),
+        Version::new(4),
+        Some(Mask::new(0)),
+        false,
+    )
+    .map_err(|_| RenderError::DoesNotFit("A page code has room for 999 pages at most"))?;
+    let number = |n: i32| Value::Int(i64::from(n));
+    let mut runs = Vec::new();
+    for y in 0..MODULES {
+        let mut start = None;
+        for x in 0..=MODULES {
+            // Outside the code every module is light.
+            match (code.get_module(x, y), start) {
+                (true, None) => start = Some(x),
+                (false, Some(from)) => {
+                    runs.push(list([number(from), number(y), number(x - from)]));
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(list(runs))
+}
+
+/// What the footer needs for a page code: the printed code and, for each page,
+/// its QR code.
+fn code_value(hash: &[u8; 32], pages: usize) -> Result<Value, RenderError> {
+    if pages > 999 {
+        return Err(RenderError::DoesNotFit(
+            "A page code has room for 999 pages at most",
+        ));
+    }
+    let all = (1..=pages)
+        .map(|page| qr(&payload(hash, page, pages)))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(dict([
+        ("text", text(printed_code(hash))),
+        ("pages", list(all)),
+    ]))
 }
 
 /// A tagged PDF/A-3b of a document that has no errors. The same input gives
@@ -905,8 +963,34 @@ pub fn render_pdf(
     attachments: &Attachments,
     stamp: &Stamp,
 ) -> Result<Vec<u8>, RenderError> {
-    let (data, maths) = document_data(report, theme, attachments)?;
-    compile(theme, data, stamp, STANDARD, maths)
+    let (mut data, maths, wanted) = document_data(report, theme, attachments)?;
+    if !wanted {
+        return Ok(compile(theme, data, stamp, STANDARD, maths)?.0);
+    }
+    // Never a PDF without the code that the document asks for.
+    let Some(hash) = stamp.page_code else {
+        return Err(RenderError::BadInput(
+            "The document asks for a page code, but none could be made. Attach every file it names",
+        ));
+    };
+    // Each QR code names the number of pages, so the first pass counts them.
+    // The place of a code has a fixed size, so the second pass cannot differ.
+    let with = |data: &mut Value, pages: usize| -> Result<(), RenderError> {
+        if let Value::Dict(members) = data {
+            members.insert(Str::from("code"), code_value(&hash, pages)?);
+        }
+        Ok(())
+    };
+    with(&mut data, 0)?;
+    let (_, pages) = compile(theme, data.clone(), stamp, STANDARD, maths)?;
+    with(&mut data, pages)?;
+    let (pdf, again) = compile(theme, data, stamp, STANDARD, maths)?;
+    if again != pages {
+        return Err(RenderError::Engine(
+            "the page code changed the number of pages".into(),
+        ));
+    }
+    Ok(pdf)
 }
 
 /// Adds a signature page after the last page, as an incremental update. Every
@@ -991,7 +1075,7 @@ pub fn append_signature_page(
         ),
         ("notes", strings(&page.notes)),
     ]);
-    let extra = compile(theme, data, stamp, STANDARD, false)?;
+    let (extra, _) = compile(theme, data, stamp, STANDARD, false)?;
     append(pdf, &extra).map_err(RenderError::Pdf)
 }
 
