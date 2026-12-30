@@ -126,9 +126,14 @@ fn main() {
             seeds.add("lists", token.as_bytes());
         }
     }
+    // The seed of a scan PDF must still be one that is read.
+    let report = tegas_paper::compare(tegas_fuzz::PAGE, tegas_fuzz::SCAN, &Default::default())
+        .expect("readable");
+    assert_ne!(report.pages[0].status, tegas_paper::Status::NotPictures);
     for first in [0, 1] {
         for file in [
             tegas_fuzz::PAGE.to_vec(),
+            tegas_fuzz::SCAN.to_vec(),
             read("crates/tegas-office/tests/data/picture.png"),
         ] {
             seeds.add("scan", &[&[first], &file[..]].concat());

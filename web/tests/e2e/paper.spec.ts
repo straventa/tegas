@@ -108,6 +108,7 @@ test("clean scans: nothing found, the same report as the command, and files to s
   await check(page, [ONE, TWO]);
   await verdict(page, "Nothing found in what was compared");
   await expect(page.locator(".verdict")).toContainText(NOTE);
+  await expect(page.locator(".verdict")).toContainText("Keep and use those pictures, not the scan PDF.");
   await expect(page.locator(".tag")).toHaveText("preview");
   await expect(page.getByText("The outer 5 mm of the sheet was not checked.")).toHaveCount(2);
   // The fixtures carry page codes, so their identity is checked.
