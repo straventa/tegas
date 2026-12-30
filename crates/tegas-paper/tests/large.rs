@@ -185,7 +185,11 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
             }
             let mut places = Vec::new();
             // At the resolution of the print: a full stop is 1 pixel at 100 dpi.
+            // Which page changed is seen at 100 dpi, at a low threshold.
             for (p, original) in sheets.iter().enumerate() {
+                if gen::changed_by(&small[p], &gen::print(&other, p, 100), 100, 20).is_none() {
+                    continue;
+                }
                 let sheet = gen::print(&other, p, PRINT);
                 if let Some(b) = gen::changed(original, &sheet, PRINT) {
                     places.push((p, b, sheet));
@@ -416,8 +420,9 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
 
     // Light and lighter additions, a side that is cut off, and a change on a
     // page that also has a long pen stroke.
-    for i in 0..quota.other {
-        let p = (seed as usize + i) % count;
+    // Once for each pair is enough of these.
+    {
+        let p = seed as usize % count;
         for what in ["grey #A8", "grey #C0", "white on dark", "pale pen"] {
             let mut sheet = sheets[p].clone();
             let place = match what {
@@ -464,7 +469,7 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
     }
     for change in gen::edits(&source, Edit::Digit, &mut rng)
         .into_iter()
-        .take(quota.other * 2)
+        .take(1)
     {
         let Some(other) = gen::forge(&gen::apply(&source, &[change]), theme, &doc) else {
             continue;

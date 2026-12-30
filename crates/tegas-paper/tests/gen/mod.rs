@@ -248,13 +248,18 @@ fn hayro_print(pdf: &[u8], page: usize, dpi: u32) -> Sheet {
 
 /// Where two prints of a page differ, as a box in mm; `None` when they do not.
 pub fn changed(a: &Sheet, b: &Sheet, dpi: u32) -> Option<[f64; 4]> {
+    changed_by(a, b, dpi, 90)
+}
+
+/// [`changed`], counting a pixel whose red differs by more than `least`.
+pub fn changed_by(a: &Sheet, b: &Sheet, dpi: u32, least: u8) -> Option<[f64; 4]> {
     if (a.w, a.h) != (b.w, b.h) {
         return None;
     }
     let mut out: Option<[f64; 4]> = None;
     let k = dpi as f64 / 25.4;
     for i in 0..a.w * a.h {
-        if a.px[i * 3].abs_diff(b.px[i * 3]) > 90 {
+        if a.px[i * 3].abs_diff(b.px[i * 3]) > least {
             let (x, y) = ((i % a.w) as f64 / k, (i / a.w) as f64 / k);
             let o = out.get_or_insert([x, y, x, y]);
             *o = [o[0].min(x), o[1].min(y), o[2].max(x), o[3].max(y)];
