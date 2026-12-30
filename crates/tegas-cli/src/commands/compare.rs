@@ -123,10 +123,12 @@ fn original(path: &Path, global: &Global) -> Result<Original, String> {
     let bytes = context::read_limited(path, MAX_SEALED.max(MAX_FINAL))?;
     if bytes.starts_with(b"%PDF-") {
         // Its pages are drawn to read their codes, within the same time.
-        let pages = scan_pages(&bytes, &Limits::default()).unwrap_or(1);
+        let late = |late| format!("{}: {late}", context::safe_path(path));
+        let (bytes, pages) = counted(bytes, Limits::default()).map_err(late)?;
+        let pages = pages.unwrap_or(1);
         let time = PER_PAGE * u32::try_from(pages.max(1)).unwrap_or(1);
         within(time, move || tegas_compare::from_pdf(bytes))
-            .map_err(|late| format!("{}: {late}", context::safe_path(path)))?
+            .map_err(late)?
             .map_err(|why| refused(path, why))
     } else {
         from_sealed(path, &bytes, global)
@@ -205,6 +207,17 @@ fn within<T: Send + 'static>(
     })
 }
 
+/// Counts the pages of a file, within the time of one page.
+fn counted(
+    bytes: Vec<u8>,
+    limits: Limits,
+) -> Result<(Vec<u8>, Result<usize, Error>), &'static str> {
+    within(PER_PAGE, move || {
+        let pages = scan_pages(&bytes, &limits);
+        (bytes, pages)
+    })
+}
+
 /// Compares every page of every scan file.
 fn scan(args: &Args, original: &Original) -> Result<Vec<Scanned>, String> {
     let limits = Limits::default();
@@ -212,7 +225,9 @@ fn scan(args: &Args, original: &Original) -> Result<Vec<Scanned>, String> {
         let bytes = context::read_limited(path, limits.max_bytes)?;
         let shown = context::safe_path(path);
         let why = |e: Error| format!("{shown}: {}", tegas_compare::scan_words(&e));
-        let pages = scan_pages(&bytes, &limits).map_err(why)?;
+        let late = |late| format!("{shown}: {late}");
+        let (bytes, pages) = counted(bytes, limits).map_err(late)?;
+        let pages = pages.map_err(why)?;
         let pdf = original.pdf.clone();
         let time = PER_PAGE * u32::try_from(pages.max(1)).unwrap_or(1);
         within(time, move || {
@@ -223,7 +238,7 @@ fn scan(args: &Args, original: &Original) -> Result<Vec<Scanned>, String> {
             };
             compare(&pdf, &bytes, &options)
         })
-        .map_err(|late| format!("{shown}: {late}"))?
+        .map_err(late)?
         .map(|r| r.pages)
         .map_err(why)
     };

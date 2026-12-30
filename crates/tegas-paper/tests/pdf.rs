@@ -796,6 +796,18 @@ fn a_device_n_colour_space_is_refused_wherever_it_hides() {
             "{space}"
         );
     }
+    // In the picture's own dictionary.
+    let own = Scan {
+        picture: gen::stream(
+            &format!(
+                "/Subtype /Image /Width 9 /Height 9 /BitsPerComponent 1 \
+                 /ColorSpace [/Indexed {device_n} 1 <00>]"
+            ),
+            &[0; 18],
+        ),
+        ..Scan::default()
+    };
+    assert!(matches!(refused(&own.pdf()), Error::Unreadable(_)));
     // Behind a reference into an object stream.
     let scan = Scan {
         picture: gen::stream(

@@ -384,6 +384,7 @@ fn device_n(value: &Object<'_>) -> bool {
         Object::Name(n) => &**n == b"DeviceN",
         Object::Array(a) => a.raw_iter().any(inside),
         Object::Dict(d) => d.entries().any(|(_, v)| inside(v)),
+        Object::Stream(s) => s.dict().entries().any(|(_, v)| inside(v)),
         _ => false,
     }
 }
