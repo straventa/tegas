@@ -4,6 +4,11 @@
 //! It compares pictures. It does not say that a paper or a signature is
 //! genuine: a page code and a QR are copied along with a page, and a person
 //! decides.
+//!
+//! In a native build a panic of one of the decoders is caught and reported as
+//! unreadable input. In WebAssembly it cannot be caught and ends the module: a
+//! web page must run each comparison in a worker that it can end, after a trap
+//! or a deadline, and report the file as unreadable.
 
 mod fit;
 mod glyph;
@@ -122,6 +127,9 @@ pub enum Status {
     /// compared, so nothing was. Invisible text, as text recognition leaves it,
     /// is allowed.
     NotPictures,
+    /// The page shows a `TEGAS` code that is not valid, or several that say
+    /// different things. It was not compared.
+    BadCode,
 }
 
 #[derive(Clone, Debug)]
@@ -191,7 +199,9 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
             });
             continue;
         };
-        let found = page::find(&picture.gray());
+        let mut codes = page::find_all(&picture.gray());
+        let bad = codes.len() > 1 || codes.iter().any(|(_, t)| Code::parse(t).is_none());
+        let found = codes.pop().filter(|_| !bad);
         let code = found.as_ref().and_then(|(_, text)| Code::parse(text));
         let given = options.page.map(|p| p.saturating_add(index as u32));
         let number = code.as_ref().map(|c| c.page).or(given);
@@ -205,6 +215,11 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
             regions: Vec::new(),
             marked: None,
         };
+        if bad {
+            result.status = Status::BadCode;
+            pages.push(result);
+            continue;
+        }
         let Some(number) = number else {
             pages.push(result);
             continue;
@@ -216,7 +231,10 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
         }
         if drawn.as_ref().is_none_or(|d| d.0 != number) {
             let gray = original.draw(number as usize - 1, limits)?.gray();
-            let code = page::find(&gray);
+            // Only a code that can be read as one, and the only one.
+            let mut found = page::find_all(&gray);
+            found.retain(|(_, t)| Code::parse(t).is_some());
+            let code = found.pop().filter(|_| found.is_empty());
             drawn = Some((number, Original { gray, code }));
         }
         let original = &drawn.as_ref().expect("drawn above").1;

@@ -25,3 +25,4 @@ tegas-theme = { path = "../tegas-theme", features = ["more-fonts"] }
 # JPEG.
 lopdf = { version = "=0.48.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+qrcodegen = "=1.8.0"

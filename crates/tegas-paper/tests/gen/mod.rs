@@ -1061,3 +1061,36 @@ pub fn scan_pdf(jpeg: &[u8], width: f64, content: &str, page: &str) -> Vec<u8> {
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
     ])
 }
+
+/// Draws a QR code with `text` at a place in mm, in modules of 0.6 mm, on white.
+pub fn qr(sheet: &mut Sheet, dpi: u32, x: f64, y: f64, text: &str) {
+    let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Quartile)
+        .expect("a short text");
+    let (size, m) = (code.size(), 0.6);
+    fill(sheet, dpi, [x - 2.4, y - 2.4, x + size as f64 * m + 2.4, y + size as f64 * m + 2.4], 255);
+    for j in 0..size {
+        for i in 0..size {
+            if code.get_module(i, j) {
+                let (a, b) = (x + i as f64 * m, y + j as f64 * m);
+                fill(sheet, dpi, [a, b, a + m, b + m], 0);
+            }
+        }
+    }
+}
+
+/// A page full of the finder squares of QR codes.
+pub fn squares(sheet: &mut Sheet, dpi: u32) {
+    let (w, h) = (sheet.w as f64 * 25.4 / dpi as f64, sheet.h as f64 * 25.4 / dpi as f64);
+    fill(sheet, dpi, [0.0, 0.0, w, h], 255);
+    let mut y = 5.0;
+    while y + 9.0 < h {
+        let mut x = 5.0;
+        while x + 9.0 < w {
+            for (from, to, grey) in [(0.0, 7.0, 0), (1.0, 6.0, 255), (2.0, 5.0, 0)] {
+                fill(sheet, dpi, [x + from, y + from, x + to, y + to], grey);
+            }
+            x += 9.0;
+        }
+        y += 9.0;
+    }
+}

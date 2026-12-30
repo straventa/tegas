@@ -484,3 +484,47 @@ fn a_blank_side_outside_the_picture_is_unclear() {
         page.regions
     );
 }
+
+#[test]
+fn several_or_false_codes_and_another_documents_code() {
+    let (source, gen::Doc { pdf, .. }) = document();
+    let clean = gen::print(&pdf, 0, 600);
+    let check = |sheet: &gen::Sheet, page: Option<u32>| {
+        let scan = gen::capture(sheet, 600, Capture::Scan, 0, &mut Rng::new(81));
+        let options = Options {
+            page,
+            ..Options::default()
+        };
+        tegas_paper::compare(&pdf, &scan, &options)
+            .expect("readable")
+            .pages
+            .remove(0)
+    };
+    let mut decoy = clean.clone();
+    gen::qr(&mut decoy, 600, 90.0, 270.0, "TEGASX");
+    assert_eq!(check(&decoy, Some(1)).status, Status::BadCode);
+    let mut second = clean.clone();
+    let hash = "A".repeat(52);
+    gen::qr(&mut second, 600, 90.0, 262.0, &format!("TEGAS1 1/2 {hash}"));
+    assert_eq!(check(&second, None).status, Status::BadCode);
+    // A code of another document, with the page number given by the caller.
+    let other = gen::export(&source.replacen("221/PKS", "222/PKS", 1), "straventa@1.0")
+        .expect("it exports")
+        .pdf;
+    assert_eq!(
+        check(&gen::print(&other, 0, 600), Some(1)).status,
+        Status::Foreign
+    );
+}
+
+#[test]
+fn a_page_full_of_finder_squares_ends_soon() {
+    let (_, gen::Doc { pdf, .. }) = document();
+    let mut sheet = gen::print(&pdf, 0, 600);
+    gen::squares(&mut sheet, 600);
+    let scan = gen::capture(&sheet, 600, Capture::Scan, 0, &mut Rng::new(82));
+    let started = std::time::Instant::now();
+    let page = gen::compare(&pdf, &scan);
+    assert_eq!(page.status, Status::NoPage);
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}
