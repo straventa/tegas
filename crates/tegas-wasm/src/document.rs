@@ -224,7 +224,10 @@ impl Preview {
     /// The same call as `tegas export pdf`, so the bytes are the same.
     #[cfg(feature = "engine")]
     fn pdf(&self, source: &[u8], report: &Report, theme: &Theme) -> Result<Vec<u8>, String> {
-        let stamp = crate::engine::stamp(crate::engine::hex(source));
+        let id = format!("{}@{}", theme.name, theme.version);
+        let bytes = tegas_theme::builtin_theme(&id).unwrap_or_default();
+        let profiles = |id: &str| profile_of(&self.names, id);
+        let stamp = crate::engine::page_stamp(source, report, &profiles, &id, bytes, &self.names);
         tegas_render::render_pdf(report, theme, &self.names, &stamp)
             .map_err(|e| error(None, &tegas_render::why_not_made(source, &e)))
     }

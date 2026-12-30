@@ -19,7 +19,7 @@ fn theme() -> Theme {
 fn samples_pass_the_accessibility_checks() {
     let theme = theme();
     for (name, report, attachments) in cases::samples() {
-        let (data, maths) = document_data(&report, &theme, &attachments).unwrap();
+        let (data, maths, _) = document_data(&report, &theme, &attachments).unwrap();
         for standard in [PdfStandard::Ua_1, PdfStandard::A_3a] {
             compile(&theme, data.clone(), &cases::stamp(), standard, maths)
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -40,7 +40,7 @@ fn pages(source: &str, files: &[&str]) -> Vec<(Abs, Abs, Vec<Run>)> {
     let report = cases::report(source, &files);
     assert!(!report.has_errors(), "{:?}", report.diagnostics);
     let theme = theme();
-    let (data, maths) = document_data(&report, &theme, &files).unwrap();
+    let (data, maths, _) = document_data(&report, &theme, &files).unwrap();
     let document = typst::compile::<PagedDocument>(&world(&theme, data, maths))
         .output
         .unwrap_or_else(|e| panic!("{}", messages(&e)));
@@ -259,7 +259,7 @@ fn a_place_for_a_pen_is_at_least_40_by_25_mm() {
                 theme.layout.tables = tables;
                 theme.page_size = size;
                 let muted = Palette::of(&theme).muted.to_lowercase();
-                let (data, maths) = document_data(&report, &theme, &Default::default()).unwrap();
+                let (data, maths, _) = document_data(&report, &theme, &Default::default()).unwrap();
                 let document = typst::compile::<PagedDocument>(&world(&theme, data, maths))
                     .output
                     .unwrap_or_else(|e| panic!("{}", messages(&e)));
@@ -298,7 +298,7 @@ fn signers_have_blocks_beside_each_other_in_every_layout() {
             let mut theme = theme();
             theme.layout.tables = tables;
             theme.page_size = size;
-            let (data, maths) = document_data(&report, &theme, &Default::default()).unwrap();
+            let (data, maths, _) = document_data(&report, &theme, &Default::default()).unwrap();
             let document = typst::compile::<PagedDocument>(&world(&theme, data, maths))
                 .output
                 .unwrap_or_else(|e| panic!("{id}: {}", messages(&e)));
@@ -410,7 +410,7 @@ fn the_contents_list_gives_the_page_of_each_heading() {
         if let Some(title) = title {
             theme.layout.title = title;
         }
-        let (data, maths) = document_data(&report, &theme, &Default::default()).unwrap();
+        let (data, maths, _) = document_data(&report, &theme, &Default::default()).unwrap();
         let document = typst::compile::<PagedDocument>(&world(&theme, data, maths))
             .output
             .unwrap_or_else(|e| panic!("{}", messages(&e)));

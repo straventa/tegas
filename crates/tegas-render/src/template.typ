@@ -2,6 +2,13 @@
 // document is in `d` and is only ever placed as a value: there is no `eval` here.
 #let d = sys.inputs.doc
 
+// The QR code of a page code: 33 modules and a quiet zone of 4 on each side.
+#let dot = 0.5mm
+#let side = 41 * dot
+
+// A page code needs room in the bottom margin.
+#let th = if "code" in d { th + (margin: th.margin + (bottom: calc.max(th.margin.bottom, side + 11.5mm))) } else { th }
+
 // A line may break at this mark. It becomes an empty box, so that no character
 // is added to the text of the PDF.
 #let mark = "\u{fdd0}"
@@ -10,6 +17,57 @@
 // The layout choices in force: those of the theme, or the plain ones for the
 // signature page and for a title or front matter that is too long.
 #let lay = d.lay.choices
+
+// The title in the footer is one line. A long one is cut; page 1 shows all.
+#let footer-title() = layout(room => {
+  let fits(t) = measure(t).width <= room.width
+  if fits(d.short) { d.short } else {
+    let all = d.short.clusters()
+    let (low, high) = (0, all.len())
+    while low < high {
+      let middle = calc.quo(low + high + 1, 2)
+      if fits(all.slice(0, middle).join() + "…") { low = middle } else { high = middle - 1 }
+    }
+    all.slice(0, low).join() + "…"
+  }
+})
+
+// The QR code of one page, always black on white. All dark modules are one curve, so that no seam
+// shows between them.
+#let qr(runs) = box(width: side, height: side, fill: white, place(top + left, dx: 4 * dot, dy: 4 * dot, curve(
+  fill: black,
+  stroke: none,
+  ..runs.map(((x, y, w)) => {
+    let (left, right, top, bottom) = (x * dot, (x + w) * dot, y * dot, (y + 1) * dot)
+    (curve.move((left, top)), curve.line((right, top)), curve.line((right, bottom)), curve.line((left, bottom)), curve.close(mode: "straight"))
+  }).flatten(),
+)))
+
+// The footer of a page with a code: the title, then the page and the code, and
+// the QR code at the right. A centered footer has as much room left of the text.
+#let coded-footer() = {
+  // The page and the code stay on one line.
+  let numbers = box({
+    counter(page).display("1/1", both: true)
+    h(1.5em)
+    text(font: d.mono, features: (calt: 0), d.code.text)
+  })
+  let words = {
+    block(footer-title())
+    block(above: 0.5em, numbers)
+  }
+  // The first pass has no QR codes yet.
+  let code = qr(d.code.pages.at(counter(page).get().first() - 1, default: ()))
+  if lay.footer == "centered" {
+    // On a narrow page the room left of the text goes to the text.
+    layout(room => {
+      let spare = if measure(numbers).width <= room.width - 2 * side - 8mm { side } else { 0mm }
+      grid(columns: (spare, 1fr, side), column-gutter: 4mm, align: (left + bottom, center + bottom, right + bottom), [], words, code)
+    })
+  } else {
+    grid(columns: (1fr, side), column-gutter: 4mm, align: (left + bottom, right + bottom), words, code)
+  }
+}
 
 // Page furniture. It is behind the text, in the margins, and is an artifact.
 #let edge = if lay.edge == "top" {
@@ -42,29 +100,21 @@
   footer: context {
     set text(size: th.footer, fill: th.muted)
     if lay.footer == "ruled" { line(length: 100%, stroke: 0.75pt + th.accent); v(-0.6em) }
-    grid(
-      columns: if lay.footer == "centered" { (1fr,) } else { (1fr, auto) },
-      align: if lay.footer == "centered" { center } else { auto },
-      row-gutter: 0.3em,
-      column-gutter: 1em,
-      // One line. A long title is cut here; page 1 shows all of it.
-      layout(room => {
-        let fits(t) = measure(t).width <= room.width
-        if fits(d.short) { d.short } else {
-          let all = d.short.clusters()
-          let (low, high) = (0, all.len())
-          while low < high {
-            let middle = calc.quo(low + high + 1, 2)
-            if fits(all.slice(0, middle).join() + "…") { low = middle } else { high = middle - 1 }
-          }
-          all.slice(0, low).join() + "…"
-        }
-      }),
-      // The signature page is added to another file, so it has no number.
-      if d.kind == "document" { counter(page).display("1 / 1", both: true) },
-    )
+    if "code" in d { coded-footer() } else {
+      grid(
+        columns: if lay.footer == "centered" { (1fr,) } else { (1fr, auto) },
+        align: if lay.footer == "centered" { center } else { auto },
+        row-gutter: 0.3em,
+        column-gutter: 1em,
+        footer-title(),
+        // The signature page is added to another file, so it has no number.
+        if d.kind == "document" { counter(page).display("1 / 1", both: true) },
+      )
+    }
   },
 )
+// The code starts close under the text, so that a printer can reach it.
+#set page(footer-descent: 2mm) if "code" in d
 #set par(leading: th.leading, spacing: th.leading + 0.6em, justify: false)
 #show link: set text(fill: th.accent)
 #show link: underline

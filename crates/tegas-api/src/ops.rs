@@ -273,13 +273,15 @@ fn export(request: &Request) -> Result<Json, String> {
         (None, "html") => tegas_render::render_html(&report, &look()?, &files)
             .map_err(|e| e.to_string())?
             .into_bytes(),
-        (None, "pdf") => tegas_render::render_pdf(
-            &report,
-            &look()?,
-            &files,
-            &engine::stamp(engine::hex(&source)),
-        )
-        .map_err(|e| tegas_render::why_not_made(&source, &e))?,
+        (None, "pdf") => {
+            let look = look()?;
+            let id = format!("{}@{}", look.name, look.version);
+            let bytes = theme(&own_themes, &id).unwrap_or_default();
+            let profiles = |id: &str| profile(&own_profiles, id);
+            let stamp = engine::page_stamp(&source, &report, &profiles, &id, &bytes, &files);
+            tegas_render::render_pdf(&report, &look, &files, &stamp)
+                .map_err(|e| tegas_render::why_not_made(&source, &e))?
+        }
         (None, _) => {
             let profiles = |id: &str| profile(&own_profiles, id);
             let themes = |id: &str| theme(&own_themes, id);

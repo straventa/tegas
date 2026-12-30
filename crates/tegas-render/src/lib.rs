@@ -44,6 +44,9 @@ pub struct Stamp {
     /// Any stable text that names the document, such as a hash. It is not
     /// written into the PDF; only a hash of it is.
     pub id: String,
+    /// The hash of `tegas_core::page_code::page_code`. It is printed only if
+    /// the document asks for a page code.
+    pub page_code: Option<[u8; 32]>,
 }
 
 /// What the signature page shows. Every text is printed exactly as given.
@@ -200,7 +203,7 @@ pub fn glyph_problems(source: &[u8], missing: &[char]) -> Vec<(Option<Pos>, Stri
 /// Raise this with every change that can give other PDF bytes for the same
 /// input: the template, the code that feeds it, value display, the fonts or the
 /// engine. The test `golden_pdf_layout` fails until it is raised.
-const LAYOUT: u32 = 9;
+const LAYOUT: u32 = 10;
 
 /// Names what made a PDF. Another value may give other bytes for the same
 /// input. It holds the layout number and a hash of the template and the fonts.

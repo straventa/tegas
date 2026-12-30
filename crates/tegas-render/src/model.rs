@@ -8,7 +8,7 @@ use tegas_core::ast::{
     Table,
 };
 use tegas_core::math;
-use tegas_core::profile::{contents_depth, contents_title, field_label, Profile};
+use tegas_core::profile::{contents_depth, contents_title, field_label, wants_page_code, Profile};
 use tegas_core::value::TypeName;
 use tegas_core::Report;
 use tegas_theme::{Locale, Theme, DEFAULT_THEME};
@@ -114,6 +114,8 @@ pub(crate) struct Model {
     pub maths: bool,
     /// The document has a place for a pen.
     pub pens: bool,
+    /// The document asks for a page code, which only a PDF prints.
+    pub page_code: bool,
 }
 
 struct Build<'a> {
@@ -604,12 +606,14 @@ pub(crate) fn build(report: &Report, theme: &Theme) -> Result<Model, RenderError
     // A profile with titles has its line last, after the other facts.
     let line = profile.and_then(|p| p.line(&shown_lang));
     let depth = contents_depth(document, profile);
+    let page_code = wants_page_code(document, profile);
     let mut meta = Vec::new();
     for field in &document.front {
         let key = field.key.as_str();
         if !matches!(key, "format" | "title" | "lang" | "theme")
             && !(key == "profile" && line.is_some())
             && !(key == "contents" && depth.is_some())
+            && !(key == "page-code" && page_code)
         {
             let shown = front_value(key, &field.raw, profile, locale, &shown_lang)?;
             meta.push((field_label(profile, key, &shown_lang), shown));
@@ -648,6 +652,7 @@ pub(crate) fn build(report: &Report, theme: &Theme) -> Result<Model, RenderError
         blocks,
         maths: build.maths,
         pens: build.pens,
+        page_code,
     })
 }
 

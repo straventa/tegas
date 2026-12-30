@@ -56,7 +56,7 @@ fn all_documents() -> Vec<Source> {
 }
 
 fn pages(theme: &Theme, (name, report, files): &Source) -> Vec<Page> {
-    let (data, maths) = document_data(report, theme, files).unwrap();
+    let (data, maths, _) = document_data(report, theme, files).unwrap();
     let document = typst::compile::<PagedDocument>(&world(theme, data, maths))
         .output
         .unwrap_or_else(|e| panic!("{name}: {}", messages(&e)));
@@ -210,7 +210,7 @@ fn every_style_shows_every_sample() {
     each_style(|id, theme| {
         for (source, expected) in documents.iter().zip(&expected) {
             let (name, report, files) = source;
-            let (data, maths) = document_data(report, theme, files).unwrap();
+            let (data, maths, _) = document_data(report, theme, files).unwrap();
             for standard in [PdfStandard::Ua_1, PdfStandard::A_3a, STANDARD] {
                 compile(theme, data.clone(), &cases::stamp(), standard, maths)
                     .unwrap_or_else(|e| panic!("{id} {name}: {e}"));

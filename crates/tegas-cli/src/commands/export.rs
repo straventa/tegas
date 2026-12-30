@@ -139,6 +139,20 @@ fn theme(global: &Global, report: &Report) -> Result<Theme, String> {
     Theme::parse(id, &bytes).map_err(|e| e.to_string())
 }
 
+/// The stamp of a PDF, with the page code if the document asks for one.
+fn stamp(
+    global: &Global,
+    source: &[u8],
+    report: &Report,
+    theme: &Theme,
+    files: &Attachments,
+) -> tegas_render::Stamp {
+    let id = format!("{}@{}", theme.name, theme.version);
+    let bytes = global.theme(&id).unwrap_or_default();
+    let profiles = |id: &str| global.profile(id);
+    engine::page_stamp(source, report, &profiles, &id, &bytes, files)
+}
+
 /// Prints a line for each character that the fonts of a PDF or LaTeX file do
 /// not have, with its place, and gives what else there is to say.
 fn why_not_made(file: &Path, source: &[u8], error: &RenderError) -> String {
@@ -160,7 +174,7 @@ fn why_not_made(file: &Path, source: &[u8], error: &RenderError) -> String {
 pub fn why_not_sealed(file: &Path, attachments: Option<&Path>, global: &Global) -> Option<String> {
     let (source, report, files) = load(global, file, attachments, None).ok()?;
     let theme = theme(global, &report).ok()?;
-    let stamp = engine::stamp(engine::hex(&source));
+    let stamp = stamp(global, &source, &report, &theme, &files);
     let error = tegas_render::render_pdf(&report, &theme, &files, &stamp).err()?;
     matches!(error, RenderError::NoGlyph(_)).then(|| why_not_made(file, &source, &error))
 }
@@ -230,13 +244,12 @@ pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
         To::Html => tegas_render::render_html(&report, &theme(global, &report)?, &files)
             .map_err(|e| e.to_string())?
             .into_bytes(),
-        To::Pdf => tegas_render::render_pdf(
-            &report,
-            &theme(global, &report)?,
-            &files,
-            &engine::stamp(engine::hex(&source)),
-        )
-        .map_err(|e| why_not_made(&args.file, &source, &e))?,
+        To::Pdf => {
+            let theme = theme(global, &report)?;
+            let stamp = stamp(global, &source, &report, &theme, &files);
+            tegas_render::render_pdf(&report, &theme, &files, &stamp)
+                .map_err(|e| why_not_made(&args.file, &source, &e))?
+        }
         To::Docx | To::Xlsx => {
             let profiles = |id: &str| global.profile(id);
             let themes = |id: &str| global.theme(id);
