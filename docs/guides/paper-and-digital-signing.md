@@ -78,7 +78,7 @@ The code helps to find sheets that were mixed up or lost by mistake. It does not
 
 ## 6. Check a paper that comes back
 
-`tegas compare` lays a scan of the paper over its PDF and marks what differs. It is a **preview**.
+`tegas compare` lays a scan of the paper over its PDF and marks what differs. It is a **preview**. The web page [check a paper](https://straventa.github.io/tegas/app/paper.html) (`paper.html` beside the signing page) does the same in the browser, without the command, and gives the same answer. No file leaves the device.
 
 1. Scan every page at 300 dpi, as PNG, JPEG or PDF. A phone photo works less well, and HEIC is not read.
 2. Run it with the sealed file, or with the PDF that you printed:

@@ -323,6 +323,7 @@ function home(): Node[] {
       companyOut.root,
       trusted,
     ),
+    h("p", {}, h("a", { href: "./paper.html" }, t("paperOpen"))),
   ];
 }
 

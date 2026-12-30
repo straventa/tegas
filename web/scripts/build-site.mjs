@@ -182,8 +182,8 @@ const CSP = "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'sel
 const DEMO_CSP = CSP + "; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
 
 const words = {
-  en: { skip: "Skip to content", main: "Main", docs: "Docs", types: "Document types", status: "Status", styles: "Styles", editor: "Editor", sign: "Open a sealed file", other: "Bahasa Indonesia", footer: "Tegas is open source under Apache 2.0.", security: "Security", spec: "Format", notProven: "Not proven yet", edit: "Edit this page" },
-  id: { skip: "Langsung ke isi", main: "Utama", docs: "Dokumentasi", types: "Jenis dokumen", status: "Status", styles: "Gaya", editor: "Editor", sign: "Buka berkas tersegel", other: "English", footer: "Tegas adalah perangkat lunak sumber terbuka berlisensi Apache 2.0.", security: "Keamanan", spec: "Format", notProven: "Belum terbukti", edit: "Ubah halaman ini" },
+  en: { skip: "Skip to content", main: "Main", docs: "Docs", types: "Document types", status: "Status", styles: "Styles", editor: "Editor", sign: "Open a sealed file", paper: "Check a paper", other: "Bahasa Indonesia", footer: "Tegas is open source under Apache 2.0.", security: "Security", spec: "Format", notProven: "Not proven yet", edit: "Edit this page" },
+  id: { skip: "Langsung ke isi", main: "Utama", docs: "Dokumentasi", types: "Jenis dokumen", status: "Status", styles: "Gaya", editor: "Editor", sign: "Buka berkas tersegel", paper: "Periksa kertas", other: "English", footer: "Tegas adalah perangkat lunak sumber terbuka berlisensi Apache 2.0.", security: "Keamanan", spec: "Format", notProven: "Belum terbukti", edit: "Ubah halaman ini" },
 };
 
 const ROLES = { table: "table", thead: "rowgroup", tbody: "rowgroup", tr: "row", th: "columnheader", td: "cell" };
@@ -247,6 +247,7 @@ ${link(lang === "id" ? "id/styles/" : "styles/", w.styles)}
 ${link("status/", w.status)}
 ${link("app/editor.html", w.editor)}
 ${link("app/", w.sign)}
+${link("app/paper.html", w.paper)}
 <a href="${REPO}">GitHub</a>
 ${pair !== undefined ? `<a href="${prefix}${pair || "./"}" lang="${otherLang}" hreflang="${otherLang}">${w.other}</a>` : `<a href="${prefix}id/" lang="id" hreflang="id">${w.other}</a>`}
 </nav>

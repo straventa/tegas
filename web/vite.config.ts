@@ -17,9 +17,12 @@ export default defineConfig({
       input: {
         sign: resolve(import.meta.dirname, "index.html"),
         editor: resolve(import.meta.dirname, "editor.html"),
+        paper: resolve(import.meta.dirname, "paper.html"),
       },
     },
   },
+  // The worker of paper.html loads its WebAssembly modules when it needs them.
+  worker: { format: "es" },
   // The browser tests run on the built pages with the headers of web/README.md.
   preview: {
     headers: {

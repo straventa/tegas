@@ -1,9 +1,10 @@
 # Tegas in the browser
 
-One static web app with two pages, and no server of ours.
+One static web app with three pages, and no server of ours.
 
 - `index.html`, the signing page: open a `.tegasx` file, read it (as pages or as text), sign or reject, merge copies, see who is missing, verify, seal and finalize.
 - `editor.html`, the editor: write `.tegas` text with live checks, apply safe fixes, preview it, and export one block or the whole document (PDF, Word, Markdown or LaTeX). A first visit shows an example. An attached file takes the folder that the document names. Your own profile is an attached file `name@version.json`. The PDF engine is loaded only for a PDF.
+- `paper.html`, the paper check (preview): give the sealed file or the original PDF, and scans or photos of the printed pages (PDF, PNG, JPEG). It marks what differs, as `tegas compare` does, with the same Rust code. It runs in a worker, one page at a time, and ends a page after 60 seconds. It does not say that the paper or the signatures are genuine.
 
 **Signatures are previews. Do not use them for real sign-offs.**
 
@@ -14,12 +15,12 @@ Needs Rust (with the `wasm32-unknown-unknown` target) and Node 24.
 ```sh
 cd web
 npm ci
-npm run wasm    # builds src/wasm; installs wasm-bindgen into web/.tools once
-npm run build   # makes dist/app/ (the two pages) and dist/ (the web site around them); needs Rust and Python 3
+npm run wasm    # builds the three modules in src/wasm; installs wasm-bindgen into web/.tools once
+npm run build   # makes dist/app/ (the three pages) and dist/ (the web site around them); needs Rust and Python 3
 npm run hashes  # prints the SHA-256 of every file of dist/app
 ```
 
-The two WebAssembly modules are shipped gzip-compressed, as `.wasm.gzip` files, so that each stays under the 25 MiB that some hosts allow for one file. The page unpacks them with `DecompressionStream`. A browser without it gets a message that asks for a newer version.
+The three WebAssembly modules are shipped gzip-compressed, as `.wasm.gzip` files, so that each stays under the 25 MiB that some hosts allow for one file. The page unpacks them with `DecompressionStream`. A browser without it gets a message that asks for a newer version.
 
 ## The web site
 
@@ -59,7 +60,7 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 ```
 
-`.mjs` must be served as JavaScript. Serve the `.wasm.gzip` files as they are, with any content type: do **not** send `Content-Encoding: gzip` for them, or the browser unpacks them first and the page cannot read them. Turn on brotli or gzip for the other files. Each page also carries its own content security policy. It allows no remote script, style or font. It allows connections to any `https:` address, because providers and company files can be anywhere. You may narrow `connect-src` to yours.
+`.mjs` must be served as JavaScript. Serve the `.wasm.gzip` files as they are, with any content type: do **not** send `Content-Encoding: gzip` for them, or the browser unpacks them first and the page cannot read them. Turn on brotli or gzip for the other files. Each page also carries its own content security policy, which does not reach a worker (that of pdf.js, and that of `paper.html`): a worker follows the headers of its own file. It allows no remote script, style or font. It allows connections to any `https:` address, because providers and company files can be anywhere. You may narrow `connect-src` to yours.
 
 Signers must trust whoever hosts the page. Published hashes help the host check its copy. They do not protect a signer from a host that changes the page.
 

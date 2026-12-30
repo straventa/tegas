@@ -241,3 +241,22 @@ select {
   background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%;
   background-size: 5px 5px; background-repeat: no-repeat;
 }
+
+/* The page that checks a paper. */
+.tag { display: inline-block; padding: 2px 10px; border: 1px solid var(--warning); border-radius: var(--pill); background: var(--warning-50); color: var(--warning-ink); font: 600 14px var(--sans); vertical-align: middle; }
+.note { font-weight: 600; }
+.verdict { display: flex; gap: 12px; align-items: flex-start; }
+.verdict > div { min-width: 0; }
+.verdict > div > :last-child { margin-bottom: 0; }
+.verdict .icon { flex: none; width: 32px; height: 32px; fill: none; stroke: currentColor; stroke-width: var(--icon-stroke); stroke-linecap: round; stroke-linejoin: round; }
+.paper-page > * + * { margin-top: 12px; }
+.result { font-weight: 600; }
+.level { min-width: 48px; font-variant-numeric: tabular-nums; }
+.view { max-height: 70vh; overflow: auto; border: 1px solid var(--hair); background: white; }
+.sheet { position: relative; }
+.sheet img { display: block; width: 100%; height: auto; }
+/* The chosen box: a dark and a light ring, to stand out on any print. */
+.mark { position: absolute; outline: 3px solid #0D238B; outline-offset: 4px; box-shadow: 0 0 0 10px rgba(255, 255, 255, .8); background: transparent; }
+.boxes { list-style: none; margin: 0; padding: 0; }
+.boxes .btn { height: auto; text-align: left; border-radius: var(--r-sm); white-space: normal; }
+.boxes .btn[aria-current] { background: var(--signal-100); }
