@@ -60,7 +60,7 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 ```
 
-`.mjs` must be served as JavaScript. Serve the `.wasm.gzip` files as they are, with any content type: do **not** send `Content-Encoding: gzip` for them, or the browser unpacks them first and the page cannot read them. Turn on brotli or gzip for the other files. Each page also carries its own content security policy, which does not reach a worker (that of pdf.js, and that of `paper.html`): a worker follows the headers of its own file. It allows no remote script, style or font. It allows connections to any `https:` address, because providers and company files can be anywhere. You may narrow `connect-src` to yours.
+`.mjs` must be served as JavaScript. Serve the `.wasm.gzip` files as they are, with any content type: do **not** send `Content-Encoding: gzip` for them, or the browser unpacks them first and the page cannot read them. Turn on brotli or gzip for the other files. Each page also carries its own content security policy, which does not reach a worker (that of pdf.js, and that of `paper.html`): a worker follows the headers of its own file. It allows no remote script, style or font. It allows connections to any `https:` address, because providers and company files can be anywhere. You may narrow `connect-src` to yours. Send the policy of the pages on the files of `assets/` too, as `public/_headers` does, so that the workers have it.
 
 Signers must trust whoever hosts the page. Published hashes help the host check its copy. They do not protect a signer from a host that changes the page.
 

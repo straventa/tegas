@@ -179,6 +179,13 @@ test("pen on blank space: a person must look, in Indonesian too", async ({ page 
   await expect(page.locator("main")).not.toContainText(/authentic/i);
 });
 
+test("the worker runs under the policy of the page", async ({ page }) => {
+  const policy = page.waitForResponse((r) => r.url().includes("paper.worker")).then((r) => r.headerValue("content-security-policy"));
+  await check(page, [ONE, TWO]);
+  expect(await policy).toContain("default-src 'none'");
+  await verdict(page, "Nothing found in what was compared");
+});
+
 test("a missing page is listed", async ({ page }) => {
   await check(page, [ONE]);
   await verdict(page, "A person must look");
