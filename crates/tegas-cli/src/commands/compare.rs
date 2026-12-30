@@ -4,17 +4,14 @@
 
 use std::path::{Path, PathBuf};
 
+use tegas_compare::{kind_name, Original, Refused, Verdict, NOTE};
 use tegas_core::json::Json;
-use tegas_core::page_code::{base32, page_code};
-use tegas_paper::{compare, Code, Kind, Limits, Options, Region, ScanPage, Status};
+use tegas_paper::{compare, Limits, Options, ScanPage, Status};
 use tegas_seal::{Container, VerifyOptions, MAX_FINAL, MAX_SEALED};
 
 use crate::context::{self, Format, Global, Outcome};
 use crate::engine::Engine;
 use crate::state::{self, now};
-
-/// The sentence that ends every report.
-const NOTE: &str = "This compares pictures. It does not say that the paper or the signatures are genuine. A person decides.";
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -40,20 +37,6 @@ pub struct Args {
     json: bool,
 }
 
-/// What the paper is compared with.
-struct Original {
-    /// Only the pages that are compared.
-    pdf: Vec<u8>,
-    pages: u32,
-    /// The 52 characters that the page codes of this document hold.
-    hash: Option<String>,
-    /// Pages of the PDF after those, without a code, such as a signature page.
-    left_out: Vec<u32>,
-    /// `made-again` or `not-checked` for a sealed file, `not-sealed` for a PDF.
-    source: &'static str,
-    signatures: Option<String>,
-}
-
 /// One scanned page and where it came from.
 struct Scanned {
     file: usize,
@@ -69,56 +52,40 @@ pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
     let original = original(&args.with, global)?;
     let scanned = scan(args, &original)?;
 
-    let times = |n: u32| scanned.iter().filter(|s| s.page.page == Some(n)).count();
-    let missing: Vec<u32> = (1..=original.pages).filter(|&n| times(n) == 0).collect();
-    let repeated: Vec<u32> = (1..=original.pages).filter(|&n| times(n) > 1).collect();
-
-    let wrong = scanned.iter().any(|s| {
-        s.page.status == Status::Foreign || s.page.regions.iter().any(|r| r.kind == Kind::Different)
-    });
-    let look = !missing.is_empty()
-        || !repeated.is_empty()
-        || original.source == "not-checked"
-        || scanned.iter().any(|s| {
-            !s.page.regions.is_empty()
-                || !matches!(s.page.status, Status::Compared | Status::ComparedCoarse)
-        });
-    let (exit, outcome) = if wrong {
-        (1, Outcome::Wrong)
-    } else if look {
-        (3, Outcome::NotChecked)
-    } else {
-        (0, Outcome::Right)
-    };
-
     // The names of the pictures, by the page of the original.
     let mut names: Vec<Option<String>> = Vec::new();
     for s in &scanned {
+        let taken: Vec<&str> = names.iter().flatten().map(String::as_str).collect();
         let name = s
             .page
             .page
             .filter(|_| s.page.marked.is_some())
-            .map(|number| {
-                let mut name = format!("page-{number}.png");
-                let mut copy = 1;
-                while names.iter().flatten().any(|n| *n == name) {
-                    copy += 1;
-                    name = format!("page-{number}-{copy}.png");
-                }
-                name
-            });
+            .map(|number| tegas_compare::picture_name(number, &taken));
         names.push(name.filter(|_| args.output.is_some()));
     }
+    let entries: Vec<Json> = scanned
+        .iter()
+        .zip(&names)
+        .map(|(s, name)| {
+            let file = args.scans[s.file].display().to_string();
+            tegas_compare::entry(&file, s.in_file, &s.page, name.as_deref())
+        })
+        .collect();
+    let found = tegas_compare::outcome(&original, &entries);
+    let outcome = match found.exit {
+        1 => Outcome::Wrong,
+        3 => Outcome::NotChecked,
+        _ => Outcome::Right,
+    };
 
     let result = Summary {
         original: &original,
         scanned: &scanned,
-        names: &names,
-        missing: &missing,
-        repeated: &repeated,
-        exit,
+        missing: &found.missing,
     };
-    let json = format!("{}\n", result.json(args).to_pretty());
+    let with = args.with.display().to_string();
+    let json = tegas_compare::report(&original, &with, entries, &found);
+    let json = format!("{}\n", json.to_pretty());
     if let (Some(folder), Some(report_file)) = (&args.output, &report_file) {
         std::fs::create_dir_all(folder)
             .map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
@@ -147,9 +114,26 @@ pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
 fn original(path: &Path, global: &Global) -> Result<Original, String> {
     let bytes = context::read_limited(path, MAX_SEALED.max(MAX_FINAL))?;
     if bytes.starts_with(b"%PDF-") {
-        from_pdf(path, bytes)
+        tegas_compare::from_pdf(bytes).map_err(|why| refused(path, why))
     } else {
         from_sealed(path, &bytes, global)
+    }
+}
+
+/// Why nothing was compared, in the words of the command.
+fn refused(path: &Path, why: Refused) -> String {
+    let shown = context::safe_path(path);
+    match why {
+        Refused::Unreadable => format!("the PDF {shown} cannot be read"),
+        Refused::Codes => {
+            format!("the page codes of {shown} do not belong to one whole document")
+        }
+        Refused::Changed => format!(
+            "the contents of {shown} were changed after sealing. Nothing was compared. See `tegas verify`"
+        ),
+        Refused::NotFromSource => format!(
+            "the PDF in {shown} was not made from its source. Nothing was compared. See `tegas verify`"
+        ),
     }
 }
 
@@ -167,109 +151,18 @@ fn from_sealed(path: &Path, bytes: &[u8], global: &Global) -> Result<Original, S
             ..VerifyOptions::new(&trusted, &keys, now())
         },
     );
-    if !report.content_unchanged {
-        return Err(format!(
-            "the contents of {shown} were changed after sealing. Nothing was compared. See `tegas verify`"
-        ));
-    }
-    let source = match report.pdf_matches_source {
-        "yes" => "made-again",
-        "no" => {
-            return Err(format!(
-                "the PDF in {shown} was not made from its source. Nothing was compared. See `tegas verify`"
-            ))
-        }
-        _ => "not-checked",
-    };
     let (signed, required) = report.signed();
     let (confirmed, logins) = report.logins();
-    let failed = if report.exit_code() == 1 {
-        ". `tegas verify` FAILS this file"
-    } else {
-        ""
+    let verdict = Verdict {
+        content_unchanged: report.content_unchanged,
+        pdf_matches_source: report.pdf_matches_source,
+        signed,
+        required,
+        confirmed,
+        logins,
+        failed: report.exit_code() == 1,
     };
-    let signatures = format!(
-        "{signed} of {required} signers signed, {confirmed} of {logins} logins confirmed with your lists{failed}. `tegas verify` gives the full answer"
-    );
-
-    // The page code of the sealed source, not the one read from the PDF.
-    let (profile_id, profile) = container.profile();
-    let (theme_id, theme) = container.theme();
-    let profiles = |id: &str| (id == profile_id).then(|| profile.to_vec());
-    let names: Vec<String> = container.attachments().keys().cloned().collect();
-    let checked = tegas_core::check_sealed(
-        container.source(),
-        &tegas_core::Options {
-            profiles: &profiles,
-            attachments: &names,
-            baseline: None,
-        },
-    );
-    let hash = page_code(
-        container.source(),
-        &checked,
-        &profiles,
-        theme_id,
-        theme,
-        container.attachments(),
-    )
-    .map(|h| base32(&h));
-    let pages = lopdf::Document::load_mem(container.pdf())
-        .map_err(|_| format!("the PDF in {shown} cannot be read"))?
-        .get_pages()
-        .len();
-    Ok(Original {
-        pdf: container.pdf().to_vec(),
-        pages: pages as u32,
-        hash,
-        left_out: Vec::new(),
-        source,
-        signatures: Some(signatures),
-    })
-}
-
-/// A PDF with one blank page. Comparing a PDF with it reads the page codes of
-/// that PDF and little else.
-const BLANK: &[u8] = b"%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
-
-/// An export or a final PDF: its own page codes say what its pages are.
-fn from_pdf(path: &Path, bytes: Vec<u8>) -> Result<Original, String> {
-    let shown = context::safe_path(path);
-    let unreadable = || format!("the PDF {shown} cannot be read");
-    let read = compare(BLANK, &bytes, &Options::default()).map_err(|_| unreadable())?;
-    let codes: Vec<Option<&Code>> = read.pages.iter().map(|p| p.code.as_ref()).collect();
-    let mut pages = codes.len() as u32;
-    let mut hash = None;
-    if let Some(first) = codes.iter().flatten().next() {
-        let fits = (1u32..).zip(&codes).all(|(n, code)| {
-            code.is_none_or(|c| c.hash == first.hash && c.pages == first.pages && c.page == n)
-        });
-        if !fits || first.pages > pages {
-            return Err(format!(
-                "the page codes of {shown} do not belong to one whole document"
-            ));
-        }
-        pages = first.pages;
-        hash = Some(first.hash.clone());
-    }
-    let left_out: Vec<u32> = (pages + 1..=codes.len() as u32).collect();
-    let pdf = if left_out.is_empty() {
-        bytes
-    } else {
-        let mut document = lopdf::Document::load_mem(&bytes).map_err(|_| unreadable())?;
-        document.delete_pages(&left_out);
-        let mut out = Vec::new();
-        document.save_to(&mut out).map_err(|_| unreadable())?;
-        out
-    };
-    Ok(Original {
-        pdf,
-        pages,
-        hash,
-        left_out,
-        source: "not-sealed",
-        signatures: None,
-    })
+    tegas_compare::from_sealed(&container, &verdict).map_err(|why| refused(path, why))
 }
 
 /// Compares every page of every scan file.
@@ -288,8 +181,7 @@ fn scan(args: &Args, original: &Original) -> Result<Vec<Scanned>, String> {
     // Pages without a code take the number of --page, or for a document
     // without page codes their place, if every page of it was scanned.
     let total: usize = files.iter().map(Vec::len).sum();
-    let by_order = original.hash.is_none() && total == original.pages as usize;
-    let first = args.page.or(by_order.then_some(1));
+    let first = tegas_compare::first_page(args.page, original, total);
     let mut out = Vec::new();
     let mut before = 0u32;
     for (file, (path, mut pages)) in args.scans.iter().zip(files).enumerate() {
@@ -299,19 +191,7 @@ fn scan(args: &Args, original: &Original) -> Result<Vec<Scanned>, String> {
         }
         before = before.saturating_add(pages.len() as u32);
         for (in_file, mut page) in pages.into_iter().enumerate() {
-            if let Some(code) = &page.code {
-                if original.hash.as_ref() != Some(&code.hash) {
-                    page.status = Status::Foreign;
-                }
-            } else if page.status == Status::Foreign {
-                // Counted past the last page: nothing says whose it is.
-                page.status = Status::NoPage;
-            }
-            if page.status == Status::Foreign {
-                page.page = None;
-                page.regions.clear();
-                page.marked = None;
-            }
+            tegas_compare::settle(&mut page, original);
             out.push(Scanned {
                 file,
                 in_file,
@@ -322,34 +202,11 @@ fn scan(args: &Args, original: &Original) -> Result<Vec<Scanned>, String> {
     Ok(out)
 }
 
-fn status_name(status: Status) -> &'static str {
-    match status {
-        Status::Compared => "compared",
-        Status::ComparedCoarse => "compared-coarse",
-        Status::TooCoarse => "too-coarse",
-        Status::Foreign => "another-document",
-        Status::NoPage => "no-page-code",
-        Status::NotMatched => "not-matched",
-    }
-}
-
-fn kind_name(kind: Kind) -> (&'static str, &'static str) {
-    match kind {
-        Kind::Different => ("different", "print differs"),
-        Kind::Added => ("added", "added ink"),
-        Kind::Covered => ("covered", "covered, not checked"),
-        Kind::Unclear => ("unclear", "unclear, not checked"),
-    }
-}
-
 /// What is reported.
 struct Summary<'a> {
     original: &'a Original,
     scanned: &'a [Scanned],
-    names: &'a [Option<String>],
     missing: &'a [u32],
-    repeated: &'a [u32],
-    exit: u8,
 }
 
 impl Summary<'_> {
@@ -453,61 +310,5 @@ impl Summary<'_> {
             );
         }
         out + "\n" + NOTE + "\n"
-    }
-
-    fn json(&self, args: &Args) -> Json {
-        let object = |members: Vec<(&str, Json)>| {
-            Json::Object(members.into_iter().map(|(n, v)| (n.into(), v)).collect())
-        };
-        let numbers =
-            |list: &[u32]| Json::Array(list.iter().map(|&n| Json::num(n as usize)).collect());
-        let text = |v: Option<&str>| v.map_or(Json::Null, Json::str);
-        let number = |v: f32| Json::Number(format!("{v:.1}"));
-        let region = |r: &Region| {
-            object(vec![
-                ("kind", Json::str(kind_name(r.kind).0)),
-                ("x", number(r.x)),
-                ("y", number(r.y)),
-                ("width", number(r.width)),
-                ("height", number(r.height)),
-            ])
-        };
-        let pages = self
-            .scanned
-            .iter()
-            .zip(self.names)
-            .map(|(s, name)| {
-                let p = &s.page;
-                object(vec![
-                    ("file", Json::str(args.scans[s.file].display().to_string())),
-                    ("page-in-file", Json::num(s.in_file + 1)),
-                    ("page", p.page.map_or(Json::Null, |n| Json::num(n as usize))),
-                    ("result", Json::str(status_name(p.status))),
-                    (
-                        "dpi",
-                        p.dpi.map_or(Json::Null, |d| Json::num(d.round() as usize)),
-                    ),
-                    (
-                        "boxes-mm",
-                        Json::Array(p.regions.iter().map(region).collect()),
-                    ),
-                    ("picture", text(name.as_deref())),
-                ])
-            })
-            .collect();
-        object(vec![
-            ("compare-version", Json::str("1")),
-            ("status", Json::str("preview")),
-            ("exit-code", Json::num(self.exit.into())),
-            ("original", Json::str(args.with.display().to_string())),
-            ("original-pdf", Json::str(self.original.source)),
-            ("signatures", text(self.original.signatures.as_deref())),
-            ("pages-of-original", Json::num(self.original.pages as usize)),
-            ("pages-left-out", numbers(&self.original.left_out)),
-            ("scanned", Json::Array(pages)),
-            ("missing", numbers(self.missing)),
-            ("repeated", numbers(self.repeated)),
-            ("note", Json::str(NOTE)),
-        ])
     }
 }

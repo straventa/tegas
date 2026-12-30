@@ -1,0 +1,14 @@
+[package]
+name = "tegas-compare"
+description = "What `tegas compare` and the web page share: the original, the outcome and the report"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+tegas-core = { path = "../tegas-core" }
+tegas-paper = { path = "../tegas-paper" }
+tegas-seal = { path = "../tegas-seal" }
+# The same version as the render crate, to leave pages out of a PDF.
+lopdf = { version = "=0.48.0", default-features = false }

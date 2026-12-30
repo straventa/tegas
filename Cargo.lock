@@ -3529,6 +3529,7 @@ dependencies = [
  "rcgen",
  "rustls",
  "sha2",
+ "tegas-compare",
  "tegas-core",
  "tegas-data",
  "tegas-office",
@@ -3538,6 +3539,16 @@ dependencies = [
  "tegas-stamp",
  "tegas-theme",
  "ureq",
+]
+
+[[package]]
+name = "tegas-compare"
+version = "0.4.0"
+dependencies = [
+ "lopdf",
+ "tegas-core",
+ "tegas-paper",
+ "tegas-seal",
 ]
 
 [[package]]

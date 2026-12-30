@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 tegas-core.workspace = true
+tegas-compare = { path = "../tegas-compare" }
 tegas-theme = { path = "../tegas-theme", features = ["more-fonts"] }
 tegas-render = { path = "../tegas-render" }
 tegas-data = { path = "../tegas-data" }
