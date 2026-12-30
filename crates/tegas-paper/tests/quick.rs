@@ -5,15 +5,15 @@ mod gen;
 use gen::{Capture, Edit, Pen, Rng};
 use tegas_paper::{Code, Error, Kind, Options, Status};
 
-fn document() -> (String, Vec<u8>) {
+fn document() -> (String, gen::Doc) {
     let source = gen::source("contract-pengadaan-id");
-    let pdf = gen::export(&source, "straventa@1.0").expect("the sample exports");
-    (source, pdf)
+    let doc = gen::export(&source, "straventa@1.0").expect("the sample exports");
+    (source, doc)
 }
 
 #[test]
 fn clean_pages_and_turns() {
-    let (_, pdf) = document();
+    let (_, gen::Doc { pdf, .. }) = document();
     let sheet = gen::print(&pdf, 0, 600);
     for (seed, how, turns) in [
         (1, Capture::Scan, 0),
@@ -41,18 +41,17 @@ fn clean_pages_and_turns() {
 
 #[test]
 fn a_changed_digit_is_different() {
-    let (source, pdf) = document();
+    let (source, doc) = document();
+    let pdf = doc.pdf.clone();
     let sheet = gen::print(&pdf, 0, 600);
     let edited = source.replacen("Jalan Contoh 2, Sidoarjo", "Jalan Contoh 7, Sidoarjo", 1);
-    let other = gen::export(&edited, "straventa@1.0").expect("the edit exports");
-    let mut changed = gen::print(&other, 0, 600);
-    gen::copy_code(&mut changed, &sheet, 600);
-    let place = gen::changed(&sheet, &changed, 600).expect("page 1 changed");
     // The forger copied the code of the original along.
-    let forged = changed;
+    let other = gen::forge(&edited, "straventa@1.0", &doc).expect("the edit exports");
+    let changed = gen::print(&other, 0, 600);
+    let place = gen::changed(&sheet, &changed, 600).expect("page 1 changed");
     let page = gen::compare(
         &pdf,
-        &gen::capture(&forged, 600, Capture::Scan, 0, &mut Rng::new(5)),
+        &gen::capture(&changed, 600, Capture::Scan, 0, &mut Rng::new(5)),
     );
     assert!(
         gen::over(&page.regions, place, &[Kind::Different]),
@@ -63,7 +62,7 @@ fn a_changed_digit_is_different() {
 
 #[test]
 fn pen_and_stamp() {
-    let (_, pdf) = document();
+    let (_, gen::Doc { pdf, .. }) = document();
     let clean = gen::print(&pdf, 0, 600);
     for (seed, kind, blue) in [
         (11, Pen::Blank, true),
@@ -95,9 +94,10 @@ fn pen_and_stamp() {
 
 #[test]
 fn another_document_is_foreign_and_pages_are_listed() {
-    let (source, pdf) = document();
+    let (source, gen::Doc { pdf, .. }) = document();
     let other = gen::export(&source.replacen("221/PKS", "222/PKS", 1), "straventa@1.0")
-        .expect("it exports");
+        .expect("it exports")
+        .pdf;
     let scan = gen::capture(
         &gen::print(&other, 0, 600),
         600,
@@ -130,7 +130,7 @@ fn another_document_is_foreign_and_pages_are_listed() {
 
 #[test]
 fn too_coarse_is_not_checked() {
-    let (_, pdf) = document();
+    let (_, gen::Doc { pdf, .. }) = document();
     let scan = gen::capture(
         &gen::print(&pdf, 0, 600),
         600,
@@ -156,10 +156,10 @@ fn too_coarse_is_not_checked() {
 
 #[test]
 fn a_page_without_a_code_needs_its_number() {
-    let (_, pdf) = document();
+    let (_, gen::Doc { pdf, .. }) = document();
     let mut sheet = gen::print(&pdf, 0, 600);
     let k = 600.0 / 25.4;
-    let start = (sheet.h - (26.0 * k) as usize) * sheet.w * 3;
+    let start = (sheet.h - (31.0 * k) as usize) * sheet.w * 3;
     sheet.px[start..].fill(255);
     let scan = gen::capture(&sheet, 600, Capture::Scan, 0, &mut Rng::new(9));
     assert_eq!(gen::compare(&pdf, &scan).status, Status::NoPage);
@@ -173,7 +173,7 @@ fn a_page_without_a_code_needs_its_number() {
 
 #[test]
 fn hostile_input_is_refused() {
-    let (_, pdf) = document();
+    let (_, gen::Doc { pdf, .. }) = document();
     let fail = |scan: &[u8]| {
         tegas_paper::compare(&pdf, scan, &Options::default())
             .map(|_| ())
@@ -240,4 +240,16 @@ fn the_payload_is_parsed_strictly() {
         assert!(Code::parse(&bad).is_none(), "{bad}");
     }
     let _ = Edit::Digit;
+}
+
+#[test]
+fn the_fresh_documents_export() {
+    let names = gen::fresh();
+    assert!(names.len() >= 8);
+    for name in names {
+        assert!(
+            gen::export(&gen::source(&name), "straventa@1.0").is_some(),
+            "{name}"
+        );
+    }
 }

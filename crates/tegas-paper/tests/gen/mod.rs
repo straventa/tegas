@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sha2::{Digest, Sha256};
 use tegas_paper::{Kind, Limits, Region, ScanPage};
 
 pub const MM: f64 = 300.0 / 25.4;
@@ -58,14 +57,49 @@ pub fn samples() -> Vec<String> {
     out
 }
 
+/// The made-up documents of `tests/fresh`, which no setting was tuned on.
+pub fn fresh() -> Vec<String> {
+    let mut out: Vec<String> =
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fresh"))
+            .expect("the fresh documents")
+            .filter_map(|e| {
+                let p = e.ok()?.path();
+                (p.extension()? == "tegas").then(|| p.file_stem()?.to_str().map(str::to_string))?
+            })
+            .collect();
+    out.sort();
+    out
+}
+
 pub fn source(name: &str) -> String {
-    std::fs::read_to_string(root().join(format!("conformance/samples/{name}.tegas")))
+    let fresh = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fresh/{name}.tegas"));
+    std::fs::read_to_string(fresh)
+        .or_else(|_| {
+            std::fs::read_to_string(root().join(format!("conformance/samples/{name}.tegas")))
+        })
         .expect("a sample")
 }
 
-/// The PDF of a document in a theme, with a bottom margin that leaves room for
-/// the page code and the code on each page. `None` when it does not export.
-pub fn export(source: &str, theme_id: &str) -> Option<Vec<u8>> {
+/// A document as exported: its PDF, and the hash its page code says.
+pub struct Doc {
+    pub pdf: Vec<u8>,
+    code: [u8; 32],
+}
+
+/// The PDF of a document in a theme, asked for a page code. `None` when it does
+/// not export.
+pub fn export(source: &str, theme_id: &str) -> Option<Doc> {
+    render(source, theme_id, None)
+}
+
+/// An edited source with the page code of `original` on its pages, as a forger
+/// who copies the page would have it.
+pub fn forge(source: &str, theme_id: &str, original: &Doc) -> Option<Vec<u8>> {
+    render(source, theme_id, Some(original.code)).map(|d| d.pdf)
+}
+
+fn render(source: &str, theme_id: &str, copied: Option<[u8; 32]>) -> Option<Doc> {
+    let source = source.replacen("\n---\n", "\npage-code: yes\n---\n", 1);
     let profiles = |id: &str| std::fs::read(root().join(format!("profiles/{id}.json"))).ok();
     let samples = root().join("conformance/samples");
     let mut options = tegas_core::Options {
@@ -76,9 +110,11 @@ pub fn export(source: &str, theme_id: &str) -> Option<Vec<u8>> {
     let first = tegas_core::check(source.as_bytes(), &options);
     let mut files = BTreeMap::new();
     for name in first.document.as_ref()?.referenced_files() {
-        if let Ok(bytes) = std::fs::read(samples.join(&name)) {
-            files.insert(name, bytes);
-        }
+        // A sample may name a file that the folder does not hold: any picture
+        // stands in for it.
+        let bytes = std::fs::read(samples.join(&name))
+            .or_else(|_| std::fs::read(root().join("crates/tegas-office/tests/data/picture.png")));
+        files.insert(name, bytes.expect("the stand-in picture"));
     }
     let names: Vec<String> = files.keys().cloned().collect();
     options.attachments = &names;
@@ -87,18 +123,19 @@ pub fn export(source: &str, theme_id: &str) -> Option<Vec<u8>> {
         eprintln!("{:?}", report.diagnostics);
         return None;
     }
-    let theme = String::from_utf8(tegas_theme::builtin_theme(theme_id)?.to_vec()).ok()?;
-    // A released name stands for its released bytes, so the changed one gets
-    // another.
-    let name = theme_id.split('@').next()?;
-    let changed = room(&theme).replacen(
-        &format!("\"name\": \"{name}\""),
-        &format!("\"name\": \"{name}-paper\""),
-        1,
-    );
-    let theme = tegas_theme::Theme::parse(&format!("{name}-paper@1.0"), changed.as_bytes())
+    let bytes = tegas_theme::builtin_theme(theme_id)?;
+    let text = std::str::from_utf8(bytes).ok()?;
+    let theme = tegas_theme::Theme::parse(theme_id, text.as_bytes())
         .map_err(|e| eprintln!("{e}"))
         .ok()?;
+    let code = tegas_core::page_code::page_code(
+        source.as_bytes(),
+        &report,
+        &profiles,
+        theme_id,
+        bytes,
+        &files,
+    )?;
     let stamp = tegas_render::Stamp {
         year: 2026,
         month: 1,
@@ -107,110 +144,12 @@ pub fn export(source: &str, theme_id: &str) -> Option<Vec<u8>> {
         minute: 4,
         second: 5,
         id: "paper".into(),
+        page_code: Some(copied.unwrap_or(code)),
     };
     let pdf = tegas_render::render_pdf(&report, &theme, &files, &stamp)
         .map_err(|e| eprintln!("{e}"))
         .ok()?;
-    let hash = base32(&Sha256::digest(format!("{theme_id}\n{source}").as_bytes()));
-    Some(add_code(&pdf, &hash))
-}
-
-/// Raises the bottom margin of a theme to 32 mm.
-fn room(theme: &str) -> String {
-    let at = theme.find("\"bottom\": \"").expect("a margin") + 11;
-    let end = at + theme[at..].find(" mm").expect("a margin in mm");
-    let mm: f64 = theme[at..end].parse().expect("a number");
-    format!("{}{}{}", &theme[..at], mm.max(32.0), &theme[end..])
-}
-
-fn base32(bytes: &[u8]) -> String {
-    let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    let bits: Vec<u8> = bytes
-        .iter()
-        .flat_map(|b| (0..8).rev().map(move |i| (b >> i) & 1))
-        .collect();
-    bits.chunks(5)
-        .map(|c| letters[(c.iter().fold(0, |v, b| v << 1 | b) << (5 - c.len())) as usize] as char)
-        .collect()
-}
-
-/// A white box of 20.5 mm with the QR, 4 mm above the bottom edge.
-fn add_code(pdf: &[u8], hash: &str) -> Vec<u8> {
-    use lopdf::{Document, Object, Stream};
-    use qrcodegen::{Mask, QrCode, QrCodeEcc, QrSegment, Version};
-    let mut doc = Document::load_mem(pdf).expect("the PDF just made");
-    let pages: Vec<_> = doc.get_pages().into_values().collect();
-    for (i, &id) in pages.iter().enumerate() {
-        let text = format!("TEGAS1 {}/{} {hash}", i + 1, pages.len());
-        let qr = QrCode::encode_segments_advanced(
-            &QrSegment::make_segments(&text),
-            QrCodeEcc::Quartile,
-            Version::new(4),
-            Version::new(4),
-            Some(Mask::new(2)),
-            false,
-        )
-        .expect("it fits version 4");
-        let pt = 72.0 / 25.4;
-        let size = |doc: &Document| -> f64 {
-            let mut at = id;
-            loop {
-                let dict = doc.get_dictionary(at).expect("a page");
-                if let Ok(b) = dict.get(b"MediaBox").and_then(Object::as_array) {
-                    return b[2].as_float().expect("a width") as f64;
-                }
-                at = dict
-                    .get(b"Parent")
-                    .and_then(Object::as_reference)
-                    .expect("a parent");
-            }
-        };
-        let (x0, top) = ((size(&doc) - 20.5 * pt) / 2.0, 24.5 * pt);
-        let mut ops = format!(
-            "q 1 g {x0:.3} {:.3} {:.3} {:.3} re f 0 g\n",
-            4.0 * pt,
-            20.5 * pt,
-            20.5 * pt
-        );
-        for y in 0..33 {
-            for x in 0..33 {
-                if qr.get_module(x, y) {
-                    ops += &format!(
-                        "{:.3} {:.3} {:.3} {:.3} re\n",
-                        x0 + (2.0 + 0.5 * x as f64) * pt,
-                        top - (2.5 + 0.5 * y as f64) * pt,
-                        0.5 * pt,
-                        0.5 * pt
-                    );
-                }
-            }
-        }
-        ops += "f Q\n";
-        // The page content may leave a transform behind, so it is wrapped.
-        let open = doc.add_object(Stream::new(Default::default(), b"q\n".to_vec()));
-        let close = doc.add_object(Stream::new(
-            Default::default(),
-            format!("Q\n{ops}").into_bytes(),
-        ));
-        let old = doc
-            .get_dictionary(id)
-            .expect("a page")
-            .get(b"Contents")
-            .expect("contents")
-            .clone();
-        let mut list = vec![Object::Reference(open)];
-        match old {
-            Object::Array(a) => list.extend(a),
-            other => list.push(other),
-        }
-        list.push(Object::Reference(close));
-        doc.get_dictionary_mut(id)
-            .expect("a page")
-            .set("Contents", Object::Array(list));
-    }
-    let mut out = Vec::new();
-    doc.save_to(&mut out).expect("written to memory");
-    out
+    Some(Doc { pdf, code })
 }
 
 /// A page as printed: RGB.
@@ -486,12 +425,24 @@ pub fn pen(sheet: &mut Sheet, dpi: u32, kind: Pen, blue: bool, rng: &mut Rng) ->
     let k = dpi as f64 / 25.4;
     let colour = if blue { [30, 55, 165] } else { [28, 28, 30] };
     let (w, h) = (sheet.w, sheet.h);
-    let dark = |s: &Sheet, x: usize, y: usize| s.px[(y * w + x) * 3] < 128;
+    let dark = |s: &Sheet, x: usize, y: usize| {
+        let p = &s.px[(y * w + x) * 3..][..3];
+        p.iter().any(|&v| v < 128)
+    };
     let area_dark = |s: &Sheet, x0: f64, y0: f64, x1: f64, y1: f64| {
         let mut n = 0;
         for y in ((y0 * k) as usize..(y1 * k) as usize).step_by(3) {
             for x in ((x0 * k) as usize..(x1 * k) as usize).step_by(3) {
                 n += (x < w && y < h && dark(s, x, y)) as usize;
+            }
+        }
+        n
+    };
+    let area_light = |s: &Sheet, x0: f64, y0: f64, x1: f64, y1: f64| {
+        let mut n = 0;
+        for y in ((y0 * k) as usize..(y1 * k) as usize).step_by(3) {
+            for x in ((x0 * k) as usize..(x1 * k) as usize).step_by(3) {
+                n += (x < w && y < h && !dark(s, x, y)) as usize;
             }
         }
         n
@@ -502,7 +453,10 @@ pub fn pen(sheet: &mut Sheet, dpi: u32, kind: Pen, blue: bool, rng: &mut Rng) ->
         let y = rng.range(30.0, h as f64 / k - 60.0);
         let fits = match kind {
             Pen::Blank => area_dark(sheet, x - 3.0, y - 9.0, x + 39.0, y + 9.0) == 0,
-            Pen::OverPrint => area_dark(sheet, x, y - 0.7, x + 14.0, y + 0.7) > 40,
+            Pen::OverPrint => {
+                area_dark(sheet, x, y - 0.7, x + 14.0, y + 0.7) > 40
+                    && area_light(sheet, x, y - 0.7, x + 14.0, y + 0.7) > 40
+            }
             Pen::Stamp => area_dark(sheet, x - 8.0, y - 8.0, x + 8.0, y + 8.0) > 150,
         };
         fits.then_some((x, y))
@@ -749,16 +703,213 @@ pub fn has(regions: &[Region], kind: Kind) -> bool {
     regions.iter().any(|r| r.kind == kind)
 }
 
-/// Puts the page code of `original` on `forged`, as a forger who copies the
-/// page would have it.
-pub fn copy_code(forged: &mut Sheet, original: &Sheet, dpi: u32) {
-    let k = dpi as f64 / 25.4;
-    let (x0, x1) = (
-        forged.w / 2 - (10.5 * k) as usize,
-        forged.w / 2 + (10.5 * k) as usize,
-    );
-    for y in forged.h - (25.0 * k) as usize..forged.h - (3.5 * k) as usize {
-        let (a, b) = ((y * forged.w + x0) * 3, (y * forged.w + x1) * 3);
-        forged.px[a..b].copy_from_slice(&original.px[a..b]);
+/// The baseline origin (mm from the top left) and the size in points of each
+/// run of text on a page, as far as the content stream of the page says.
+pub fn text_runs(pdf: &[u8], page: usize) -> Vec<(f64, f64, f64)> {
+    use lopdf::{content::Content, Document, Object};
+    type M = [f64; 6];
+    const ONE: M = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    fn times(a: M, b: M) -> M {
+        [
+            a[0] * b[0] + a[1] * b[2],
+            a[0] * b[1] + a[1] * b[3],
+            a[2] * b[0] + a[3] * b[2],
+            a[2] * b[1] + a[3] * b[3],
+            a[4] * b[0] + a[5] * b[2] + b[4],
+            a[4] * b[1] + a[5] * b[3] + b[5],
+        ]
     }
+    let number = |o: &Object| o.as_float().map(|v| v as f64).unwrap_or(0.0);
+    let doc = Document::load_mem(pdf).expect("a PDF");
+    let id = doc.get_pages().into_values().nth(page).expect("the page");
+    let mut at = id;
+    let height = loop {
+        let dict = doc.get_dictionary(at).expect("a page");
+        if let Ok(b) = dict.get(b"MediaBox").and_then(Object::as_array) {
+            break number(&b[3]);
+        }
+        at = dict
+            .get(b"Parent")
+            .and_then(Object::as_reference)
+            .expect("a parent");
+    };
+    let data = doc.get_page_content(id);
+    let content = Content::decode(&data).expect("readable content");
+    let (mut ctm, mut tm, mut size) = (ONE, ONE, 0.0);
+    let mut saved = Vec::new();
+    let mut out = Vec::new();
+    for op in content.operations {
+        let v: Vec<f64> = op.operands.iter().map(number).collect();
+        match op.operator.as_str() {
+            "q" => saved.push(ctm),
+            "Q" => ctm = saved.pop().unwrap_or(ONE),
+            "cm" if v.len() == 6 => ctm = times([v[0], v[1], v[2], v[3], v[4], v[5]], ctm),
+            "BT" => tm = ONE,
+            "Tm" if v.len() == 6 => tm = [v[0], v[1], v[2], v[3], v[4], v[5]],
+            "Td" | "TD" if v.len() == 2 => tm = times([1.0, 0.0, 0.0, 1.0, v[0], v[1]], tm),
+            "Tf" if v.len() == 2 => size = v[1],
+            "Tj" | "TJ" => {
+                let m = times(tm, ctm);
+                let k = 25.4 / 72.0;
+                out.push((m[4] * k, (height - m[5]) * k, size * m[2].hypot(m[3])));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The size in points of the text that a box of a change lies in.
+pub fn size_at(runs: &[(f64, f64, f64)], b: [f64; 4]) -> f64 {
+    let on_line = |r: &&(f64, f64, f64)| r.1 > b[1] - 1.0 && r.1 < b[3] + 2.5;
+    runs.iter()
+        .filter(on_line)
+        .filter(|r| r.0 < b[0] + 1.0)
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .or_else(|| runs.iter().find(on_line))
+        .map_or(10.0, |r| r.2)
+}
+
+/// Like [`changed`], one box for each line or block of lines that changed.
+pub fn changed_bands(a: &Sheet, b: &Sheet, dpi: u32) -> Vec<[f64; 4]> {
+    let mut out: Vec<[f64; 4]> = Vec::new();
+    if (a.w, a.h) != (b.w, b.h) {
+        return out;
+    }
+    let k = dpi as f64 / 25.4;
+    for y in 0..a.h {
+        for x in 0..a.w {
+            if a.px[(y * a.w + x) * 3].abs_diff(b.px[(y * a.w + x) * 3]) > 90 {
+                let (x, y) = (x as f64 / k, y as f64 / k);
+                match out.last_mut() {
+                    Some(o) if y - o[3] < 2.0 => {
+                        *o = [o[0].min(x), o[1], o[2].max(x), y];
+                    }
+                    _ => out.push([x, y, x, y]),
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every body line that can be taken out: a list item, a table row or a line of
+/// a paragraph.
+pub fn removable_lines(source: &str, rng: &mut Rng) -> Vec<Change> {
+    let body = source.find("\n---\n").map_or(0, |i| i + 5);
+    let lines: Vec<&str> = source[body..].split_inclusive('\n').collect();
+    let mut out = Vec::new();
+    let mut at = body;
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim_start();
+        let rule = |s: &str| s.trim_start().starts_with("|-") || s.trim_start().starts_with("| -");
+        let header = lines.get(i + 1).is_some_and(|n| rule(n));
+        if t.len() > 12 && !t.starts_with(['#', ':', '!', '`', '{', '$']) && !rule(t) && !header {
+            out.push((at, line.len(), String::new()));
+        }
+        at += line.len();
+    }
+    shuffle(&mut out, rng);
+    out
+}
+
+/// Pairs of names (two to four capitalised words) on different lines of the
+/// body, each as the two changes that swap them.
+pub fn name_swaps(source: &str, rng: &mut Rng) -> Vec<[Change; 2]> {
+    let body = source.find("\n---\n").map_or(0, |i| i + 5);
+    let mut names: Vec<(usize, usize, usize)> = Vec::new();
+    let mut at = body;
+    for (number, line) in source[body..].split_inclusive('\n').enumerate() {
+        let start = at;
+        at += line.len();
+        if line
+            .trim_start()
+            .starts_with(['#', ':', '!', '`', '{', '$'])
+        {
+            continue;
+        }
+        // Runs of capitalised words with single spaces between them.
+        let mut run: Vec<(usize, usize)> = Vec::new();
+        let mut i = 0;
+        for word in line.split_inclusive(|c: char| !c.is_alphabetic()) {
+            let n = word.trim_end_matches(|c: char| !c.is_alphabetic()).len();
+            let capital = word.chars().next().is_some_and(char::is_uppercase);
+            if capital {
+                run.push((i, i + n));
+            }
+            if !capital || word[n..] != *" " {
+                if (2..=4).contains(&run.len()) {
+                    let (a, b) = (run[0].0, run[run.len() - 1].1);
+                    if !line[..a].ends_with('{') {
+                        names.push((number, start + a, b - a));
+                    }
+                }
+                run.clear();
+            }
+            i += word.len();
+        }
+    }
+    let text = |n: &(usize, usize, usize)| source[n.1..n.1 + n.2].to_string();
+    let mut out = Vec::new();
+    for (i, a) in names.iter().enumerate() {
+        for b in &names[i + 1..] {
+            if a.0 != b.0 && text(a) != text(b) {
+                out.push([(a.1, a.2, text(b)), (b.1, b.2, text(a))]);
+            }
+        }
+    }
+    shuffle(&mut out, rng);
+    out
+}
+
+fn shuffle<T>(v: &mut [T], rng: &mut Rng) {
+    for i in (1..v.len()).rev() {
+        v.swap(i, rng.below(i + 1));
+    }
+}
+
+/// Adds a short piece of the page's own print in a side margin, as added text.
+/// Gives its box in mm.
+pub fn margin_text(sheet: &mut Sheet, dpi: u32, rng: &mut Rng) -> Option<[f64; 4]> {
+    const W: f64 = 13.0;
+    const H: f64 = 4.2;
+    let k = dpi as f64 / 25.4;
+    let px = |mm: f64| (mm * k) as usize;
+    let (page_w, page_h) = (sheet.w as f64 / k, sheet.h as f64 / k);
+    let dark = |s: &Sheet, x0: f64, y0: f64, w: f64, h: f64| {
+        let mut n = 0;
+        for y in (px(y0)..px(y0 + h).min(s.h)).step_by(3) {
+            for x in (px(x0)..px(x0 + w).min(s.w)).step_by(3) {
+                n += (s.px[(y * s.w + x) * 3] < 128) as usize;
+            }
+        }
+        n
+    };
+    let area = (px(W) / 3) * (px(H) / 3);
+    // A piece with text in it, not a filled bar.
+    let (sx, sy) = (0..4000).find_map(|_| {
+        let x = rng.range(25.0, page_w - 45.0);
+        let y = rng.range(25.0, page_h - 50.0);
+        let n = dark(sheet, x, y, W, H);
+        (n * 100 > area * 8
+            && n * 100 < area * 30
+            && dark(sheet, x, y, W, 0.3) == 0
+            && dark(sheet, x, y + H - 0.3, W, 0.3) == 0)
+            .then_some((x, y))
+    })?;
+    let (dx, dy) = (0..4000).find_map(|_| {
+        let x = if rng.f() < 0.5 { 5.0 } else { page_w - 5.0 - W };
+        let y = rng.range(25.0, page_h - 50.0);
+        (dark(sheet, x - 1.0, y - 1.0, W + 2.0, H + 2.0) == 0).then_some((x, y))
+    })?;
+    for j in 0..px(H) {
+        for i in 0..px(W) {
+            let from = ((px(sy) + j) * sheet.w + px(sx) + i) * 3;
+            let to = ((px(dy) + j) * sheet.w + px(dx) + i) * 3;
+            for c in 0..3 {
+                sheet.px[to + c] = sheet.px[to + c].min(sheet.px[from + c]);
+            }
+        }
+    }
+    Some([dx, dy, dx + W, dy + H])
 }

@@ -1,0 +1,72 @@
+---
+format: 1
+profile: contract@1.0
+title: Recording studio hire agreement
+lang: en
+number: HIRE/2027/0219
+date: 2027-02-19
+effective-date: 2027-03-01
+end-date: 2027-08-31
+value: USD 17460
+governing-law: ID
+---
+
+## Parties
+
+| Name {text}           | Role  | Address                    | Representative           | Email {email}           |
+|-----------------------|-------|----------------------------|--------------------------|-------------------------|
+| Invented Sound Rooms  | Owner | 41 Made-up Lane, Denpasar  | Wayan Invented, Partner  | wayan@rooms.example     |
+| Nowhere Podcast House | Hirer | 9 Fiction Road, Yogyakarta | Galuh Nowhere, Producer  | galuh@podcast.example   |
+
+## Definitions
+
+- [Studio]{term} means the room, the desk and the equipment listed below.
+- [Session]{term} means one booked day from 09:00 to 16:00.
+
+## Scope
+
+1. Studio B with its mixing desk, four microphones and two pairs of headphones.
+2. The room is available on Tuesdays and Fridays from 09:00 to 16:00.
+3. A technician helps during the first session of each month.
+
+The following is not covered:
+
+- editing of recordings,
+- storage of files after 14 days.
+
+## Payment
+
+| Milestone       | Sessions {count} | Amount {money sum} | Due         |
+|-----------------|------------------|--------------------|-------------|
+| March           | 9                | USD 2870           | 5 March     |
+| April           | 8                | USD 2590           | 5 April     |
+| May             | 9                | USD 2870           | 5 May       |
+| June            | 9                | USD 2870           | 5 June      |
+| July            | 10               | USD 3130           | 5 July      |
+| August          | 9                | USD 3130           | 5 August    |
+| [Total]{total}  |                  | USD 17460          |             |
+
+A session cancelled less than 48 hours ahead is charged in full.
+
+## Term
+
+The agreement runs from [2027-03-01]{date} to [2027-08-31]{date}.
+
+## Care of the room
+
+The Hirer leaves the room as it was found. Damage is reported on the same day, in writing. The Hirer pays for repairs caused by its guests, up to USD 1500 for each event.
+
+## Termination
+
+Either party may end the agreement with 30 days of notice. Fees already paid for unused sessions are returned within 10 days.
+
+## Disputes
+
+The parties talk first for 20 days. If they do not agree, a court in Denpasar decides.
+
+## Signers
+
+| Name {text}    | Organisation {text}   | Email {email}         |
+|----------------|-----------------------|-----------------------|
+| Wayan Invented | Invented Sound Rooms  | wayan@rooms.example   |
+| Galuh Nowhere  | Nowhere Podcast House | galuh@podcast.example |

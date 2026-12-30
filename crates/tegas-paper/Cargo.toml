@@ -19,9 +19,7 @@ zune-jpeg = "0.5"
 tegas-core = { path = "../tegas-core" }
 tegas-render = { path = "../tegas-render" }
 tegas-theme = { path = "../tegas-theme", features = ["more-fonts"] }
-sha2.workspace = true
-# Only to make the test pages: draws a page code and puts it on a PDF, and
-# writes the simulated scans as JPEG.
-qrcodegen = "=1.8.0"
+# Only to make the test pages: reads them, and writes the simulated scans as
+# JPEG.
 lopdf = { version = "=0.48.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

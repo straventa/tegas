@@ -1,0 +1,44 @@
+---
+format: 1
+profile: quotation@1.0
+title: Quotation for wayfinding signs
+lang: en
+number: QT-2027-0574
+date: 2027-05-06
+valid-until: 2027-06-05
+seller: Fictional Signworks
+seller-address: 12 Invented Street, Semarang
+seller-country: ID
+buyer: Make-believe Clinic
+payment-terms: Forty percent on order, the rest on fitting
+total: USD 8769
+---
+
+## Items {#items}
+
+| Kind {enum:line-kind #kind} | ID {id optional #id} | Description {text #item}      | Qty {count optional #qty} | Unit price {money optional #unit-price} | Amount {money sum #amount} |
+|-----------------------------|----------------------|-------------------------------|---------------------------|-----------------------------------------|----------------------------|
+| item                        | S1                   | Entrance board, aluminium     | 2                         | USD 940                                 | USD 1880                   |
+| item                        | S2                   | Door plate with braille       | 36                        | USD 85                                  | USD 3060                   |
+| item                        | S3                   | Hanging arrow sign            | 14                        | USD 120                                 | USD 1680                   |
+| item                        | S4                   | Floor plan in a lit frame     | 3                         | USD 410                                 | USD 1230                   |
+| item                        | S5                   | Survey and drawings           | 1                         | USD 450                                 | USD 450                    |
+| [Subtotal]{subtotal}        |                      |                               |                           |                                         | USD 8300                   |
+| discount                    |                      | Early order discount          |                           |                                         | USD -400                   |
+| tax                         |                      | VAT 11%                       |                           |                                         | USD 869                    |
+| [Total]{total}              |                      |                               |                           |                                         | USD 8769                   |
+
+## Terms {#terms}
+
+Production takes 25 working days after the drawings are approved. Fitting happens on a weekend.
+
+- The price includes screws, brackets and one visit for adjustments.
+- Electrical work behind the walls is not included.
+- Colours may differ slightly from the printed sample.
+
+## Signatures {#signers}
+
+| Name {text #name} | Organisation {text #organisation} | Email {email #email}    | Role {enum:signer-role #role} |
+|-------------------|-----------------------------------|-------------------------|-------------------------------|
+| Bayu Fictional    | Fictional Signworks               | bayu@signworks.example  | prepared-by                   |
+| Sekar Imagined    | Make-believe Clinic               | sekar@clinic.example    | accepted-by                   |

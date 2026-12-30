@@ -1,0 +1,53 @@
+---
+format: 1
+profile: minutes@1.0
+title: Notulen rapat pengurus koperasi warga
+lang: id
+date: 2027-03-18
+start: 19:00
+end: 20:45
+place: Balai warga blok C
+---
+
+## Peserta {#attendees}
+
+| Nama {text #name} | Bagian {text #organisation} | Hadir {bool #present} |
+|-------------------|-----------------------------|-----------------------|
+| Yudi Rekaan       | Ketua                       | true                  |
+| Endang Khayal     | Bendahara                   | true                  |
+| Fajar Rekaan      | Sekretaris                  | true                  |
+| Kartika Khayal    | Pengawas                    | false                 |
+| Guntur Rekaan     | Anggota                     | true                  |
+
+## Agenda
+
+- Laporan kas bulan Februari
+- Harga sewa tenda dan kursi
+- Perbaikan gudang simpan pinjam
+
+## Pembahasan
+
+Endang melaporkan bahwa saldo kas naik karena pembayaran angsuran lebih tertib. Guntur mengusulkan agar sewa tenda untuk anggota lebih murah daripada untuk warga luar. Rencana biaya perbaikan gudang:
+
+| Bagian             | Anggaran {money sum} |
+|--------------------|----------------------|
+| Atap dan talang    | IDR 7350000          |
+| Rak besi           | IDR 2840000          |
+| Cat dan upah       | IDR 1965000          |
+| [Jumlah]{total}    | IDR 12155000         |
+
+## Keputusan {#decisions}
+
+| Kode {id #id} | Keputusan {#decision}                                      |
+|---------------|------------------------------------------------------------|
+| K-1           | Sewa tenda anggota IDR 150000 per hari                     |
+| K-2           | Perbaikan gudang dimulai pada [2027-04-05]{date}           |
+| K-3           | Batas pinjaman baru dinaikkan menjadi IDR 4500000          |
+
+## Tindak lanjut {#actions}
+
+| Kode {id #id} | Tugas {#action}                    | Penanggung jawab {#owner} | Batas waktu {date #due} | Status {enum:action-status} |
+|---------------|------------------------------------|---------------------------|-------------------------|-----------------------------|
+| T-1           | Mencari tukang atap                | Guntur                    | 2027-03-27              | open                        |
+| T-2           | Menyusun daftar harga sewa         | Fajar                     | 2027-03-31              | open                        |
+| T-3           | Menagih tiga angsuran tertunggak   | Endang                    | 2027-04-09              | open                        |

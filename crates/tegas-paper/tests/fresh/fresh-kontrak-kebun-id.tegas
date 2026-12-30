@@ -1,0 +1,67 @@
+---
+format: 1
+profile: contract@1.0
+title: Perjanjian perawatan kebun atap
+lang: id
+number: 087/KBN/RK/III/2027
+date: 2027-03-04
+effective-date: 2027-04-01
+end-date: 2028-03-31
+value: IDR 74400000
+governing-law: ID
+---
+
+## Para pihak {#parties}
+
+| Nama {text #name} | Sebagai {#role} | Alamat {#address}        | Diwakili oleh {#representative} | NPWP {npwp}      |
+|-------------------|-----------------|--------------------------|---------------------------------|------------------|
+| PT Rekaan Lestari | Pemilik         | Jalan Rekaan 14, Malang  | Ningsih Rekaan, Manajer         | 0023456789012000 |
+| CV Taman Khayal   | Perawat         | Jalan Khayal 77, Batu    | Prasetyo Khayal, Direktur       | 0087654321098000 |
+
+## Pengertian {#definitions}
+
+- [Kebun]{term} berarti semua bak tanam, pot, dan saluran air di atap gedung.
+- [Kunjungan]{term} berarti satu kedatangan petugas pada hari yang disepakati.
+
+## Lingkup pekerjaan {#scope}
+
+1. Perawat menyiram, memangkas, dan memupuk tanaman di atap gedung dua kali seminggu.
+2. Tanaman yang mati diganti dalam waktu 9 hari tanpa biaya tambahan.
+3. Saluran air dibersihkan setiap awal bulan, terutama pada musim hujan.
+4. Pemilik menyediakan air, listrik, dan ruang simpan untuk peralatan.
+
+Yang tidak termasuk pekerjaan ini:
+
+- perbaikan lapisan kedap air,
+- penambahan bak tanam baru.
+
+## Pembayaran {#payment}
+
+| Tahap {#milestone} | Bagian {percent sum} | Nilai {money sum #amount} | Jatuh tempo              |
+|--------------------|----------------------|---------------------------|--------------------------|
+| Triwulan pertama   | 25%                  | IDR 18600000              | 14 hari setelah tagihan  |
+| Triwulan kedua     | 25%                  | IDR 18600000              | 14 hari setelah tagihan  |
+| Triwulan ketiga    | 25%                  | IDR 18600000              | 14 hari setelah tagihan  |
+| Triwulan keempat   | 25%                  | IDR 18600000              | 21 hari setelah tagihan  |
+| [Jumlah]{total}    | 100%                 | IDR 74400000              |                          |
+
+Harga belum termasuk pajak. Keterlambatan lebih dari 30 hari dikenai denda 2% per bulan.
+
+## Jangka waktu {#term}
+
+Perjanjian berlaku dari [2027-04-01]{date} sampai [2028-03-31]{date} dan tidak diperpanjang sendiri.
+
+## Pengakhiran {#termination}
+
+Salah satu pihak boleh mengakhiri perjanjian dengan pemberitahuan tertulis 45 hari sebelumnya. Pekerjaan yang sudah dilakukan tetap dibayar.
+
+## Penyelesaian perselisihan {#disputes}
+
+Para pihak bermusyawarah lebih dulu. Bila tidak selesai dalam 60 hari, perkara dibawa ke pengadilan negeri di Malang.
+
+## Penandatangan {#signers}
+
+| Nama {text #name} | Organisasi {text #organisation} | Surel {email #email}      |
+|-------------------|---------------------------------|---------------------------|
+| Ningsih Rekaan    | PT Rekaan Lestari               | ningsih@lestari.example   |
+| Prasetyo Khayal   | CV Taman Khayal                 | prasetyo@khayal.example   |

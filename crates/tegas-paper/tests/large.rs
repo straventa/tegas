@@ -2,7 +2,7 @@
 //!
 //! cargo test --release -p tegas-paper --test large -- --ignored --nocapture
 //!
-//! TEGAS_PAPER_HALF=tune|report, TEGAS_PAPER_SIZE=1 (a part of the full set),
+//! TEGAS_PAPER_HALF=tune|report|fresh (the documents of tests/fresh), TEGAS_PAPER_SIZE=1 (a part of the full set),
 //! TEGAS_PAPER_THREADS=4, TEGAS_PAPER_EVERY=1, TEGAS_PAPER_KEEP=DIR (marked pictures of failures).
 
 mod gen;
@@ -86,24 +86,35 @@ fn checked(page: &ScanPage) -> bool {
     matches!(page.status, Status::Compared | Status::ComparedCoarse)
 }
 
+/// Whether the page was not judged as a whole.
+fn whole(page: &ScanPage) -> bool {
+    page.regions
+        .iter()
+        .any(|r| r.kind == Kind::Unclear && r.width > 200.0 && r.height > 270.0)
+}
+
 /// What one group, a sample in a theme, gives.
 struct Quota {
     clean: usize,
     words: usize,
     punctuation: usize,
     pen: usize,
+    /// Removed lines, swapped names and margin text, each.
+    other: usize,
 }
 
 fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
     let source = gen::source(name);
-    let Some(pdf) = gen::export(&source, theme) else {
+    let Some(doc) = gen::export(&source, theme) else {
         eprintln!("left out: {name} in {theme} does not export");
         return;
     };
+    let pdf = doc.pdf.clone();
     let count = gen::page_count(&pdf);
     let mut rng = Rng::new(seed);
     let sheets: Vec<Sheet> = (0..count).map(|p| gen::print(&pdf, p, PRINT)).collect();
     let small: Vec<Sheet> = (0..count).map(|p| gen::print(&pdf, p, 100)).collect();
+    let runs: Vec<_> = (0..count).map(|p| gen::text_runs(&pdf, p)).collect();
 
     for i in 0..quota.clean {
         let p = (seed as usize + i) % count;
@@ -118,6 +129,9 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
             }
             if gen::has(&page.regions, Kind::Unclear) {
                 run.keep("clean-unclear", &page);
+            }
+            if whole(&page) {
+                run.count(label, "clean: Unclear as a whole");
             }
             for (kind, what) in [
                 (Kind::Different, "clean: with a false Different"),
@@ -152,9 +166,8 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
             if got == wanted {
                 break;
             }
-            let Some(other) =
-                gen::export(&gen::apply(&source, std::slice::from_ref(&change)), theme)
-            else {
+            let edited = gen::apply(&source, std::slice::from_ref(&change));
+            let Some(other) = gen::forge(&edited, theme, &doc) else {
                 continue;
             };
             if gen::page_count(&other) != count {
@@ -162,8 +175,7 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
             }
             let mut places = Vec::new();
             for (p, original) in small.iter().enumerate() {
-                let mut sheet = gen::print(&other, p, 100);
-                gen::copy_code(&mut sheet, original, 100);
+                let sheet = gen::print(&other, p, 100);
                 if let Some(b) = gen::changed(original, &sheet, 100) {
                     places.push((p, b));
                 }
@@ -196,25 +208,31 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
             !fits
         });
         let changes: Vec<Change> = now.iter().map(|e| e.1.clone()).collect();
-        let Some(other) = gen::export(&gen::apply(&source, &changes), theme) else {
+        let Some(other) = gen::forge(&gen::apply(&source, &changes), theme, &doc) else {
             continue;
         };
         if gen::page_count(&other) != count {
             continue;
         }
-        let mut forged = gen::print(&other, p, PRINT);
-        gen::copy_code(&mut forged, &sheets[p], PRINT);
+        let forged = gen::print(&other, p, PRINT);
         for (label, how) in CONDITIONS {
             let scan = gen::capture(&forged, PRINT, how, rng.below(4), &mut rng);
             let page = run.page(&pdf, &scan);
             for (kind, _, _, b) in &now {
+                let size = gen::size_at(&runs[p], *b);
                 let class = if *kind == Edit::Punctuation {
                     "punctuation"
                 } else {
                     "digit, letter, word"
                 };
-                let mut all = vec![class.to_string()];
-                if *kind != Edit::Punctuation {
+                // Text under 9 pt is counted apart.
+                let class = if size < 8.95 {
+                    format!("small text, {class}")
+                } else {
+                    class.to_string()
+                };
+                let mut all = vec![class.clone()];
+                if *kind != Edit::Punctuation && size >= 8.95 {
                     all.push(format!("of them {kind:?}"));
                 }
                 // The change in place, with nothing after it moved along.
@@ -223,6 +241,8 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
                 }
                 let outcome = if !checked(&page) {
                     "not compared"
+                } else if whole(&page) {
+                    "page unclear"
                 } else if gen::over(&page.regions, *b, &[Kind::Different, Kind::Covered]) {
                     "different"
                 } else if gen::over(&page.regions, *b, &[Kind::Added]) {
@@ -289,8 +309,96 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
         }
     }
 
+    // Removed lines and swapped names, made in the source.
+    let removed: Vec<Vec<Change>> = gen::removable_lines(&source, &mut rng)
+        .into_iter()
+        .map(|c| vec![c])
+        .collect();
+    let swapped: Vec<Vec<Change>> = gen::name_swaps(&source, &mut rng)
+        .into_iter()
+        .map(Vec::from)
+        .collect();
+    for (what, tries) in [("removed line", removed), ("swapped names", swapped)] {
+        let mut got = 0;
+        for changes in tries.into_iter().take(quota.other * 4) {
+            if got == quota.other {
+                break;
+            }
+            let Some(other) = gen::forge(&gen::apply(&source, &changes), theme, &doc) else {
+                continue;
+            };
+            if gen::page_count(&other) != count {
+                continue;
+            }
+            let found = (0..count).find_map(|p| {
+                let sheet = gen::print(&other, p, 100);
+                let bands = gen::changed_bands(&small[p], &sheet, 100);
+                (!bands.is_empty()).then_some((p, bands))
+            });
+            let Some((p, bands)) = found else {
+                continue;
+            };
+            got += 1;
+            let forged = gen::print(&other, p, PRINT);
+            for (label, how) in CONDITIONS {
+                let scan = gen::capture(&forged, PRINT, how, rng.below(4), &mut rng);
+                let page = run.page(&pdf, &scan);
+                let marked = bands
+                    .iter()
+                    .filter(|b| gen::over(&page.regions, **b, &[Kind::Different, Kind::Covered]))
+                    .count();
+                let outcome = if !checked(&page) {
+                    "not compared"
+                } else if whole(&page) {
+                    "page unclear"
+                } else if marked == bands.len() {
+                    "different"
+                } else if marked > 0 {
+                    "different in part"
+                } else if bands
+                    .iter()
+                    .any(|b| gen::over(&page.regions, *b, &[Kind::Added, Kind::Unclear]))
+                {
+                    "added or unclear only"
+                } else {
+                    run.keep("edit-missed", &page);
+                    "missed"
+                };
+                run.count(label, &format!("{what}: total"));
+                run.count(label, &format!("{what}: {outcome}"));
+            }
+        }
+    }
+
+    for i in 0..quota.other {
+        let p = (seed as usize + i) % count;
+        let mut sheet = sheets[p].clone();
+        let Some(place) = gen::margin_text(&mut sheet, PRINT, &mut rng) else {
+            continue;
+        };
+        for (label, how) in CONDITIONS {
+            let scan = gen::capture(&sheet, PRINT, how, rng.below(4), &mut rng);
+            let page = run.page(&pdf, &scan);
+            let outcome = if !checked(&page) {
+                "not compared"
+            } else if gen::over(
+                &page.regions,
+                place,
+                &[Kind::Added, Kind::Different, Kind::Covered],
+            ) {
+                "marked"
+            } else {
+                run.keep("edit-missed", &page);
+                "missed"
+            };
+            run.count(label, "margin text: total");
+            run.count(label, &format!("margin text: {outcome}"));
+        }
+    }
+
     // Another version of the document must not pass.
     if let Some(other) = gen::export(&format!("{source}\nOne more line.\n"), theme) {
+        let other = other.pdf;
         let scan = gen::capture(
             &gen::print(&other, 0, PRINT),
             PRINT,
@@ -311,7 +419,9 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
 fn measure() {
     assert!(gen::has_pdftoppm(), "pdftoppm is needed to measure");
     let var = |name: &str| std::env::var(name).ok();
-    let tune = var("TEGAS_PAPER_HALF").as_deref() == Some("tune");
+    let half = var("TEGAS_PAPER_HALF").unwrap_or_else(|| "report".into());
+    assert!(["tune", "report", "fresh"].contains(&half.as_str()));
+    let tune = half == "tune";
     let size: f64 = var("TEGAS_PAPER_SIZE")
         .and_then(|s| s.parse().ok())
         .unwrap_or(1.0);
@@ -332,12 +442,16 @@ fn measure() {
             .to_string();
         stems.entry(stem).or_default().push(name);
     }
-    let names: Vec<String> = stems
-        .into_values()
-        .enumerate()
-        .filter(|(i, _)| (i % 2 == 0) == tune)
-        .flat_map(|(_, v)| v)
-        .collect();
+    let names: Vec<String> = if half == "fresh" {
+        gen::fresh()
+    } else {
+        stems
+            .into_values()
+            .enumerate()
+            .filter(|(i, _)| (i % 2 == 0) == tune)
+            .flat_map(|(_, v)| v)
+            .collect()
+    };
     // Every sample in five themes, so that each theme comes about ten times.
     let groups: Vec<(String, &str)> = names
         .iter()
@@ -357,6 +471,7 @@ fn measure() {
         words: each(1200.0),
         punctuation: each(620.0),
         pen: each(300.0),
+        other: each(200.0),
     };
     let run = Run {
         tally: Mutex::default(),
@@ -386,8 +501,7 @@ fn measure() {
     let mut ms = run.ms.into_inner().unwrap();
     ms.sort_unstable();
     println!(
-        "half: {}, {} samples, {} sample-theme pairs, {:.0} s",
-        if tune { "tune" } else { "report" },
+        "half: {half}, {} samples, {} sample-theme pairs, {:.0} s",
         names.len(),
         groups.len(),
         started.elapsed().as_secs_f64()
