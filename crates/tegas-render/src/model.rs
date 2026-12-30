@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use tegas_core::ast::{
-    Block as Source, BlockKind, Cell, CellContent, Column, Inline, InlineKind, RowKind, Table,
+    Block as Source, BlockKind, Cell, CellContent, Column, Inline, InlineKind, RowKind, Signers,
+    Table,
 };
 use tegas_core::math;
 use tegas_core::profile::{contents_depth, contents_title, field_label, Profile};
@@ -67,6 +68,7 @@ pub(crate) enum Block {
     Table {
         columns: Vec<Head>,
         rows: Vec<Line>,
+        signers: Option<Signers>,
     },
     Note(Vec<Block>),
 }
@@ -402,7 +404,11 @@ impl<'a> Build<'a> {
                 cells,
             });
         }
-        Ok(Block::Table { columns, rows })
+        Ok(Block::Table {
+            columns,
+            rows,
+            signers: table.signers(),
+        })
     }
 
     fn block(&mut self, block: &Source, data: bool) -> Result<Block, RenderError> {

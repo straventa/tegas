@@ -35,6 +35,7 @@ build guide conformance/samples/user-guide-invoice-en.tegas --attachments web/sr
 build hostile crates/tegas-render/tests/latex/hostile.tegas
 build tables conformance/samples/uat-warehouse-en.tegas --attachments web/src/examples
 build invoice conformance/samples/invoice-kasir-id.tegas --attachments web/src/examples
+build signers conformance/samples/berita-acara-penerimaan-id.tegas
 
 # No table may run into the next cell or past the page, and the letters must be
 # the ones of the source.

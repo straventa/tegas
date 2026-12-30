@@ -249,7 +249,7 @@ fn a_place_for_a_pen_is_at_least_40_by_25_mm() {
     for parties in 2..=4 {
         let rows = "| Client Example | Rina | | |\n".repeat(parties);
         let source = document(&format!(
-            "| Party {{text}} | Name {{text}} | Signature {{handwritten}} | Date {{handwritten}} |\n|---|---|---|---|\n{rows}"
+            "| Party {{text}} | Name {{text}} | Initials {{handwritten}} | Date {{handwritten}} |\n|---|---|---|---|\n{rows}"
         ));
         let report = cases::report(&source, &Default::default());
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
@@ -284,9 +284,87 @@ fn a_place_for_a_pen_is_at_least_40_by_25_mm() {
 }
 
 #[test]
+fn signers_have_blocks_beside_each_other_in_every_layout() {
+    use tegas_theme::{PageSize, Tables};
+    let source = document(
+        "| Name {text optional} | Organisation {text} | Signature {handwritten} | Date {handwritten} |\n|---|---|---|---|\n| Rina Sample | Client Example | | |\n| | Vendor Example | | |\n| Omar Example | Witness Example | | |\n",
+    );
+    let report = cases::report(&source, &Default::default());
+    assert!(!report.has_errors(), "{:?}", report.diagnostics);
+    let millimetres = |n: f64| n * 72.0 / 25.4;
+    for tables in [Tables::Rows, Tables::Grid, Tables::Open, Tables::Stripes] {
+        for size in [PageSize::A4, PageSize::A5] {
+            let id = format!("{tables:?}, {size:?}");
+            let mut theme = theme();
+            theme.layout.tables = tables;
+            theme.page_size = size;
+            let (data, maths) = document_data(&report, &theme, &Default::default()).unwrap();
+            let document = typst::compile::<PagedDocument>(&world(&theme, data, maths))
+                .output
+                .unwrap_or_else(|e| panic!("{id}: {}", messages(&e)));
+            let mut found = Vec::new();
+            for page in document.pages() {
+                let mut all = Vec::new();
+                runs(&page.frame, Point::zero(), &mut all);
+                found.extend(all.iter().map(|r| {
+                    let place = (r.0.x.to_pt(), r.0.y.to_pt());
+                    (r.1.text.to_string(), place)
+                }));
+            }
+            let places = |word: &str| -> Vec<(f64, f64)> {
+                let same = found.iter().filter(|f| f.0.contains(word));
+                same.map(|f| f.1).collect()
+            };
+            let (names, dates) = (places("Signature:"), places("Date:"));
+            assert_eq!((names.len(), dates.len()), (3, 3), "{id}: {found:?}");
+            // Two signers beside each other, and the third one below the first.
+            assert_eq!(names[0].1, names[1].1, "{id}");
+            assert!(names[1].0 - names[0].0 > millimetres(50.0), "{id}");
+            assert_eq!(names[0].0, names[2].0, "{id}");
+            for (name, date) in names.iter().zip(&dates) {
+                assert!(date.1 - name.1 >= millimetres(25.0), "{id}");
+            }
+        }
+    }
+
+    let html = crate::render_html(&report, &theme(), &Default::default()).unwrap();
+    let boxed = "<td class=\"pen\"><span>Signature:</span> </td>";
+    assert_eq!(html.matches(boxed).count(), 3, "{html}");
+    let blank = "<td class=\"blank\"><span>Date:</span> </td>";
+    assert_eq!(html.matches(blank).count(), 3, "{html}");
+    assert_eq!(html.matches("<table class=\"signers").count(), 2);
+    let latex = crate::render_latex(&report, &theme(), &Default::default()).unwrap();
+    assert_eq!(latex.tex.matches("Signature: ").count(), 3, "{}", latex.tex);
+}
+
+#[test]
+fn signers_that_do_not_fit_beside_each_other_keep_their_text() {
+    let long = "All parts were seen. ".repeat(300);
+    let word = "W".repeat(40);
+    for (id, name, note) in [
+        ("one below the other", word.as_str(), "Seen"),
+        ("a table", "Rina", long.as_str()),
+    ] {
+        let source = document(&format!(
+            "| Name {{text}} | Note {{text}} | Signature {{handwritten}} |\n|---|---|---|\n| {name} | {note} | |\n| Omar | Seen | |\n"
+        ));
+        let report = cases::report(&source, &Default::default());
+        assert!(!report.has_errors(), "{id}: {:?}", report.diagnostics);
+        assert_readable(id, &source, &[]);
+        let latex = crate::render_latex(&report, &theme(), &Default::default()).unwrap();
+        assert_eq!(
+            latex.tex.contains("longtable}{"),
+            id == "a table",
+            "{id}: {}",
+            latex.tex
+        );
+    }
+}
+
+#[test]
 fn a_total_row_has_no_box_for_a_pen() {
     let source = document(
-        "| Item | Cost {money sum} | Signature {handwritten} |\n|---|---|---|\n| A | IDR 1 | |\n| [Total]{total} | IDR 1 | |\n",
+        "| Item | Cost {money sum} | Initials {handwritten} |\n|---|---|---|\n| A | IDR 1 | |\n| [Total]{total} | IDR 1 | |\n",
     );
     let report = cases::report(&source, &Default::default());
     assert!(!report.has_errors(), "{:?}", report.diagnostics);

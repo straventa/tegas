@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
-use tegas_core::ast::{Block, BlockKind, CellContent, Column, Inline, InlineKind, RowKind, Table};
+use tegas_core::ast::{
+    Block, BlockKind, Cell, CellContent, Column, Inline, InlineKind, RowKind, Signers, Table,
+};
 use tegas_core::profile::contents_title;
 use tegas_core::value::TypeName;
 use tegas_theme::{
@@ -580,7 +582,188 @@ impl Writer<'_> {
         );
     }
 
+    fn cell_runs(
+        &mut self,
+        out: &mut String,
+        cell: &Cell,
+        column: &Column,
+        look: Look,
+        verbatim: bool,
+    ) -> Result<(), OfficeError> {
+        match &cell.content {
+            CellContent::Rich(content) => self.inlines(out, content, look, verbatim)?,
+            CellContent::Blank => {}
+            CellContent::Value { raw, .. }
+                if !verbatim
+                    && column
+                        .ty
+                        .as_ref()
+                        .and_then(tegas_core::ast::TypeSpec::known)
+                        == Some(TypeName::Math) =>
+            {
+                formula(out, raw, false)?;
+            }
+            _ => {
+                let text = self.doc.cell_text(cell, column, verbatim)?;
+                run(out, &text, look);
+            }
+        }
+        Ok(())
+    }
+
+    /// A block for each signer, two beside each other. The names of the columns
+    /// stand in the description of the table, so that an import finds them.
+    fn signature_blocks(
+        &mut self,
+        table: &Table,
+        signers: &Signers,
+        verbatim: bool,
+    ) -> Result<(), OfficeError> {
+        let form = self.layout.tables == Tables::Grid;
+        let gap = if form { 0 } else { SIGNER_GAP };
+        let width = (self.page.text - gap) / 2;
+        let widths = if form {
+            vec![width, width]
+        } else {
+            vec![width, gap, width]
+        };
+        let shown = signers
+            .head
+            .iter()
+            .chain(signers.lines.iter().map(|l| &l.0));
+        let names: Vec<&str> = shown.map(|&i| table.columns[i].name.as_str()).collect();
+        self.grid(
+            &widths,
+            &format!(
+                "<w:tblCaption w:val=\"{SIGNERS}{}\"/><w:tblDescription w:val=\"{}\"/>",
+                signers.head.len(),
+                esc(&names.join(" | "))
+            ),
+        );
+        let none: String = ["top", "left", "bottom", "right"]
+            .iter()
+            .map(|side| format!("<w:{side} w:val=\"nil\"/>"))
+            .collect();
+        let none = format!("<w:tcBorders>{none}</w:tcBorders>");
+        let edges = |sides: &[&str], size: u32, color: &str, name: &str| {
+            let all: String = ["top", "left", "bottom", "right"]
+                .iter()
+                .map(|side| match sides.contains(side) {
+                    true => edge(side, "single", size, 0, color, name),
+                    false => format!("<w:{side} w:val=\"nil\"/>"),
+                })
+                .collect();
+            format!("<w:tcBorders>{all}</w:tcBorders>")
+        };
+        let around = ["top", "left", "bottom", "right"];
+        let boxed = edges(&around, 4, &self.colors.muted, "text2");
+        let head = match self.layout.tables {
+            Tables::Rows => edges(&["bottom"], 12, &self.colors.accent, "accent1"),
+            Tables::Grid => format!("{boxed}{}", shade(&self.colors.fill, "background2")),
+            Tables::Open => edges(&["top"], 8, &self.colors.text, "text1"),
+            Tables::Stripes => format!("{none}{}", shade(&self.colors.accent, "accent1")),
+        };
+        for (at, pair) in table.rows.chunks(2).enumerate() {
+            if at > 0 {
+                // A row between the blocks. The next blocks may be on a new page.
+                self.signer_row(&widths, 227, false, &none, Vec::new());
+            }
+            let mut cells = Vec::new();
+            for row in pair {
+                let mut runs = String::new();
+                for (n, &i) in signers.head.iter().enumerate() {
+                    // Also after a blank cell, so that an import knows which is
+                    // which.
+                    if n > 0 {
+                        runs.push_str("<w:r><w:br/></w:r>");
+                    }
+                    let look = Look::default();
+                    self.cell_runs(&mut runs, &row.cells[i], &table.columns[i], look, verbatim)?;
+                }
+                cells.push((head.clone(), "TableHeading", runs));
+            }
+            self.signer_row(&widths, 0, true, &none, cells);
+            for (n, &(i, pen)) in signers.lines.iter().enumerate() {
+                let next = signers.lines.get(n + 1);
+                let look = match self.layout.tables {
+                    Tables::Grid if pen => boxed.clone(),
+                    Tables::Grid => {
+                        let last = next.is_none_or(|l| l.1);
+                        let sides = ["left", "right", "bottom"];
+                        let sides = if last { &sides[..] } else { &sides[..2] };
+                        edges(sides, 4, &self.colors.muted, "text2")
+                    }
+                    Tables::Open if pen => edges(&["bottom"], 4, &self.colors.text, "text1"),
+                    Tables::Rows | Tables::Stripes if pen => boxed.clone(),
+                    Tables::Stripes => {
+                        format!("{none}{}", shade(&self.colors.fill, "background2"))
+                    }
+                    Tables::Rows | Tables::Open => none.clone(),
+                };
+                let column = &table.columns[i];
+                let blank =
+                    |row: &tegas_core::ast::Row| matches!(row.cells[i].content, CellContent::Blank);
+                let height = match (pen, pair.iter().any(blank)) {
+                    (true, _) => PEN_HEIGHT,
+                    (false, true) => BLANK_HEIGHT,
+                    (false, false) => 0,
+                };
+                let mut cells = Vec::new();
+                for row in pair {
+                    let mut runs = String::new();
+                    run(&mut runs, &format!("{}: ", column.name), Look::default());
+                    self.cell_runs(&mut runs, &row.cells[i], column, Look::default(), verbatim)?;
+                    cells.push((look.clone(), "TableText", runs));
+                }
+                self.signer_row(&widths, height, next.is_some(), &none, cells);
+            }
+        }
+        self.body.push_str("</w:tbl>");
+        // Word joins two tables without a paragraph between them.
+        self.paragraph("<w:pStyle w:val=\"TableText\"/>", "");
+        Ok(())
+    }
+
+    /// One row of signature blocks. Every row but the last of a block stays with
+    /// the next one.
+    fn signer_row(
+        &mut self,
+        widths: &[u64],
+        height: u64,
+        with_next: bool,
+        none: &str,
+        cells: Vec<(String, &str, String)>,
+    ) {
+        let height = match height {
+            0 => String::new(),
+            height => format!("<w:trHeight w:val=\"{height}\" w:hRule=\"atLeast\"/>"),
+        };
+        let _ = write!(self.body, "<w:tr><w:trPr><w:cantSplit/>{height}</w:trPr>");
+        let keep = if with_next { "<w:keepNext/>" } else { "" };
+        let mut cells = cells.into_iter();
+        for (i, width) in widths.iter().enumerate() {
+            // With a gap, the blocks are in the first and the last column.
+            let cell = if widths.len() == 3 && i == 1 {
+                None
+            } else {
+                cells.next()
+            };
+            let (properties, style, runs) =
+                cell.unwrap_or_else(|| (none.to_string(), "TableText", String::new()));
+            let _ = write!(
+                self.body,
+                "<w:tc><w:tcPr><w:tcW w:w=\"{width}\" w:type=\"dxa\"/>{properties}</w:tcPr><w:p><w:pPr><w:pStyle w:val=\"{style}\"/>{keep}</w:pPr>{runs}</w:p></w:tc>"
+            );
+        }
+        self.body.push_str("</w:tr>");
+    }
+
     fn table(&mut self, table: &Table, verbatim: bool) -> Result<(), OfficeError> {
+        // The description of the blocks has no place for a name with a bar.
+        let plain = table.columns.iter().all(|c| !c.name.contains('|'));
+        if let Some(signers) = table.signers().filter(|_| plain) {
+            return self.signature_blocks(table, &signers, verbatim);
+        }
         // For each column: the longest text and the longest word.
         let measure = |text: &str| {
             let word = text.split([' ', '\n']).map(|w| w.chars().count()).max();
@@ -649,26 +832,7 @@ impl Writer<'_> {
                 row.cells.iter().zip(&table.columns).zip(&widths).zip(&pens)
             {
                 let mut runs = String::new();
-                match &cell.content {
-                    CellContent::Rich(content) => {
-                        self.inlines(&mut runs, content, look, verbatim)?
-                    }
-                    CellContent::Blank => {}
-                    CellContent::Value { raw, .. }
-                        if !verbatim
-                            && column
-                                .ty
-                                .as_ref()
-                                .and_then(tegas_core::ast::TypeSpec::known)
-                                == Some(TypeName::Math) =>
-                    {
-                        formula(&mut runs, raw, false)?;
-                    }
-                    _ => {
-                        let text = self.doc.cell_text(cell, column, verbatim)?;
-                        run(&mut runs, &text, look);
-                    }
-                }
+                self.cell_runs(&mut runs, cell, column, look, verbatim)?;
                 let number = !verbatim
                     && column
                         .ty
@@ -746,6 +910,13 @@ const FIELD_END: &str = "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
 /// 40 mm.
 const PEN_HEIGHT: u64 = 1417;
 const PEN_WIDTH: u64 = 2268;
+/// The height of a line of a signer that is blank, and the space between two
+/// signers, in twips: 8 mm.
+const BLANK_HEIGHT: u64 = 454;
+const SIGNER_GAP: u64 = 454;
+/// The caption of a table of signature blocks, before the number of columns that
+/// stand above a block.
+pub(crate) const SIGNERS: &str = "tegas-signers-";
 
 /// Widens the columns for a pen. The other columns give up what is too much
 /// for the page, down to half an inch each.

@@ -404,6 +404,61 @@
   if choice.flipped { page(flipped: true, { lead; result }) } else { lead; result }
 }
 
+// A block for each signer, two beside each other: who it is, a line for each
+// fact with room to write what is blank, and a box to sign in. Where a word or a
+// block does not fit, it is a table like any other. Each table layout has its
+// own look: a form, blocks under a line, a line to sign on, or a filled head.
+#let signature-blocks(n, lead: none) = context {
+  let room = page.width - sides
+  let inset = 6pt
+  let look = lay.tables
+  let line = 0.5pt + th.muted
+  let gap = if look == "grid" { 0mm } else { 8mm }
+  let small(body) = in-table(th.table, body)
+  let heading-lines(row) = n.signers.head.map(i => row.cells.at(i)).filter(c => c.len() > 0)
+  let label(i) = text(fill: th.muted, n.head.at(i).name + ":")
+  let words = n.rows.map(row => {
+    heading-lines(row).map(units).sum(default: ()).map(strong)
+    n.signers.lines.map(l => units(n.head.at(l.i).name + ":") + units(row.cells.at(l.i))).sum(default: ())
+  }).sum()
+  let widest-word = calc.max(0pt, ..words.map(w => measure(small(w)).width))
+  let across = if widest-word + 2 * inset <= (room - gap) / 2 { 2 } else { 1 }
+  let width = (room - gap * (across - 1)) / across
+  let first = if look == "grid" { (fill: th.fill, stroke: line, align: center + horizon) }
+    else if look == "stripes" { (fill: th.accent, align: left + horizon) }
+    else if look == "open" { (stroke: (top: 1pt + th.text), align: left + bottom) }
+    else { (stroke: (bottom: 1.5pt + th.accent), align: left + bottom) }
+  let pairs = n.rows.chunks(across).map(pair => {
+    let head = pair.map(row => grid.cell(..first, {
+      set text(fill: if look == "stripes" { th.background } else { th.text })
+      heading-lines(row).enumerate().map(((i, c)) => {
+        if i + 1 == heading-lines(row).len() { strong(inline(c)) } else { inline(c) }
+      }).join(linebreak())
+    }))
+    let lines = n.signers.lines.enumerate().map(((at, l)) => {
+      let next = n.signers.lines.at(at + 1, default: (pen: true))
+      let edges = if look == "grid" { (left: line, right: line, bottom: if l.pen or next.pen { line }) }
+        else if l.pen and look == "open" { (bottom: 0.5pt + th.text) }
+        else if l.pen { line }
+      let back = if look == "stripes" and not l.pen { th.fill }
+      pair.map(row => {
+        let value = row.cells.at(l.i)
+        let least = if l.pen { 25mm } else if value.len() == 0 { 8mm } else { 0pt }
+        // The height of a line that is blank, next to the text of the line.
+        grid.cell(stroke: edges, fill: back, align: top + left, grid(
+          columns: (0pt, 1fr),
+          block(height: least),
+          { label(l.i); if value.len() > 0 { [ ]; inline(value) } },
+        ))
+      })
+    })
+    small(grid(columns: (width,) * pair.len(), column-gutter: gap, inset: (x: inset, y: 4.5pt), ..head, ..lines.flatten()))
+  })
+  let tallest = (page.height - th.margin.top - th.margin.bottom) * 0.8
+  if widest-word + 2 * inset > width or pairs.any(p => measure(p).height > tallest) { data-table(n, lead: lead) }
+  else { lead; pairs.map(p => block(breakable: false, p)).join() }
+}
+
 #let picture(n) = {
   let shown = layout(room => {
     let natural = measure(image(n.data, alt: n.alt))
@@ -444,7 +499,7 @@
   }
   else if n.k == "image" { picture(n) }
   else if n.k == "block" { formula(n.f, true) }
-  else if n.k == "table" { data-table(n) }
+  else if n.k == "table" { if "signers" in n { signature-blocks(n) } else { data-table(n) } }
 }
 
 // Colour to the edges of the page, behind a title that can still break.
@@ -547,7 +602,9 @@
     else {
       let lead = headings.join()
       headings = ()
-      if n.k == "table" { data-table(n, lead: lead) } else { lead; placed(n) }
+      if n.k == "table" and "signers" in n { signature-blocks(n, lead: lead) }
+      else if n.k == "table" { data-table(n, lead: lead) }
+      else { lead; placed(n) }
     }
   }
   headings.join()

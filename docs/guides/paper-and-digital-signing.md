@@ -33,7 +33,7 @@ tegas export pdf handover.tegas -o handover.pdf
 tegas export docx handover.tegas -o handover.docx
 ```
 
-Print the PDF. Each blank cell is a box to sign in. Word shows the same box.
+Print the PDF. The signers stand beside each other, each with a name, a role and room to sign. Word shows the same blocks. The style of the paper gives them their look: `theme: form@1.0` draws a form with lines on all sides, and `theme: paper@1.0` a line to sign on.
 
 ## 3. Sign by login
 

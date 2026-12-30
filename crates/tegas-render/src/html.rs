@@ -2,14 +2,14 @@
 
 use std::fmt::Write;
 
-use tegas_core::ast::RowKind;
+use tegas_core::ast::{RowKind, Signers};
 use tegas_core::Report;
 use tegas_theme::{
     font_family, Edge, Facts, Headings, Layout, PageSize, Palette, Tables, Theme, Title, MATHS,
 };
 
 use crate::mathml;
-use crate::model::{self, Block, Node};
+use crate::model::{self, Block, Head, Line, Node};
 use crate::{Attachments, RenderError};
 
 pub(crate) fn escape(text: &str, out: &mut String) {
@@ -159,7 +159,12 @@ fn blocks(
                 blocks(inner, attachments, false, out)?;
                 out.push_str("</div>\n");
             }
-            Block::Table { columns, rows } => {
+            Block::Table {
+                columns,
+                rows,
+                signers: Some(signers),
+            } => signature_blocks(columns, rows, signers, out),
+            Block::Table { columns, rows, .. } => {
                 out.push_str("<div class=\"wide\" tabindex=\"0\">\n<table>\n<thead>\n<tr>");
                 let class = |right: bool| if right { " class=\"num\"" } else { "" };
                 for column in columns {
@@ -194,6 +199,47 @@ fn blocks(
         }
     }
     Ok(())
+}
+
+/// A block for each signer, two beside each other.
+fn signature_blocks(columns: &[Head], rows: &[Line], signers: &Signers, out: &mut String) {
+    for pair in rows.chunks(2) {
+        // One signer alone is as wide as one of two.
+        let one = if pair.len() == 1 { " one" } else { "" };
+        let _ = write!(out, "<table class=\"signers{one}\">\n<thead>\n<tr>");
+        for row in pair {
+            out.push_str("<th scope=\"col\">");
+            let lines = signers.head.iter().map(|&i| &row.cells[i]);
+            for (i, cell) in lines.filter(|c| !c.is_empty()).enumerate() {
+                if i > 0 {
+                    out.push_str("<br>");
+                }
+                inline(cell, out);
+            }
+            out.push_str("</th>");
+        }
+        out.push_str("</tr>\n</thead>\n<tbody>\n");
+        for &(i, pen) in &signers.lines {
+            out.push_str("<tr>");
+            for row in pair {
+                let cell = &row.cells[i];
+                let class = match (pen, cell.is_empty()) {
+                    (true, _) => " class=\"pen\"",
+                    (false, true) => " class=\"blank\"",
+                    (false, false) => "",
+                };
+                let _ = write!(
+                    out,
+                    "<td{class}><span>{}:</span> ",
+                    escaped(&columns[i].name)
+                );
+                inline(cell, out);
+                out.push_str("</td>");
+            }
+            out.push_str("</tr>\n");
+        }
+        out.push_str("</tbody>\n</table>\n");
+    }
 }
 
 /// The contents list as nested lists, with links to the headings.
@@ -335,9 +381,45 @@ a.out::after{{content:\" (\" attr(href) \")\";overflow-wrap:anywhere}}
     if pens {
         let _ = writeln!(
             out,
-            "td.pen{{height:25mm;width:40mm;min-width:40mm;border:1px solid {}}}",
-            c.muted
+            "td.pen{{height:25mm;width:40mm;min-width:40mm;border:1px solid {muted}}}
+.signers{{width:calc(100% + 2rem);table-layout:fixed;border:0;border-collapse:separate;border-spacing:1rem 0;margin:1em -1rem;break-inside:avoid}}
+.signers.one{{width:calc(50% + 1.5rem)}}
+.signers th,.signers td{{overflow-wrap:anywhere}}
+.signers tbody tr td{{border:0;background:none}}
+.signers tbody td.pen{{width:auto;min-width:0;border:1px solid {muted}}}
+.signers td.blank{{height:8mm}}
+.signers span{{color:{muted}}}",
+            muted = c.muted,
         );
+        let _ = match layout.tables {
+            Tables::Rows => writeln!(
+                out,
+                ".signers th{{background:none;border-bottom:2px solid {}}}",
+                c.accent
+            ),
+            Tables::Grid => writeln!(
+                out,
+                ".signers{{width:100%;border-collapse:collapse;margin:1em 0}}
+.signers.one{{width:50%}}
+.signers th{{text-align:center;border:1px solid {muted}}}
+.signers tbody tr td{{border:0 solid {muted};border-width:0 1px}}
+.signers tbody tr:last-child td{{border-bottom-width:1px}}
+.signers tbody td.pen{{border:1px solid {muted}}}",
+                muted = c.muted
+            ),
+            Tables::Open => writeln!(
+                out,
+                ".signers th{{border-top:2px solid {text};border-bottom:0}}
+.signers tbody td.pen{{border:0;border-bottom:1px solid {text}}}",
+                text = c.text
+            ),
+            Tables::Stripes => writeln!(
+                out,
+                ".signers tbody tr td{{background:{}}}
+.signers tbody td.pen{{background:none}}",
+                c.fill
+            ),
+        };
     }
 }
 

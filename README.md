@@ -252,7 +252,7 @@ Tegas itself uses the network only in `seal`, `sign`, `reject`, `trust add` and 
 0.4.0:
 
 - New profiles `uat@1.1`, `handover@1.1` and `acceptance-record@1.0`. They show a word for each value in English and Indonesian, name the document type in words, and have places to sign by pen. See [Sign on paper and by login](docs/guides/paper-and-digital-signing.md). `tegas new uat` and `tegas new handover` now give version 1.1. Version 1.0 stays as it is.
-- A new column type `handwritten`: a box that is filled with a pen after printing. It is not a signature.
+- A new column type `handwritten`: a box that is filled with a pen after printing. It is not a signature. A table of signers with such a `signature` column is shown as sign-off blocks beside each other, in the look of the theme.
 - Lines that start with `>` make a note, and `contents: N` in the front matter lists the headings before the text.
 - A profile of your own can give words for its values and titles, with `profile-format: 2`.
 - The PDF export takes up to 220 million pixels of pictures, up from 80 million.
