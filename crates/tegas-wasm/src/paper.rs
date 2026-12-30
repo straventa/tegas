@@ -9,13 +9,28 @@ use wasm_bindgen::prelude::wasm_bindgen;
 
 use tegas_compare::{Original, Refused, Verdict};
 use tegas_core::json::{parse, Json};
-use tegas_paper::{compare, Limits, Options, ScanPage, Status};
+use tegas_paper::{
+    check_pdf, compare, Error, Limits, Options, ScanPage, Status, ENCRYPTED_PDF, UNREAD_FILTER,
+};
 use tegas_seal::Container;
 
 use crate::error;
 
+/// Why a scan could not be read. The page has words for the codes.
+fn unread(why: &Error) -> String {
+    let code = match why {
+        Error::Unreadable(what) if *what == ENCRYPTED_PDF => Some("encrypted"),
+        Error::Unreadable(what) if *what == UNREAD_FILTER => Some("filter"),
+        _ => None,
+    };
+    error(code, &tegas_compare::scan_words(why))
+}
+
 fn refused(why: Refused) -> String {
     let code = match why {
+        Refused::Pdf(Error::Unreadable(what)) if what == ENCRYPTED_PDF => "original-encrypted",
+        Refused::Pdf(Error::Unreadable(what)) if what == UNREAD_FILTER => "original-filter",
+        Refused::Pdf(_) => "unreadable",
         Refused::Unreadable => "unreadable",
         Refused::Codes => "codes",
         Refused::Changed => "changed",
@@ -49,25 +64,27 @@ fn from_sealed(bytes: &[u8], verify: &str) -> Result<Original, String> {
 /// The pages of a scan file.
 fn count(scan: &[u8]) -> Result<usize, String> {
     let limits = Limits::default();
-    let too_large = |what| error(None, &tegas_paper::Error::TooLarge(what).to_string());
     if scan.len() > limits.max_bytes {
-        return Err(too_large("the scan"));
+        return Err(unread(&Error::TooLarge("the scan")));
     }
     // A picture is one page. What is not a picture or a PDF says so when it is
     // compared.
     if !scan.starts_with(b"%PDF-") {
         return Ok(1);
     }
+    // Before `lopdf` reads it, here and in `one_page`.
+    check_pdf(scan, &limits, "the scan").map_err(|e| unread(&e))?;
     let pages = lopdf::Document::load_mem(scan)
         .map(|d| d.get_pages().len())
         .unwrap_or(1);
     if pages > limits.max_pages {
-        return Err(too_large("the number of pages of the scan"));
+        return Err(unread(&Error::TooLarge("the number of pages of the scan")));
     }
     Ok(pages.max(1))
 }
 
-/// A PDF that holds only page `index`, from 0, of `scan`.
+/// A PDF that holds only page `index`, from 0, of `scan`, which `count` has
+/// held to the bounds.
 fn one_page(scan: &[u8], index: usize) -> Option<Vec<u8>> {
     let mut document = lopdf::Document::load_mem(scan).ok()?;
     let others: Vec<u32> = (1..=document.get_pages().len() as u32)
@@ -138,7 +155,7 @@ impl Paper {
         let limits = Limits::default();
         let read = |page| -> Result<ScanPage, String> {
             let mut pages = compare(&self.original.pdf, bytes, &Options { limits, page })
-                .map_err(|e| error(None, &e.to_string()))?
+                .map_err(|e| unread(&e))?
                 .pages;
             // More than one page here would be a PDF that could not be split:
             // to take the first would pass over the others.
@@ -175,5 +192,34 @@ impl Paper {
             .collect::<Result<Vec<Json>, String>>()?;
         let outcome = tegas_compare::outcome(&self.original, &entries);
         Ok(tegas_compare::report(&self.original, name, entries, &outcome).to_pretty() + "\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count;
+
+    /// A scan PDF is held to the bounds before `lopdf` opens it.
+    #[test]
+    fn a_scan_is_bounded_before_it_is_opened() {
+        let pdf = |body: &str| format!("%PDF-1.7\n{body}\n%%EOF\n").into_bytes();
+        let fine = pdf("1 0 obj<</Type/Catalog>>endobj");
+        assert_eq!(count(&fine), Ok(1));
+        let encrypted = pdf("trailer<</Encrypt 1 0 R>>");
+        let why = count(&encrypted).unwrap_err();
+        assert!(
+            why.contains("\"encrypted\"") && why.contains("PNG or JPEG"),
+            "{why}"
+        );
+        let filter = pdf("1 0 obj<</Length 1/Filter/LZWDecode>>stream\nx\nendstream endobj");
+        let why = count(&filter).unwrap_err();
+        assert!(
+            why.contains("\"filter\"") && why.contains("PNG or JPEG"),
+            "{why}"
+        );
+        let huge =
+            pdf("1 0 obj<</Subtype/Image/Width 90000/Height 90000>>stream\nx\nendstream endobj");
+        let why = count(&huge).unwrap_err();
+        assert!(why.contains("too large"), "{why}");
     }
 }

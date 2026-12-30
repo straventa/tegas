@@ -33,6 +33,7 @@ base64 = "0.22"
 # To make the made-up scans of the `compare` tests, with the generator of
 # tegas-paper.
 hayro = { version = "=0.7.1", default-features = false }
+qrcodegen = "=1.8.0"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

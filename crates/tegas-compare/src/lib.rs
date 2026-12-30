@@ -6,7 +6,10 @@
 
 use tegas_core::json::Json;
 use tegas_core::page_code::{base32, page_code};
-use tegas_paper::{compare, Code, Kind, Options, Region, ScanPage, Status};
+use tegas_paper::{
+    check_pdf, original_codes, Code, Error, Kind, Limits, Region, ScanPage, Status, ENCRYPTED_PDF,
+    UNREAD_FILTER,
+};
 use tegas_seal::Container;
 
 /// The sentence that ends every report.
@@ -44,12 +47,30 @@ pub struct Verdict<'a> {
 pub enum Refused {
     /// The PDF cannot be read.
     Unreadable,
+    /// The PDF is over the bounds, encrypted or has a filter that is not read.
+    Pdf(Error),
     /// The page codes of the PDF do not belong to one whole document.
     Codes,
     /// The contents of the sealed file were changed after sealing.
     Changed,
     /// The PDF in the sealed file was not made from its source.
     NotFromSource,
+}
+
+/// Why a scan could not be read, in words, with what to do where there is
+/// something to do.
+pub fn scan_words(error: &Error) -> String {
+    match error {
+        Error::Unreadable(what) if [ENCRYPTED_PDF, UNREAD_FILTER].contains(what) => {
+            format!("{error}; save the scan as PNG or JPEG and try again")
+        }
+        _ => error.to_string(),
+    }
+}
+
+/// Holds the PDF of the original to the bounds, before `lopdf` reads it.
+fn bounded(pdf: &[u8]) -> Result<(), Refused> {
+    check_pdf(pdf, &Limits::default(), "the original PDF").map_err(Refused::Pdf)
 }
 
 /// The PDF of a sealed file, after `verify` made it again from the source.
@@ -94,6 +115,7 @@ pub fn from_sealed(container: &Container, verdict: &Verdict) -> Result<Original,
         container.attachments(),
     )
     .map(|h| base32(&h));
+    bounded(container.pdf())?;
     let pages = lopdf::Document::load_mem(container.pdf())
         .map_err(|_| Refused::Unreadable)?
         .get_pages()
@@ -108,14 +130,11 @@ pub fn from_sealed(container: &Container, verdict: &Verdict) -> Result<Original,
     })
 }
 
-/// A PDF with one blank page. Comparing a PDF with it reads the page codes of
-/// that PDF and little else.
-const BLANK: &[u8] = b"%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
-
 /// An export or a final PDF: its own page codes say what its pages are.
 pub fn from_pdf(bytes: Vec<u8>) -> Result<Original, Refused> {
-    let read = compare(BLANK, &bytes, &Options::default()).map_err(|_| Refused::Unreadable)?;
-    let codes: Vec<Option<&Code>> = read.pages.iter().map(|p| p.code.as_ref()).collect();
+    bounded(&bytes)?;
+    let read = original_codes(&bytes, &Limits::default()).map_err(|_| Refused::Unreadable)?;
+    let codes: Vec<Option<&Code>> = read.iter().map(Option::as_ref).collect();
     let mut pages = codes.len() as u32;
     let mut hash = None;
     if let Some(first) = codes.iter().flatten().next() {
@@ -134,6 +153,9 @@ pub fn from_pdf(bytes: Vec<u8>) -> Result<Original, Refused> {
     } else {
         let mut document = lopdf::Document::load_mem(&bytes).map_err(|_| Refused::Unreadable)?;
         document.delete_pages(&left_out);
+        // What only the pages left out used goes too: the bounds refuse a tree
+        // that names a page which is not there.
+        document.prune_objects();
         let mut out = Vec::new();
         document
             .save_to(&mut out)
@@ -170,6 +192,8 @@ pub fn settle(page: &mut ScanPage, original: &Original) {
     }
     if page.status == Status::Foreign {
         page.page = None;
+        page.identity_checked = false;
+        page.edge_mm = 0.0;
         page.regions.clear();
         page.marked = None;
     }
@@ -183,6 +207,9 @@ pub fn status_name(status: Status) -> &'static str {
         Status::Foreign => "another-document",
         Status::NoPage => "no-page-code",
         Status::NotMatched => "not-matched",
+        Status::NotPictures => "not-pictures",
+        Status::BadCode => "bad-code",
+        Status::DoesNotMatch => "does-not-match",
     }
 }
 
@@ -240,6 +267,9 @@ pub fn entry(file: &str, in_file: usize, page: &ScanPage, picture: Option<&str>)
             page.dpi
                 .map_or(Json::Null, |d| Json::num(d.round() as usize)),
         ),
+        ("identity-checked", Json::Bool(page.identity_checked)),
+        // 0 when the page was not compared.
+        ("edge-mm", Json::num(page.edge_mm.round() as usize)),
         (
             "boxes-mm",
             Json::Array(page.regions.iter().map(region).collect()),
@@ -252,8 +282,8 @@ pub fn entry(file: &str, in_file: usize, page: &ScanPage, picture: Option<&str>)
 pub struct Outcome {
     pub missing: Vec<u32>,
     pub repeated: Vec<u32>,
-    /// 0 nothing found, 1 print differs or a page of another document, 3 a
-    /// person must look.
+    /// 0 nothing found, 1 print differs or does not match, or a page of another
+    /// document, 3 a person must look.
     pub exit: u8,
 }
 
@@ -280,6 +310,7 @@ pub fn outcome(original: &Original, entries: &[Json]) -> Outcome {
     let different = kind_name(Kind::Different).0;
     let wrong = entries.iter().any(|e| {
         result(e) == status_name(Status::Foreign)
+            || result(e) == status_name(Status::DoesNotMatch)
             || boxes(e)
                 .iter()
                 .any(|b| b.get("kind").and_then(Json::as_str) == Some(different))
@@ -325,4 +356,59 @@ pub fn report(original: &Original, name: &str, entries: Vec<Json>, outcome: &Out
         ("repeated", numbers(&outcome.repeated)),
         ("note", Json::str(NOTE)),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_original_over_the_bounds_is_refused_before_it_is_opened() {
+        let refused = |body: &str| {
+            let pdf = format!("%PDF-1.7\n{body}\n%%EOF\n").into_bytes();
+            match from_pdf(pdf) {
+                Err(Refused::Pdf(why)) => why,
+                other => panic!("{:?}", other.map(|o| o.pages)),
+            }
+        };
+        let why = refused("trailer<</Encrypt 1 0 R>>");
+        assert_eq!(why, Error::Unreadable(ENCRYPTED_PDF));
+        assert!(scan_words(&why).ends_with("save the scan as PNG or JPEG and try again"));
+        let why = refused("1 0 obj<</Length 1/Filter/JBIG2Decode>>stream\nx\nendstream endobj");
+        assert_eq!(why, Error::Unreadable(UNREAD_FILTER));
+        let why = refused(
+            "1 0 obj<</Subtype/Image/Width 90000/Height 90000>>stream\nx\nendstream endobj",
+        );
+        assert_eq!(why, Error::TooLarge("the original PDF"));
+    }
+
+    #[test]
+    fn the_new_results_have_their_exit() {
+        let original = Original {
+            pdf: Vec::new(),
+            pages: 1,
+            hash: None,
+            left_out: Vec::new(),
+            source: "not-sealed",
+            signatures: None,
+        };
+        for (status, exit) in [
+            (Status::NotPictures, 3),
+            (Status::BadCode, 3),
+            (Status::DoesNotMatch, 1),
+        ] {
+            let page = ScanPage {
+                page: (status == Status::DoesNotMatch).then_some(1),
+                code: None,
+                status,
+                dpi: None,
+                identity_checked: false,
+                edge_mm: 0.0,
+                regions: Vec::new(),
+                marked: None,
+            };
+            let entries = [entry("scan", 0, &page, None)];
+            assert_eq!(outcome(&original, &entries).exit, exit, "{status:?}");
+        }
+    }
 }

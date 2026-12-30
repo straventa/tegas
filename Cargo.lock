@@ -3526,6 +3526,7 @@ dependencies = [
  "image",
  "lopdf",
  "p256",
+ "qrcodegen",
  "rcgen",
  "rustls",
  "sha2",

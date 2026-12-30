@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 
 use tegas_compare::{kind_name, Original, Refused, Verdict, NOTE};
 use tegas_core::json::Json;
-use tegas_paper::{compare, Limits, Options, ScanPage, Status};
+use tegas_paper::{
+    compare, Error, Limits, Options, ScanPage, Status, ENCRYPTED_PDF, UNREAD_FILTER,
+};
 use tegas_seal::{Container, VerifyOptions, MAX_FINAL, MAX_SEALED};
 
 use crate::context::{self, Format, Global, Outcome};
@@ -124,6 +126,14 @@ fn original(path: &Path, global: &Global) -> Result<Original, String> {
 fn refused(path: &Path, why: Refused) -> String {
     let shown = context::safe_path(path);
     match why {
+        Refused::Pdf(Error::Unreadable(what)) if what == ENCRYPTED_PDF => format!(
+            "the PDF {shown} is encrypted. Nothing was compared. Use a copy without a password"
+        ),
+        Refused::Pdf(Error::Unreadable(what)) if what == UNREAD_FILTER => format!(
+            "{shown} is {what}. Nothing was compared. Export the PDF again with tegas, or use the sealed file"
+        ),
+        Refused::Pdf(Error::TooLarge(_)) => format!("the PDF {shown} is too large"),
+        Refused::Pdf(_) => format!("the PDF {shown} cannot be read"),
         Refused::Unreadable => format!("the PDF {shown} cannot be read"),
         Refused::Codes => {
             format!("the page codes of {shown} do not belong to one whole document")
@@ -172,7 +182,10 @@ fn scan(args: &Args, original: &Original) -> Result<Vec<Scanned>, String> {
         let bytes = context::read_limited(path, limits.max_bytes)?;
         compare(&original.pdf, &bytes, &Options { limits, page })
             .map(|r| r.pages)
-            .map_err(|e| format!("{}: {e}", context::safe_path(path)))
+            .map_err(|e| {
+                let why = tegas_compare::scan_words(&e);
+                format!("{}: {why}", context::safe_path(path))
+            })
     };
     let mut files = Vec::new();
     for path in &args.scans {
@@ -256,6 +269,12 @@ impl Summary<'_> {
                 format!("page {n}/{of}: {found}")
             });
             out += &match (p.status, page) {
+                (Status::NotPictures, _) => format!(
+                    "{from}: a PDF page that holds more than pictures, not compared. Look at it, or save the scan as PNG or JPEG\n"
+                ),
+                (Status::BadCode, _) => format!(
+                    "{from}: a page code that is not valid, or two that differ, not compared. Look at this page\n"
+                ),
                 (Status::Foreign, _) => {
                     format!("{from}: a page of another document or version, not compared\n")
                 }
@@ -264,6 +283,9 @@ impl Summary<'_> {
                 ),
                 (Status::NotMatched, Some(page)) => {
                     format!("{page} ({from}), could not be laid over the original, not checked\n")
+                }
+                (Status::DoesNotMatch, Some(page)) => {
+                    format!("{page} ({from}), the print does not match the original. Check the whole page\n")
                 }
                 (Status::TooCoarse, Some(page)) => {
                     format!("{page} ({from}), under 150 dpi, not checked\n")
@@ -279,6 +301,16 @@ impl Summary<'_> {
                     line + "\n"
                 }
             };
+            // Only a page that was compared has an edge that was not.
+            if p.edge_mm > 0.0 {
+                out += &format!(
+                    "  the outer {:.0} mm of the sheet: not checked\n",
+                    p.edge_mm
+                );
+                if !p.identity_checked {
+                    out += "  identity not checked: the scan and the original do not both have a readable page code\n";
+                }
+            }
             for r in &p.regions {
                 out += &format!(
                     "  {}: {:.0} x {:.0} mm, {:.0} mm from the left, {:.0} mm from the top\n",

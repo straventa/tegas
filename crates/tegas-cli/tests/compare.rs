@@ -146,12 +146,19 @@ fn clean_pages_are_compared_and_written() {
     assert!(shown.contains("1 of 1 signers signed"), "{shown}");
     assert!(shown.contains("page 1/"), "{shown}");
     assert!(shown.ends_with(&format!("{NOTE}\n")), "{shown}");
+    assert!(
+        shown.contains("the outer 5 mm of the sheet: not checked"),
+        "{shown}"
+    );
+    assert!(!shown.contains("identity not checked"), "{shown}");
     assert!(std::fs::read(out.join("page-2.png"))
         .unwrap()
         .starts_with(b"\x89PNG"));
     let report = std::fs::read_to_string(out.join("report.json")).unwrap();
     assert!(report.contains("\"status\": \"preview\""), "{report}");
     assert!(report.contains("\"picture\": \"page-1.png\""), "{report}");
+    assert!(report.contains("\"identity-checked\": true"), "{report}");
+    assert!(report.contains("\"edge-mm\": 5"), "{report}");
     // Nothing is replaced without --force.
     let (code, shown) = compare(paper, &clean(paper), &paper.sealed, &["-o", s(&out)]);
     assert!(code == 2 && shown.contains("--force"), "{code} {shown}");
@@ -308,6 +315,7 @@ fn a_document_without_page_code_goes_by_number_or_order() {
     let paper = seal("compare-plain", &source());
     let (code, shown) = compare(&paper, &clean(&paper), &paper.sealed, &[]);
     assert_eq!(code, 0, "{shown}");
+    assert!(shown.contains("identity not checked"), "{shown}");
     let one = &clean(&paper)[..1];
     let (code, shown) = compare(&paper, one, &paper.sealed, &[]);
     assert!(code == 3 && shown.contains("--page N"), "{code} {shown}");
@@ -320,6 +328,66 @@ fn a_document_without_page_code_goes_by_number_or_order() {
         code == 1 && shown.contains("another document"),
         "{code} {shown}"
     );
+}
+
+#[test]
+fn a_scan_that_cannot_be_compared_says_why() {
+    let paper = coded();
+    let sheet = paper::print(&paper.pdf, 0, 600);
+    let picture = paper::capture(&sheet, 600, Capture::Scan, 0, &mut Rng::new(71));
+    let first = paper.dir.join("layered.pdf");
+    let text = "BT /F 12 Tf 100 500 Td (90.000.000) Tj ET";
+    std::fs::write(&first, paper::scan_pdf(&picture, 595.0, text, "")).unwrap();
+    let (code, shown) = compare(paper, &with_first(paper, &first), &paper.sealed, &[]);
+    assert!(
+        code == 3 && shown.contains("more than pictures"),
+        "{code} {shown}"
+    );
+
+    let mut decoy = sheet.clone();
+    paper::qr(&mut decoy, 600, 90.0, 270.0, "TEGASX");
+    let scan = jpeg(&paper.dir.join("decoy.jpg"), &decoy, 81);
+    let (code, shown) = compare(paper, &with_first(paper, &scan), &paper.sealed, &[]);
+    assert!(
+        code == 3 && shown.contains("page code that is not valid"),
+        "{code} {shown}"
+    );
+
+    let encrypted = paper.dir.join("locked.pdf");
+    std::fs::write(&encrypted, b"%PDF-1.7\ntrailer<</Encrypt 1 0 R>>\n%%EOF\n").unwrap();
+    let (code, shown) = compare(paper, &[&encrypted], &paper.sealed, &[]);
+    assert!(
+        code == 2 && shown.contains("save the scan as PNG or JPEG"),
+        "{code} {shown}"
+    );
+    let (code, shown) = compare(paper, &clean(paper), &encrypted, &[]);
+    assert!(
+        code == 2 && shown.contains("is encrypted"),
+        "{code} {shown}"
+    );
+}
+
+#[test]
+fn print_moved_up_does_not_match() {
+    let paper = coded();
+    let mut sheet = paper::print(&paper.pdf, 0, 600);
+    // As after a removed line: what is under it stands 6 mm higher.
+    let (k, row) = (600.0 / 25.4, sheet.w * 3);
+    let (from, to) = ((150.0 * k) as usize, sheet.h - (40.0 * k) as usize);
+    let line = (6.0 * k) as usize;
+    sheet
+        .px
+        .copy_within((from + line) * row..to * row, from * row);
+    let scan = jpeg(&paper.dir.join("moved.jpg"), &sheet, 83);
+    let out = paper.dir.join("moved");
+    let scans = with_first(paper, &scan);
+    let (code, shown) = compare(paper, &scans, &paper.sealed, &["-o", s(&out)]);
+    assert!(
+        code == 1 && shown.contains("does not match the original"),
+        "{code} {shown}"
+    );
+    let report = std::fs::read_to_string(out.join("report.json")).unwrap();
+    assert!(report.contains("\"does-not-match\""), "{report}");
 }
 
 #[test]
