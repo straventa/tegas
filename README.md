@@ -40,7 +40,7 @@ On macOS and Linux:
 curl -fsSL https://raw.githubusercontent.com/straventa/tegas/main/install.sh | sh
 ```
 
-The [script](install.sh) downloads the latest release, checks its SHA-256 sum and puts `tegas` in `~/.local/bin`, without `sudo`. `TEGAS_VERSION=v0.4.1` before `sh` picks a release, and `TEGAS_BIN=DIR` another folder.
+The [script](install.sh) downloads the latest release, checks its SHA-256 sum and puts `tegas` in `~/.local/bin`, without `sudo`. `TEGAS_VERSION=v0.5.0` before `sh` picks a release, and `TEGAS_BIN=DIR` another folder.
 
 Or with [Homebrew](https://brew.sh):
 
@@ -74,7 +74,7 @@ In GitHub Actions, this checks every `.tegas` file of a repository and marks the
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: straventa/tegas@v0.4.1
+- uses: straventa/tegas@v0.5.0
   with:
     files: "**/*.tegas" # the default
 ```
@@ -250,6 +250,14 @@ Tegas itself uses the network only in `seal`, `sign`, `reject`, `trust add` and 
 - e-Meterai stamping is not tested with a real provider, and Tegas has no adapter for one.
 
 ## Release notes
+
+0.5.0:
+
+- `page-code: yes` in the front matter prints a code and a QR code at the foot of every PDF page: the page number, the number of pages and a short code made from the document. Two papers with the same code were printed from the same version. It says nothing about who printed or signed them.
+- New command `tegas compare SCAN --with FILE`, and the web page `paper.html`: they mark where a scan or photo of the printed paper differs from the PDF. **This is a preview.** It was measured only on [made-up paper](bench/paper-compare.md), not with a real printer, scanner or phone. It does not say that a paper or a signature is genuine: a person decides. It does not see the outer 5 mm of the page or very faint ink, and an edit close to pen ink shows as covered, not as different.
+- `compare` reads PNG, JPEG and PDFs with one picture on each page. Save other scans as PNG or JPEG. See [Sign on paper and by login](docs/guides/paper-and-digital-signing.md).
+- The engine is now 0.4.0. It prints every document that 0.2.0 or 0.3.0 could print with the same bytes, so files that they sealed still check, sign and finalize.
+- An installed Tegas 0.4.1 cannot check a file that 0.5.0 sealed (S3007), and reports `page-code` as a key that it does not know (S3001). Update it first.
 
 0.4.1:
 

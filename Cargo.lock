@@ -3502,7 +3502,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-api"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "lopdf",
@@ -3517,7 +3517,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-cli"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -3544,7 +3544,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-compare"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lopdf",
  "tegas-core",
@@ -3554,7 +3554,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "proptest",
  "sha2",
@@ -3563,7 +3563,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-data"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "proptest",
  "protox",
@@ -3574,7 +3574,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-office"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "miniz_oxide 0.9.1",
  "proptest",
@@ -3588,7 +3588,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-paper"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "flate2",
  "hayro",
@@ -3605,7 +3605,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-render"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "comemo",
  "lopdf",
@@ -3621,7 +3621,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-seal"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "curve25519-dalek",
@@ -3641,11 +3641,11 @@ dependencies = [
 
 [[package]]
 name = "tegas-stamp"
-version = "0.4.1"
+version = "0.5.0"
 
 [[package]]
 name = "tegas-theme"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "sha2",
  "tegas-core",
@@ -3653,7 +3653,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-wasm"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "ed25519-dalek",
  "js-sys",

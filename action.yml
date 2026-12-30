@@ -16,7 +16,7 @@ runs:
       shell: bash
       env:
         # The version of this action. A test holds it equal to Cargo.toml.
-        TEGAS_VERSION: v0.4.1
+        TEGAS_VERSION: v0.5.0
         TEGAS_BIN: ${{ runner.temp }}/tegas-bin
       run: sh "$GITHUB_ACTION_PATH/install.sh"
     - name: tegas check
