@@ -3,4 +3,6 @@
 #[path = "../../tegas-cli/src/engine.rs"]
 mod shared;
 
-pub use shared::{hex, stamp, Engine};
+#[cfg(test)]
+pub use shared::{hex, stamp};
+pub use shared::{page_stamp, Engine};

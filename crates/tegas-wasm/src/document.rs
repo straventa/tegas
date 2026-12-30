@@ -417,7 +417,7 @@ mod tests {
             .contains("needs the PDF engine"));
         #[cfg(feature = "engine")]
         {
-            let (report, theme) = preview.open(source).unwrap();
+            let (report, theme, ..) = preview.open(source).unwrap();
             let stamp = crate::engine::stamp(crate::engine::hex(source));
             let command =
                 tegas_render::render_pdf(&report, &theme, &Default::default(), &stamp).unwrap();
