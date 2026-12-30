@@ -256,7 +256,7 @@ Tegas itself uses the network only in `seal`, `sign`, `reject`, `trust add` and 
 - Lines that start with `>` make a note, and `contents: N` in the front matter lists the headings before the text.
 - A profile of your own can give words for its values and titles, with `profile-format: 2`.
 - The PDF export takes up to 220 million pixels of pictures, up from 80 million.
-- Import reads contents lists, notes and picture captions from Word, and quotes in Markdown become notes. Import keeps the profile and the embedded source of your own profiles.
+- Import reads contents lists, notes and picture captions from Word, and quotes and `::: {.note}` blocks in Markdown become notes. A Markdown file with several `#` headings keeps its sections under their chapters. Import keeps the profile and the embedded source of your own profiles.
 - The web editor takes your own profile: attach or drop its file `name@version.json`.
 - The name `acceptance-record` is now a released name. A file that engine 0.2.0 or older sealed with your own profile of this name stays `custom`. Give new ones another name. The same holds for your own `uat@1.1` or `handover@1.1`: give it another name.
 - The engine is now 0.3.0. It prints every document that 0.2.0 could print with the same bytes, so this version still checks, signs and finalizes files that 0.2.0 sealed.

@@ -656,46 +656,98 @@ fn unmark(runs: &mut Vec<Run>, heading: bool) -> usize {
     found
 }
 
-/// Whether a line only opens or closes a `:::` block of Pandoc.
-fn div_line(line: &str) -> bool {
+/// What a line that only opens or closes a `:::` block of Pandoc says after
+/// the colons. It is empty for a line that closes one.
+fn div_line(line: &str) -> Option<&str> {
     let text = line.trim_start_matches(' ');
     let rest = text.trim_start_matches(':');
     if line.len() - text.len() > 3 || text.len() - rest.len() < 3 {
-        return false;
+        return None;
     }
     let rest = rest.trim().trim_end_matches(':').trim_end();
-    braces(rest) == Some(rest.len())
+    let fits = braces(rest) == Some(rest.len())
         || rest
             .chars()
-            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    fits.then_some(rest)
 }
 
-/// The text with an empty line for each `:::` line outside code, and their
-/// number. The empty line also ends a table before it.
-fn without_div_lines(text: &str, options: Options) -> (String, usize) {
+/// The kind of note that the marks of a `:::` block name, as Pandoc and Quarto
+/// write it: `note`, `{.note}` or `{.callout-note}`.
+fn note_kind(marks: &str) -> Option<&str> {
+    marks
+        .trim_matches(['{', '}'])
+        .split_whitespace()
+        .map(|word| word.trim_start_matches('.'))
+        .map(|word| word.strip_prefix("callout-").unwrap_or(word))
+        .find(|word| matches!(*word, "note" | "tip" | "important" | "warning" | "caution"))
+}
+
+/// The text without its `:::` lines.
+struct Divs {
+    text: String,
+    /// The lines that were left out and made no note.
+    left_out: usize,
+    /// The kind of each block that became a quote.
+    notes: Vec<String>,
+}
+
+/// The text with an empty line for each `:::` line outside code, which also ends
+/// a table before it. A block at the left edge that is a note becomes a quote.
+fn without_div_lines(text: &str, options: Options) -> Divs {
     // The parser says where code is. Ranges of code do not overlap.
     let code: Vec<Range<usize>> = Parser::new_ext(text, options)
         .into_offset_iter()
         .filter(|(event, _)| matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))))
         .map(|(_, at)| at)
         .collect();
-    let mut out = String::new();
-    let (mut start, mut next, mut found) = (0, 0, 0);
-    for line in text.split_inclusive('\n') {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut divs = HashSet::new();
+    let mut open = Vec::new();
+    // The first and last line of each note that is in no other note.
+    let mut quotes: Vec<(usize, usize, &str)> = Vec::new();
+    let (mut start, mut next) = (0, 0);
+    for (i, line) in lines.iter().enumerate() {
         let body = line.trim_end_matches(['\n', '\r']);
         let at = start + body.len() - body.trim_start_matches(' ').len();
         while code.get(next).is_some_and(|r| r.end <= at) {
             next += 1;
         }
-        if div_line(body) && !code.get(next).is_some_and(|r| r.start <= at) {
-            out.push_str(&line[body.len()..]);
-            found += 1;
+        start += line.len();
+        let Some(marks) = div_line(body) else {
+            continue;
+        };
+        if code.get(next).is_some_and(|r| r.start <= at) {
+            continue;
+        }
+        divs.insert(i);
+        if !marks.is_empty() {
+            open.push((i, note_kind(marks).filter(|_| body.starts_with(':'))));
+        } else if let Some((first, Some(kind))) = open.pop() {
+            while quotes.last().is_some_and(|q| q.0 > first) {
+                quotes.pop();
+            }
+            quotes.push((first, i, kind));
+        }
+    }
+    let mut out = String::new();
+    let mut quoted = quotes.iter().peekable();
+    for (i, line) in lines.iter().enumerate() {
+        while quoted.next_if(|q| q.1 <= i).is_some() {}
+        if quoted.peek().is_some_and(|q| q.0 < i) {
+            out.push_str("> ");
+        }
+        if divs.contains(&i) {
+            out.push_str(&line[line.trim_end_matches(['\n', '\r']).len()..]);
         } else {
             out.push_str(line);
         }
-        start += line.len();
     }
-    (out, found)
+    Divs {
+        text: out,
+        left_out: divs.len() - 2 * quotes.len(),
+        notes: quotes.iter().map(|q| q.2.to_string()).collect(),
+    }
 }
 
 /// `key: value` on one line at the top level, without the quotes around the
@@ -810,6 +862,27 @@ impl Read {
             ..Run::default()
         };
         blocks.insert(0, Block::Paragraph(Kind::Title, vec![run]));
+    }
+
+    /// The draft has one title, so a later `#` heading is a chapter. The headings
+    /// from there on move one level down, to stay under their chapter.
+    fn lower_chapters(&mut self) {
+        let mut titles = 0;
+        for block in &mut self.out.blocks {
+            let Block::Paragraph(kind, _) = block else {
+                continue;
+            };
+            match kind {
+                Kind::Title => {
+                    titles += 1;
+                    if titles > 1 {
+                        *kind = Kind::Heading(1);
+                    }
+                }
+                Kind::Heading(level) if titles > 1 => *level += 1,
+                _ => {}
+            }
+        }
     }
 
     /// The notes about what was done to the whole file.
@@ -930,9 +1003,13 @@ pub(crate) fn read(bytes: &[u8], profile: &Profile) -> Result<Docx, OfficeError>
         }
         None => text,
     };
-    let (text, div_lines) = without_div_lines(text, options);
-    let text = text.as_str();
-    read.marks = div_lines;
+    let divs = without_div_lines(text, options);
+    let text = divs.text.as_str();
+    read.marks = divs.left_out;
+    // A plain note says what it is by its look.
+    for kind in divs.notes.iter().filter(|kind| *kind != "note") {
+        read.odd(&format!("the kind of a note: {kind}"));
+    }
     let mut events = Parser::new_ext(text, options).into_offset_iter();
     // Code, HTML and the text that is read. A definition is none of these.
     let mut shown = Vec::new();
@@ -1032,6 +1109,7 @@ pub(crate) fn read(bytes: &[u8], profile: &Profile) -> Result<Docx, OfficeError>
     let spans = definitions.iter().map(|d| d.1.span.clone()).collect();
     unused_definitions(&mut read, text, spans, &used, shown);
     read.put_title();
+    read.lower_chapters();
     read.count_changes();
     Ok(read.out)
 }
