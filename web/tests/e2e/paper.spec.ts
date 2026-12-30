@@ -141,6 +141,11 @@ test("a changed digit: print differs, and its box can be gone to by keyboard", a
   expect(inner!.x + inner!.width).toBeLessThanOrEqual(outer!.x + outer!.width);
   await page.getByRole("button", { name: "Zoom out" }).first().press("Enter");
   await expect(view.locator("..").locator(".level")).toContainText("200%");
+  // The box is still shown.
+  await expect(view.locator(".mark")).toBeInViewport();
+  const [after, mark] = [await view.boundingBox(), await view.locator(".mark").boundingBox()];
+  expect(mark!.y).toBeGreaterThanOrEqual(after!.y);
+  expect(mark!.y + mark!.height).toBeLessThanOrEqual(after!.y + after!.height);
   await fits(page);
   await shot(page, info, "paper-differs");
   expect((await sameAsCommand(page, info, [scan, TWO]))["exit-code"]).toBe(1);

@@ -237,8 +237,12 @@ function picture(address: string, name: string, boxes: Box[]): HTMLElement[] {
   let zoom = 1;
   const level = h("span", { class: "level" });
   const set = (next: number) => {
+    // What is in the middle stays in the middle.
+    const x = (view.scrollLeft + view.clientWidth / 2) / (view.scrollWidth || 1);
+    const y = (view.scrollTop + view.clientHeight / 2) / (view.scrollHeight || 1);
     zoom = Math.min(4, Math.max(1, next));
     sheet.style.width = `${zoom * 100}%`;
+    view.scrollTo(x * view.scrollWidth - view.clientWidth / 2, y * view.scrollHeight - view.clientHeight / 2);
     level.textContent = `${zoom * 100}%`;
     out.setAttribute("aria-disabled", String(zoom === 1));
     into.setAttribute("aria-disabled", String(zoom === 4));

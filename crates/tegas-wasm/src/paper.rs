@@ -137,12 +137,15 @@ impl Paper {
             .map(|n| n.saturating_add((before + index) as u32));
         let limits = Limits::default();
         let read = |page| -> Result<ScanPage, String> {
-            compare(&self.original.pdf, bytes, &Options { limits, page })
+            let mut pages = compare(&self.original.pdf, bytes, &Options { limits, page })
                 .map_err(|e| error(None, &e.to_string()))?
-                .pages
-                .into_iter()
-                .next()
-                .ok_or_else(|| error(None, "the scan cannot be read"))
+                .pages;
+            // More than one page here would be a PDF that could not be split:
+            // to take the first would pass over the others.
+            match pages.pop() {
+                Some(page) if pages.is_empty() => Ok(page),
+                _ => Err(error(None, "the scan cannot be read")),
+            }
         };
         let mut page = read(None)?;
         if number.is_some() && page.status == Status::NoPage {
@@ -162,11 +165,6 @@ impl Paper {
                 .filter(|_| picture.is_some())
                 .map(Uint8Array::from),
         })
-    }
-
-    /// The entry of a page that could not be read.
-    pub fn unread(name: &str, index: usize) -> String {
-        tegas_compare::unread(name, index).to_compact()
     }
 
     /// The JSON report, from the entries of all scanned pages.

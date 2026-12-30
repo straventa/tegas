@@ -215,15 +215,8 @@ fn text(value: Option<&str>) -> Json {
     value.map_or(Json::Null, Json::str)
 }
 
-fn scanned(
-    file: &str,
-    in_file: usize,
-    page: Option<u32>,
-    result: &str,
-    dpi: Option<f32>,
-    regions: &[Region],
-    picture: Option<&str>,
-) -> Json {
+/// The entry of a scanned page in the report. `in_file` counts from 0.
+pub fn entry(file: &str, in_file: usize, page: &ScanPage, picture: Option<&str>) -> Json {
     let number = |v: f32| Json::Number(format!("{v:.1}"));
     let region = |r: &Region| {
         object(vec![
@@ -237,36 +230,22 @@ fn scanned(
     object(vec![
         ("file", Json::str(file)),
         ("page-in-file", Json::num(in_file + 1)),
-        ("page", page.map_or(Json::Null, |n| Json::num(n as usize))),
-        ("result", Json::str(result)),
+        (
+            "page",
+            page.page.map_or(Json::Null, |n| Json::num(n as usize)),
+        ),
+        ("result", Json::str(status_name(page.status))),
         (
             "dpi",
-            dpi.map_or(Json::Null, |d| Json::num(d.round() as usize)),
+            page.dpi
+                .map_or(Json::Null, |d| Json::num(d.round() as usize)),
         ),
         (
             "boxes-mm",
-            Json::Array(regions.iter().map(region).collect()),
+            Json::Array(page.regions.iter().map(region).collect()),
         ),
         ("picture", text(picture)),
     ])
-}
-
-/// The entry of a scanned page in the report. `in_file` counts from 0.
-pub fn entry(file: &str, in_file: usize, page: &ScanPage, picture: Option<&str>) -> Json {
-    scanned(
-        file,
-        in_file,
-        page.page,
-        status_name(page.status),
-        page.dpi,
-        &page.regions,
-        picture,
-    )
-}
-
-/// The entry of a scanned page that could not be read at all.
-pub fn unread(file: &str, in_file: usize) -> Json {
-    scanned(file, in_file, None, "not-read", None, &[], None)
 }
 
 /// What all scanned pages say together.
