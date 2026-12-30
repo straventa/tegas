@@ -11,6 +11,7 @@ These targets give made-up and changed input to the code that reads files from s
 | `office` | a Word, Excel or Markdown file | the draft has no error of syntax |
 | `office_entries` | the parts of a Word or Excel file, put in a good zip | the same |
 | `lists` | trusted list, key list, company file, key set, login token and more | a list that is read writes the same list again |
+| `scan` | a scan for `tegas compare`: PDF, PNG or JPEG | only that nothing panics. A panic that the crate catches stops it too |
 
 The bodies are in `src/`. The sealed targets use the lists and the made-up keys of `conformance/seal`, and a stand-in for the PDF engine.
 

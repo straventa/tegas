@@ -5,11 +5,13 @@
 
 mod entries;
 mod office;
+mod scan;
 mod seal;
 mod text;
 
 pub use entries::{join, split, Entry};
 pub use office::{office, office_entries};
+pub use scan::{scan, PAGE};
 pub use seal::{final_pdf, lists, sealed, sealed_entries, CASES};
 pub use text::text;
 

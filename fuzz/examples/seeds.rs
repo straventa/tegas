@@ -126,5 +126,13 @@ fn main() {
             seeds.add("lists", token.as_bytes());
         }
     }
+    for first in [0, 1] {
+        for file in [
+            tegas_fuzz::PAGE.to_vec(),
+            read("crates/tegas-office/tests/data/picture.png"),
+        ] {
+            seeds.add("scan", &[&[first], &file[..]].concat());
+        }
+    }
     println!("{} seeds in {}", seeds.count, seeds.out);
 }
