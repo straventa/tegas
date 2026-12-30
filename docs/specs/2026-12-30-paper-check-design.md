@@ -26,6 +26,16 @@ code = SHA-256(frame("tegas-page-code-v1", H(source), profile-id, H(profile), th
 - Fixed version 4, level Q, fixed mask. 33 modules of 0.5 mm = 16.5 mm, or 20.5 mm with the quiet zone. Always black on a white box.
 - No URL and no title in it.
 
+**Module size, measured 2026-12-30** [sim]. 0.5, 0.6 and 0.7 mm on the pages of one made-up document in the 11 themes on A4 and A5, drawn at 600 dpi, then 97 % scale, 1.5 degrees, blur, toner gain, shade, noise and JPEG 60. One run of each page. Read with `rqrr` 0.11.0; more pages at the larger sizes because the margin is larger.
+
+| Pages read | 0.5 mm, margin 32 mm | 0.6 mm, margin 36 mm | 0.7 mm, margin 40 mm |
+|---|---|---|---|
+| 150 dpi, one look at the whole page | 0 of 148 | 52 of 152 | 125 of 155 |
+| 200 dpi, one look at the whole page | 72 of 148 | 128 of 152 | 146 of 155 |
+| 150 and 200 dpi, with retries | all 148 | all 152 | all 155 |
+
+The retries are: the bottom right corner (60, 45 and 75 mm square), enlarged 1 to 3 times, as it is, blurred and cut at three thresholds. With them the smallest size is read on every page, so it is **0.5 mm**. The comparison (layer 2) must read this way; one look at the whole page is not enough. Real paper and phones are not measured.
+
 **Drawing.** One Typst `curve` with all modules as sub-paths, so there are no seams. With the opt-in, the bottom margin becomes `max(theme, 32 mm)`. Themes have 16 to 30 mm today [repo], so opted-in documents reflow. Page totals need two layout passes: count, then fill. Fail if the count changes.
 
 **Command:** `tegas compare SCAN... --with FILE.tegasx|FILE.pdf [--page N] -o DIR`. It writes marked PNGs and a JSON report.

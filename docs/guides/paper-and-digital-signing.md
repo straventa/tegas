@@ -52,3 +52,20 @@ To use pen and login for one record, seal first. Then print `final.pdf`, or `doc
 
 - A scan of the signed paper is not part of the sealed file. `verify` says nothing about it. Keep the scan beside the sealed file.
 - Do not add a scan or a date to the source after sealing. That makes another document, and the login signatures do not cover it.
+
+## 5. A code on every page
+
+Add `page-code: yes` to the front matter:
+
+```tegas
+page-code: yes
+```
+
+Each page of the PDF then has, at the foot, the title, the page number as `2/5`, a code such as `7K3M-9QXA-02TD-WZ5H` and a QR code. They say which document and which page a printed sheet claims to be. A loose page, a page of another version or a missing page can be seen.
+
+**The code never proves that the words on the paper are unchanged.** Anyone can copy the code and the QR code onto a page with other words. To know what the paper should say, compare it with the PDF of the sealed file or export the source again, and read both.
+
+- Print at full size. A page that is scaled down or cut may not scan.
+- Only the PDF has the code. Word, HTML, Markdown, LaTeX and Excel do not.
+- The bottom margin grows to 32 mm, so the pages may break differently.
+- The code is a hash of the document. Someone who knows all of a document but a small part, such as one amount, can test guesses against it.
