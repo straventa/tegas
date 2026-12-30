@@ -32,17 +32,23 @@ impl Gray {
         let (x0, y0) = (x.floor(), y.floor());
         let (fx, fy) = (x - x0, y - y0);
         let (x0, y0) = (x0 as isize, y0 as isize);
-        let (p, q, r, s) = if x0 >= 0 && y0 >= 0 && x0 + 1 < self.w as isize && y0 + 1 < self.h as isize {
-            let i = y0 as usize * self.w + x0 as usize;
-            (self.px[i], self.px[i + 1], self.px[i + self.w], self.px[i + self.w + 1])
-        } else {
-            (
-                self.at(x0, y0),
-                self.at(x0.saturating_add(1), y0),
-                self.at(x0, y0.saturating_add(1)),
-                self.at(x0.saturating_add(1), y0.saturating_add(1)),
-            )
-        };
+        let (p, q, r, s) =
+            if x0 >= 0 && y0 >= 0 && x0 + 1 < self.w as isize && y0 + 1 < self.h as isize {
+                let i = y0 as usize * self.w + x0 as usize;
+                (
+                    self.px[i],
+                    self.px[i + 1],
+                    self.px[i + self.w],
+                    self.px[i + self.w + 1],
+                )
+            } else {
+                (
+                    self.at(x0, y0),
+                    self.at(x0.saturating_add(1), y0),
+                    self.at(x0, y0.saturating_add(1)),
+                    self.at(x0.saturating_add(1), y0.saturating_add(1)),
+                )
+            };
         let a = p as f64 * (1.0 - fx) + q as f64 * fx;
         let b = r as f64 * (1.0 - fx) + s as f64 * fx;
         a * (1.0 - fy) + b * fy
@@ -82,7 +88,9 @@ impl Rgb {
             h: self.h,
             px: self
                 .px
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|c| ((c[0] as u32 * 299 + c[1] as u32 * 587 + c[2] as u32 * 114) / 1000) as u8)
                 .collect(),
         }
@@ -95,7 +103,9 @@ impl Rgb {
             h: self.h,
             px: self
                 .px
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|c| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]))
                 .collect(),
         }

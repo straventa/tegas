@@ -8,13 +8,15 @@ use crate::{Kind, Region, MM};
 
 /// Ink of the original and of the scan: darker than this.
 const INK: u8 = 150;
+/// Text is darker than this; the rules of a table often are not.
+const TEXT: u8 = 110;
 /// Print that counts as there, when looking for missing or added ink.
 const SCAN_NEAR: u8 = 205;
 const REFERENCE_NEAR: u8 = 215;
 /// The window in which differing ink is summed: 1.5 mm.
 const WINDOW: usize = 18;
 /// The least differing ink in a window that is reported, in mm².
-const THRESHOLD: f64 = 0.07;
+const THRESHOLD: f64 = 0.035;
 /// Added ink higher or wider than this is more than a letter.
 const TALL: f64 = 9.0;
 const WIDE: f64 = 16.0;
@@ -74,7 +76,12 @@ impl Sums {
 }
 
 /// Cells of `step` pixels that hold a set pixel, joined with their neighbours.
-fn groups(set: impl Fn(usize) -> bool, w: usize, h: usize, step: usize) -> Vec<Vec<(usize, usize)>> {
+fn groups(
+    set: impl Fn(usize) -> bool,
+    w: usize,
+    h: usize,
+    step: usize,
+) -> Vec<Vec<(usize, usize)>> {
     let (gw, gh) = (w.div_ceil(step), h.div_ceil(step));
     let mut on = vec![false; gw * gh];
     for y in 0..h {
@@ -167,7 +174,7 @@ fn unclear(ink: &Ink) -> (Vec<bool>, usize) {
                     if ink.masked[i] {
                         continue;
                     }
-                    let print = ink.reference.px[i] < INK;
+                    let print = ink.reference.px[i] < TEXT;
                     printed += print as u32;
                     if ink.outside[i] {
                         lost += print as u32;
@@ -181,7 +188,7 @@ fn unclear(ink: &Ink) -> (Vec<bool>, usize) {
                     steep[next.max(below) as usize] += 1;
                 }
             }
-            if printed < 40 {
+            if printed < 80 {
                 continue;
             }
             // The value that a fifth of the print, or 1 pixel in 200, is beyond.
@@ -198,12 +205,44 @@ fn unclear(ink: &Ink) -> (Vec<bool>, usize) {
             };
             let contrast = 255 - beyond(&dark, &mut (0..256)).min(255);
             let edge = beyond(&steep, &mut (0..256).rev());
-            let faint = contrast >= BLANK && contrast < FAINT;
-            let blurred = contrast >= FAINT && (edge as f64) < SHARP * contrast as f64;
+            let faint = (BLANK..FAINT).contains(&contrast);
+            // A cell filled with one colour has no edges to be sharp.
+            let blurred =
+                contrast >= FAINT && printed * 2 < total && (edge as f64) < SHARP * contrast as f64;
             out[cy * gw + cx] = lost > 20 || faint || blurred;
         }
     }
     (out, gw)
+}
+
+/// Thick solid print within 12 mm of the edge of the page, such as a bar that
+/// bleeds off it. There is little print to fit it by, so its edges may be off
+/// by more than a pixel.
+fn bleeding(reference: &[bool], w: usize, h: usize) -> Vec<bool> {
+    const HALF: usize = 9;
+    const REACH: usize = HALF + 4;
+    let sums = Sums::new(reference, w, h);
+    let edge = (12.0 * MM) as usize;
+    let around = |x: usize, y: usize, r: usize| {
+        [
+            x.saturating_sub(r),
+            y.saturating_sub(r),
+            (x + r + 1).min(w),
+            (y + r + 1).min(h),
+        ]
+    };
+    let full = |x: usize, y: usize| {
+        let a = around(x, y, HALF);
+        sums.of(a) as usize == (a[2] - a[0]) * (a[3] - a[1])
+    };
+    let near_edge = |x: usize, y: usize| x < edge || y < edge || x + edge >= w || y + edge >= h;
+    let core: Vec<bool> = (0..w * h)
+        .map(|i| near_edge(i % w, i / w) && full(i % w, i / w))
+        .collect();
+    let core = Sums::new(&core, w, h);
+    (0..w * h)
+        .map(|i| core.of(around(i % w, i / w, REACH)) > 0)
+        .collect()
 }
 
 pub fn find(ink: &Ink) -> Vec<Region> {
@@ -213,9 +252,16 @@ pub fn find(ink: &Ink) -> Vec<Region> {
     let scan = mask(&ink.scan.px, w, h, INK, false);
     let scan_near = mask(&ink.scan.px, w, h, SCAN_NEAR, true);
     let (doubt, gw) = unclear(ink);
-    let sure = |i: usize| !ink.masked[i] && !ink.outside[i] && !doubt[i / w / CELL * gw + i % w / CELL];
-    let missing: Vec<bool> = (0..w * h).map(|i| sure(i) && reference[i] && !scan_near[i]).collect();
-    let added: Vec<bool> = (0..w * h).map(|i| sure(i) && scan[i] && !reference_near[i]).collect();
+    let bar = bleeding(&reference, w, h);
+    let sure = |i: usize| {
+        !ink.masked[i] && !ink.outside[i] && !bar[i] && !doubt[i / w / CELL * gw + i % w / CELL]
+    };
+    let missing: Vec<bool> = (0..w * h)
+        .map(|i| sure(i) && reference[i] && !scan_near[i])
+        .collect();
+    let added: Vec<bool> = (0..w * h)
+        .map(|i| sure(i) && scan[i] && !reference_near[i])
+        .collect();
     let mut out = Vec::new();
 
     let sums = Sums::new(&missing, w, h);
@@ -242,11 +288,17 @@ pub fn find(ink: &Ink) -> Vec<Region> {
                     }
                     n += 1;
                     coloured += (ink.chroma.px[y * w + x] > 55) as u32;
-                    touches |= print.of([x.saturating_sub(4), y.saturating_sub(4), (x + 5).min(w), (y + 5).min(h)]) > 0;
+                    touches |= print.of([
+                        x.saturating_sub(4),
+                        y.saturating_sub(4),
+                        (x + 5).min(w),
+                        (y + 5).min(h),
+                    ]) > 0;
                 }
             }
         }
-        let large = (area[3] - area[1]) as f64 > TALL * MM || (area[2] - area[0]) as f64 > WIDE * MM;
+        let large =
+            (area[3] - area[1]) as f64 > TALL * MM || (area[2] - area[0]) as f64 > WIDE * MM;
         if !touches {
             out.push(region(Kind::Added, area));
         } else if large || coloured * 2 > n {
@@ -265,7 +317,14 @@ pub fn find(ink: &Ink) -> Vec<Region> {
 
 /// The scan laid on the page at 150 dpi, with a frame round each region: red
 /// for different, blue for added, orange for covered, purple for unclear.
-pub fn mark(picture: &Rgb, map: &H, field: Option<&Field>, w: usize, h: usize, regions: &[Region]) -> Option<Vec<u8>> {
+pub fn mark(
+    picture: &Rgb,
+    map: &H,
+    field: Option<&Field>,
+    w: usize,
+    h: usize,
+    regions: &[Region],
+) -> Option<Vec<u8>> {
     let (mw, mh) = (w / 2, h / 2);
     let mut px = vec![0u8; mw * mh * 3];
     for y in 0..mh {
@@ -287,7 +346,10 @@ pub fn mark(picture: &Rgb, map: &H, field: Option<&Field>, w: usize, h: usize, r
         let pad = if r.kind == Kind::Covered { 7 } else { 3 };
         let at = |v: f32| (v as f64 * MM / 2.0) as usize;
         let (x0, y0) = (at(r.x).saturating_sub(pad), at(r.y).saturating_sub(pad));
-        let (x1, y1) = ((at(r.x + r.width) + pad).min(mw), (at(r.y + r.height) + pad).min(mh));
+        let (x1, y1) = (
+            (at(r.x + r.width) + pad).min(mw),
+            (at(r.y + r.height) + pad).min(mh),
+        );
         for y in y0..y1 {
             for x in x0..x1 {
                 if x < x0 + 3 || x + 3 >= x1 || y < y0 + 3 || y + 3 >= y1 {

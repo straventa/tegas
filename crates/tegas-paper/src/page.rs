@@ -59,22 +59,33 @@ pub fn find(g: &Gray) -> Option<Found> {
         (w * 3 / 4, h / 4, w / 4, h / 2),
     ];
     let attempt = |area: (usize, usize, usize, usize), way: u8| {
-        catch_unwind(AssertUnwindSafe(|| read(g, area, way))).ok().flatten()
+        catch_unwind(AssertUnwindSafe(|| read(g, area, way)))
+            .ok()
+            .flatten()
     };
-    attempt(areas[0], 0).or_else(|| {
-        (0..5u8).find_map(|way| areas[1..].iter().find_map(|&a| attempt(a, way)))
-    })
+    // The edges first: they are cheap, and that is where the code is.
+    areas[1..]
+        .iter()
+        .find_map(|&a| attempt(a, 0))
+        .or_else(|| attempt(areas[0], 0))
+        .or_else(|| (1..5u8).find_map(|way| areas[1..].iter().find_map(|&a| attempt(a, way))))
 }
 
 fn read(g: &Gray, (x0, y0, cw, ch): (usize, usize, usize, usize), way: u8) -> Option<Found> {
-    let k = if way == 1 && cw * ch < 4_000_000 { 2 } else { 1 };
+    let k = if way == 1 && cw * ch < 4_000_000 {
+        2
+    } else {
+        1
+    };
     let at = |x: usize, y: usize| g.at(x as isize, y as isize);
     let mut image = rqrr::PreparedImage::prepare_from_greyscale(cw * k, ch * k, |x, y| {
         let (x, y) = (x0 + x / k, y0 + y / k);
         match way {
             2 => {
                 let sum: u32 = (0..9)
-                    .map(|i| at((x + i % 3).saturating_sub(1), (y + i / 3).saturating_sub(1)) as u32)
+                    .map(|i| {
+                        at((x + i % 3).saturating_sub(1), (y + i / 3).saturating_sub(1)) as u32
+                    })
                     .sum();
                 (sum / 9) as u8
             }
@@ -100,9 +111,12 @@ fn read(g: &Gray, (x0, y0, cw, ch): (usize, usize, usize, usize), way: u8) -> Op
         if !text.starts_with("TEGAS") {
             return None;
         }
-        let corners = grid
-            .bounds
-            .map(|p| (p.x as f64 / k as f64 + x0 as f64, p.y as f64 / k as f64 + y0 as f64));
+        let corners = grid.bounds.map(|p| {
+            (
+                p.x as f64 / k as f64 + x0 as f64,
+                p.y as f64 / k as f64 + y0 as f64,
+            )
+        });
         Some((corners, text))
     })
 }

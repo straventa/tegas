@@ -61,7 +61,14 @@ pub fn compare(
             width: (reference.w as f64 / MM) as f32,
             height: (reference.h as f64 / MM) as f32,
         });
-        result.marked = regions::mark(picture, &map, None, reference.w, reference.h, &result.regions);
+        result.marked = regions::mark(
+            picture,
+            &map,
+            None,
+            reference.w,
+            reference.h,
+            &result.regions,
+        );
         return;
     }
 
@@ -93,13 +100,13 @@ fn lay<'a>(
     let mut scan = Gray::new(w, h, 255);
     let mut chroma = Gray::new(w, h, 0);
     let mut outside = vec![false; w * h];
-    let (mx, my) = (flat.w as f64 - 1.0, flat.h as f64 - 1.0);
+    let (mx, my) = (flat.w as f64 - 9.0, flat.h as f64 - 9.0);
     for y in 0..h {
         for x in 0..w {
             let (dx, dy) = field.at(x as f64, y as f64);
             let p = fit::apply(map, x as f64 + dx, y as f64 + dy);
             let i = y * w + x;
-            if p.0 < 0.0 || p.1 < 0.0 || p.0 > mx || p.1 > my {
+            if p.0 < 8.0 || p.1 < 8.0 || p.0 > mx || p.1 > my {
                 outside[i] = true;
                 continue;
             }
@@ -119,8 +126,14 @@ fn lay<'a>(
         let pad = 2.5 * MM;
         let low = |f: fn(&Point) -> f64| corners.iter().map(f).fold(f64::MAX, f64::min) - pad;
         let high = |f: fn(&Point) -> f64| corners.iter().map(f).fold(0.0, f64::max) + pad;
-        let (x0, x1) = (low(|p| p.0).max(0.0) as usize, (high(|p| p.0) as usize).min(w));
-        let (y0, y1) = (low(|p| p.1).max(0.0) as usize, (high(|p| p.1) as usize).min(h));
+        let (x0, x1) = (
+            low(|p| p.0).max(0.0) as usize,
+            (high(|p| p.0) as usize).min(w),
+        );
+        let (y0, y1) = (
+            low(|p| p.1).max(0.0) as usize,
+            (high(|p| p.1) as usize).min(h),
+        );
         for y in y0..y1 {
             masked[y * w + x0..y * w + x1.max(x0)].fill(true);
         }
@@ -157,6 +170,33 @@ fn flatten(g: &mut Gray, cell: usize) {
                     seen * 10 >= total
                 })
                 .unwrap_or(255) as f64;
+        }
+    }
+    // A cell much darker than the paper of the page is print, such as a filled
+    // cover, not shadow. It takes the level of the cells around it.
+    let mut levels = paper.clone();
+    levels.sort_by(f64::total_cmp);
+    let least = 0.55 * levels[levels.len() * 9 / 10];
+    let mut unknown: Vec<bool> = paper.iter().map(|&v| v < least).collect();
+    loop {
+        let found: Vec<(usize, f64)> = (0..cw * ch)
+            .filter(|&i| unknown[i])
+            .filter_map(|i| {
+                let (x, y) = (i % cw, i / cw);
+                let near: Vec<f64> = (y.saturating_sub(1)..(y + 2).min(ch))
+                    .flat_map(|j| (x.saturating_sub(1)..(x + 2).min(cw)).map(move |k| j * cw + k))
+                    .filter(|&j| !unknown[j])
+                    .map(|j| paper[j])
+                    .collect();
+                (!near.is_empty()).then(|| (i, near.iter().sum::<f64>() / near.len() as f64))
+            })
+            .collect();
+        if found.is_empty() {
+            break;
+        }
+        for (i, v) in found {
+            paper[i] = v;
+            unknown[i] = false;
         }
     }
     let around = |v: &[f64], i: usize| -> Vec<f64> {

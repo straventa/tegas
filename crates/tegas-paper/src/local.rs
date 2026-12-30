@@ -31,18 +31,21 @@ impl Field {
     }
 }
 
+/// The offset of a block, along each axis that its print says something of.
+type Offset = (Option<f64>, Option<f64>);
+
 /// How far each block of the original stands from the same place in `warped`.
 /// A block may not leave the median of its neighbours by more than 0.5 mm, so
 /// that a shifted line is not followed and hidden.
 pub fn fit(reference: &Gray, warped: &Gray) -> Field {
     let w = reference.w.saturating_sub(SIZE) / STEP + 1;
     let h = reference.h.saturating_sub(SIZE) / STEP + 1;
-    let raw: Vec<(Option<f64>, Option<f64>)> = (0..w * h)
+    let raw: Vec<Offset> = (0..w * h)
         .map(|i| {
-            let Some(block) = Block::new(reference, i % w * STEP, i / w * STEP, SIZE, 2) else {
+            let Some(block) = Block::new(reference, i % w * STEP, i / w * STEP, SIZE, 3) else {
                 return (None, None);
             };
-            let (dx, dy, c) = block.search(warped, 10);
+            let (dx, dy, c) = block.search(warped, 14);
             let good = c > 0.5;
             (
                 (good && block.holds.0).then_some(dx),
@@ -55,11 +58,13 @@ pub fn fit(reference: &Gray, warped: &Gray) -> Field {
         v.get(v.len() / 2).copied()
     };
     // The median of the blocks around, further out where there is little print.
-    let around = |i: usize, pick: fn(&(Option<f64>, Option<f64>)) -> Option<f64>| {
+    let around = |i: usize, pick: fn(&Offset) -> Option<f64>| {
         let (x, y) = (i % w, i / w);
         for reach in [2, 5, w.max(h)] {
             let near: Vec<f64> = (y.saturating_sub(reach)..(y + reach + 1).min(h))
-                .flat_map(|j| (x.saturating_sub(reach)..(x + reach + 1).min(w)).map(move |k| j * w + k))
+                .flat_map(|j| {
+                    (x.saturating_sub(reach)..(x + reach + 1).min(w)).map(move |k| j * w + k)
+                })
                 .filter_map(|j| pick(&raw[j]))
                 .collect();
             if near.len() >= 3 {

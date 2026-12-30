@@ -122,7 +122,11 @@ fn robust(all: &[Pair], start: H, floor: f64) -> H {
         // The first rounds are generous: the start may be far off at an edge.
         let wide = [8.0, 4.0, 2.0].get(round).copied().unwrap_or(1.0);
         let cut = (2.5 * r[r.len() / 2]).max(floor * wide);
-        let kept: Vec<Pair> = all.iter().filter(|p| residual(&h, p) <= cut).copied().collect();
+        let kept: Vec<Pair> = all
+            .iter()
+            .filter(|p| residual(&h, p) <= cut)
+            .copied()
+            .collect();
         if kept.len() < 4 {
             break;
         }
@@ -167,7 +171,10 @@ impl Block {
             p.2 -= mean;
             variance += p.2 * p.2;
         }
-        let holds = (gx > 0.08 * gy && gx / n > 20.0, gy > 0.08 * gx && gy / n > 20.0);
+        let holds = (
+            gx > 0.08 * gy && gx / n > 20.0,
+            gy > 0.08 * gx && gy / n > 20.0,
+        );
         (variance / n >= 120.0).then_some(Block {
             x,
             y,
@@ -252,7 +259,11 @@ fn warp_small(scan: &Gray, h: &H, k: usize, w: usize, height: usize) -> Gray {
         for x in 0..w {
             let mut s = 0.0;
             for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-                let p = apply(h, (x as f64 + ox) * k as f64 - 0.5, (y as f64 + oy) * k as f64 - 0.5);
+                let p = apply(
+                    h,
+                    (x as f64 + ox) * k as f64 - 0.5,
+                    (y as f64 + oy) * k as f64 - 0.5,
+                );
                 s += scan.sample(p.0, p.1);
             }
             out.px[y * w + x] = (s / 4.0) as u8;
@@ -264,7 +275,17 @@ fn warp_small(scan: &Gray, h: &H, k: usize, w: usize, height: usize) -> Gray {
 /// One pass: matches blocks of the original at 1/k within `reach` of `near`
 /// and refits. Gives the new map and how many blocks matched.
 #[allow(clippy::too_many_arguments)]
-fn pass(r: &Gray, scan: &Gray, h: H, k: usize, size: usize, radius: isize, near: Point, reach: f64, corners: &[Pair]) -> (H, usize) {
+fn pass(
+    r: &Gray,
+    scan: &Gray,
+    h: H,
+    k: usize,
+    size: usize,
+    radius: isize,
+    near: Point,
+    reach: f64,
+    corners: &[Pair],
+) -> (H, usize) {
     let warped = warp_small(scan, &h, k, r.w, r.h);
     let step = size * 3 / 4;
     let mut pairs: Vec<Pair> = corners.to_vec();
@@ -276,7 +297,9 @@ fn pass(r: &Gray, scan: &Gray, h: H, k: usize, size: usize, radius: isize, near:
             if (cx - near.0).hypot(cy - near.1) > reach {
                 continue;
             }
-            let Some(block) = Block::new(r, x0, y0, size, 2) else { continue };
+            let Some(block) = Block::new(r, x0, y0, size, 2) else {
+                continue;
+            };
             if !(block.holds.0 && block.holds.1) {
                 continue;
             }
@@ -297,7 +320,12 @@ fn pass(r: &Gray, scan: &Gray, h: H, k: usize, size: usize, radius: isize, near:
 /// The map from the original to the scan, starting from the corners of the two
 /// codes. The blocks near the code come first and each pass reaches further, so
 /// that a slanted photo is not guessed far from what is known.
-pub fn from_code(reference: &Gray, scan: &Gray, original: [Point; 4], found: [Point; 4]) -> Option<H> {
+pub fn from_code(
+    reference: &Gray,
+    scan: &Gray,
+    original: [Point; 4],
+    found: [Point; 4],
+) -> Option<H> {
     let corners: Vec<Pair> = original.iter().copied().zip(found).collect();
     let mut h = least_squares(&corners, Model::Similarity)?;
     if let Some(p) = least_squares(&corners, Model::Projective) {

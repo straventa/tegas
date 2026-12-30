@@ -59,7 +59,8 @@ pub fn samples() -> Vec<String> {
 }
 
 pub fn source(name: &str) -> String {
-    std::fs::read_to_string(root().join(format!("conformance/samples/{name}.tegas"))).expect("a sample")
+    std::fs::read_to_string(root().join(format!("conformance/samples/{name}.tegas")))
+        .expect("a sample")
 }
 
 /// The PDF of a document in a theme, with a bottom margin that leaves room for
@@ -83,15 +84,21 @@ pub fn export(source: &str, theme_id: &str) -> Option<Vec<u8>> {
     options.attachments = &names;
     let report = tegas_core::check(source.as_bytes(), &options);
     if report.has_errors() {
-        eprintln!("{:?}", &report.diagnostics);
+        eprintln!("{:?}", report.diagnostics);
         return None;
     }
     let theme = String::from_utf8(tegas_theme::builtin_theme(theme_id)?.to_vec()).ok()?;
     // A released name stands for its released bytes, so the changed one gets
     // another.
     let name = theme_id.split('@').next()?;
-    let changed = room(&theme).replacen(&format!("\"name\": \"{name}\""), &format!("\"name\": \"{name}-paper\""), 1);
-    let theme = tegas_theme::Theme::parse(&format!("{name}-paper@1.0"), changed.as_bytes()).map_err(|e| eprintln!("{e}")).ok()?;
+    let changed = room(&theme).replacen(
+        &format!("\"name\": \"{name}\""),
+        &format!("\"name\": \"{name}-paper\""),
+        1,
+    );
+    let theme = tegas_theme::Theme::parse(&format!("{name}-paper@1.0"), changed.as_bytes())
+        .map_err(|e| eprintln!("{e}"))
+        .ok()?;
     let stamp = tegas_render::Stamp {
         year: 2026,
         month: 1,
@@ -101,7 +108,9 @@ pub fn export(source: &str, theme_id: &str) -> Option<Vec<u8>> {
         second: 5,
         id: "paper".into(),
     };
-    let pdf = tegas_render::render_pdf(&report, &theme, &files, &stamp).map_err(|e| eprintln!("{e}")).ok()?;
+    let pdf = tegas_render::render_pdf(&report, &theme, &files, &stamp)
+        .map_err(|e| eprintln!("{e}"))
+        .ok()?;
     let hash = base32(&Sha256::digest(format!("{theme_id}\n{source}").as_bytes()));
     Some(add_code(&pdf, &hash))
 }
@@ -116,7 +125,10 @@ fn room(theme: &str) -> String {
 
 fn base32(bytes: &[u8]) -> String {
     let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    let bits: Vec<u8> = bytes.iter().flat_map(|b| (0..8).rev().map(move |i| (b >> i) & 1)).collect();
+    let bits: Vec<u8> = bytes
+        .iter()
+        .flat_map(|b| (0..8).rev().map(move |i| (b >> i) & 1))
+        .collect();
     bits.chunks(5)
         .map(|c| letters[(c.iter().fold(0, |v, b| v << 1 | b) << (5 - c.len())) as usize] as char)
         .collect()
@@ -147,11 +159,19 @@ fn add_code(pdf: &[u8], hash: &str) -> Vec<u8> {
                 if let Ok(b) = dict.get(b"MediaBox").and_then(Object::as_array) {
                     return b[2].as_float().expect("a width") as f64;
                 }
-                at = dict.get(b"Parent").and_then(Object::as_reference).expect("a parent");
+                at = dict
+                    .get(b"Parent")
+                    .and_then(Object::as_reference)
+                    .expect("a parent");
             }
         };
         let (x0, top) = ((size(&doc) - 20.5 * pt) / 2.0, 24.5 * pt);
-        let mut ops = format!("q 1 g {x0:.3} {:.3} {:.3} {:.3} re f 0 g\n", 4.0 * pt, 20.5 * pt, 20.5 * pt);
+        let mut ops = format!(
+            "q 1 g {x0:.3} {:.3} {:.3} {:.3} re f 0 g\n",
+            4.0 * pt,
+            20.5 * pt,
+            20.5 * pt
+        );
         for y in 0..33 {
             for x in 0..33 {
                 if qr.get_module(x, y) {
@@ -168,15 +188,25 @@ fn add_code(pdf: &[u8], hash: &str) -> Vec<u8> {
         ops += "f Q\n";
         // The page content may leave a transform behind, so it is wrapped.
         let open = doc.add_object(Stream::new(Default::default(), b"q\n".to_vec()));
-        let close = doc.add_object(Stream::new(Default::default(), format!("Q\n{ops}").into_bytes()));
-        let old = doc.get_dictionary(id).expect("a page").get(b"Contents").expect("contents").clone();
+        let close = doc.add_object(Stream::new(
+            Default::default(),
+            format!("Q\n{ops}").into_bytes(),
+        ));
+        let old = doc
+            .get_dictionary(id)
+            .expect("a page")
+            .get(b"Contents")
+            .expect("contents")
+            .clone();
         let mut list = vec![Object::Reference(open)];
         match old {
             Object::Array(a) => list.extend(a),
             other => list.push(other),
         }
         list.push(Object::Reference(close));
-        doc.get_dictionary_mut(id).expect("a page").set("Contents", Object::Array(list));
+        doc.get_dictionary_mut(id)
+            .expect("a page")
+            .set("Contents", Object::Array(list));
     }
     let mut out = Vec::new();
     doc.save_to(&mut out).expect("written to memory");
@@ -192,7 +222,10 @@ pub struct Sheet {
 }
 
 pub fn page_count(pdf: &[u8]) -> usize {
-    lopdf::Document::load_mem(pdf).expect("a PDF").get_pages().len()
+    lopdf::Document::load_mem(pdf)
+        .expect("a PDF")
+        .get_pages()
+        .len()
 }
 
 pub fn has_pdftoppm() -> bool {
@@ -246,11 +279,22 @@ fn hayro_print(pdf: &[u8], page: usize, dpi: u32) -> Sheet {
         bg_color: WHITE,
         ..Default::default()
     };
-    let map = hayro::render(&pdf.pages()[page], &hayro::RenderCache::new(), &Default::default(), &settings);
+    let map = hayro::render(
+        &pdf.pages()[page],
+        &hayro::RenderCache::new(),
+        &Default::default(),
+        &settings,
+    );
     Sheet {
         w: map.width() as usize,
         h: map.height() as usize,
-        px: map.data_as_u8_slice().chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect(),
+        px: map
+            .data_as_u8_slice()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|c| [c[0], c[1], c[2]])
+            .collect(),
     }
 }
 
@@ -296,14 +340,20 @@ pub fn apply(source: &str, changes: &[Change]) -> String {
 /// Every place in the body where `kind` of edit can be made. The front matter, table rules and the marks of the format are left
 /// alone.
 pub fn edits(source: &str, kind: Edit, rng: &mut Rng) -> Vec<Change> {
-    let body = source.match_indices("\n---\n").next().map_or(0, |(i, _)| i + 5);
+    let body = source
+        .match_indices("\n---\n")
+        .next()
+        .map_or(0, |(i, _)| i + 5);
     let mut spots: Vec<(usize, usize, String)> = Vec::new();
     let mut at = body;
     for line in source[body..].split_inclusive('\n') {
         let start = at;
         at += line.len();
         let t = line.trim_start();
-        if t.starts_with(['#', ':', '!', '`', '{', '$']) || t.starts_with("|-") || t.starts_with("| -") {
+        if t.starts_with(['#', ':', '!', '`', '{', '$'])
+            || t.starts_with("|-")
+            || t.starts_with("| -")
+        {
             continue;
         }
         // Spans in braces, brackets and parentheses name things.
@@ -320,11 +370,13 @@ pub fn edits(source: &str, kind: Edit, rng: &mut Rng) -> Vec<Change> {
         match kind {
             Edit::Digit => {
                 // Not the number of a list item.
-                let skip = t.find(". ").filter(|&i| t[..i].bytes().all(|b| b.is_ascii_digit()));
+                let skip = t
+                    .find(". ")
+                    .filter(|&i| t[..i].bytes().all(|b| b.is_ascii_digit()));
                 let skip = skip.map_or(0, |i| line.len() - t.len() + i);
                 for (i, &b) in bytes.iter().enumerate().skip(skip) {
                     if plain[i] && b.is_ascii_digit() {
-                        let pairs = [b'7', b'8', b'8', b'8', b'9', b'6', b'8', b'1', b'3', b'8'];
+                        let pairs = *b"7888968138";
                         let new = pairs[(b - b'0') as usize];
                         let new = if new == b { b'3' } else { new };
                         spots.push((start + i, 1, (new as char).to_string()));
@@ -334,7 +386,11 @@ pub fn edits(source: &str, kind: Edit, rng: &mut Rng) -> Vec<Change> {
             Edit::Letter => {
                 for i in 1..bytes.len().saturating_sub(1) {
                     let b = bytes[i];
-                    if plain[i] && b.is_ascii_lowercase() && bytes[i - 1].is_ascii_alphabetic() && bytes[i + 1].is_ascii_alphabetic() {
+                    if plain[i]
+                        && b.is_ascii_lowercase()
+                        && bytes[i - 1].is_ascii_alphabetic()
+                        && bytes[i + 1].is_ascii_alphabetic()
+                    {
                         let new = match b {
                             b'a' => "o",
                             b'e' => "c",
@@ -355,10 +411,18 @@ pub fn edits(source: &str, kind: Edit, rng: &mut Rng) -> Vec<Change> {
             Edit::Word => {
                 let mut i = 0;
                 for word in line.split_inclusive(|c: char| !c.is_ascii_alphabetic()) {
-                    let n = word.trim_end_matches(|c: char| !c.is_ascii_alphabetic()).len();
+                    let n = word
+                        .trim_end_matches(|c: char| !c.is_ascii_alphabetic())
+                        .len();
                     if n >= 4 && plain[i..i + n].iter().all(|&p| p) {
-                        let others = ["dan", "atas", "lain", "tidak", "hanya", "shall", "never", "every", "other", "monthly", "sebagian"];
-                        let pick = others.iter().filter(|w| w.len().abs_diff(n) <= 2).collect::<Vec<_>>();
+                        let others = [
+                            "dan", "atas", "lain", "tidak", "hanya", "shall", "never", "every",
+                            "other", "monthly", "sebagian",
+                        ];
+                        let pick = others
+                            .iter()
+                            .filter(|w| w.len().abs_diff(n) <= 2)
+                            .collect::<Vec<_>>();
                         if !pick.is_empty() {
                             let new = pick[rng.below(pick.len())];
                             if !word.starts_with(new) {
@@ -374,7 +438,10 @@ pub fn edits(source: &str, kind: Edit, rng: &mut Rng) -> Vec<Change> {
                     let b = bytes[i];
                     let next = bytes.get(i + 1).copied().unwrap_or(b'\n');
                     let word = bytes[i - 1].is_ascii_alphanumeric();
-                    if !plain[i] || !word || !(next == b' ' || next == b'\n' || next.is_ascii_digit()) {
+                    if !plain[i]
+                        || !word
+                        || !(next == b' ' || next == b'\n' || next.is_ascii_digit())
+                    {
                         continue;
                     }
                     // A comma or full stop removed, changed into the other, or
@@ -382,7 +449,10 @@ pub fn edits(source: &str, kind: Edit, rng: &mut Rng) -> Vec<Change> {
                     match b {
                         b',' => spots.push((start + i, 1, [".", ""][rng.below(2)].to_string())),
                         b'.' if next != b'\n' || rng.f() < 0.7 => {
-                            if !t[..line.len() - t.len() + 1].bytes().all(|c| c.is_ascii_digit()) {
+                            if !t[..line.len() - t.len() + 1]
+                                .bytes()
+                                .all(|c| c.is_ascii_digit())
+                            {
                                 spots.push((start + i, 1, [",", ""][rng.below(2)].to_string()))
                             }
                         }
@@ -447,7 +517,12 @@ pub fn pen(sheet: &mut Sheet, dpi: u32, kind: Pen, blue: bool, rng: &mut Rng) ->
             for j in -pr..=pr {
                 for i in -pr..=pr {
                     let (u, v) = (px + i, py + j);
-                    if i * i + j * j <= pr * pr && u >= 0 && v >= 0 && (u as usize) < w && (v as usize) < h {
+                    if i * i + j * j <= pr * pr
+                        && u >= 0
+                        && v >= 0
+                        && (u as usize) < w
+                        && (v as usize) < h
+                    {
                         let at = (v as usize * w + u as usize) * 3;
                         // Ink over toner leaves the toner.
                         for c in 0..3 {
@@ -456,23 +531,40 @@ pub fn pen(sheet: &mut Sheet, dpi: u32, kind: Pen, blue: bool, rng: &mut Rng) ->
                     }
                 }
             }
-            bb = [bb[0].min(x - r), bb[1].min(y - r), bb[2].max(x + r), bb[3].max(y + r)];
+            bb = [
+                bb[0].min(x - r),
+                bb[1].min(y - r),
+                bb[2].max(x + r),
+                bb[3].max(y + r),
+            ];
         }
     };
     let (p1, p2) = (rng.range(0.0, 6.0), rng.range(0.0, 6.0));
     match kind {
         Pen::Blank | Pen::OverPrint => {
             let blank = kind == Pen::Blank;
-            let (len, amp, steps) = if blank { (36.0, 5.5, 120) } else { (14.0, 0.8, 60) };
+            let (len, amp, steps) = if blank {
+                (36.0, 5.5, 120)
+            } else {
+                (14.0, 0.8, 60)
+            };
             let at = |t: f64| {
                 if blank {
-                    (ox + len * t + 2.5 * (t * 23.0 + p1).sin(), oy + amp * (t * 17.0 + p2).sin() * (0.4 + 0.6 * (t * 5.0 + p1).sin().abs()))
+                    (
+                        ox + len * t + 2.5 * (t * 23.0 + p1).sin(),
+                        oy + amp * (t * 17.0 + p2).sin() * (0.4 + 0.6 * (t * 5.0 + p1).sin().abs()),
+                    )
                 } else {
                     (ox + len * t, oy + amp * (t * 9.0 + p1).sin())
                 }
             };
             for s in 0..steps {
-                line(sheet, at(s as f64 / steps as f64), at((s + 1) as f64 / steps as f64), 0.23);
+                line(
+                    sheet,
+                    at(s as f64 / steps as f64),
+                    at((s + 1) as f64 / steps as f64),
+                    0.23,
+                );
             }
         }
         Pen::Stamp => {
@@ -507,7 +599,13 @@ pub enum Capture {
 }
 
 /// The sheet as a JPEG of a scan or photo, turned by `turns` quarter turns.
-pub fn capture(sheet: &Sheet, sheet_dpi: u32, how: Capture, turns: usize, rng: &mut Rng) -> Vec<u8> {
+pub fn capture(
+    sheet: &Sheet,
+    sheet_dpi: u32,
+    how: Capture,
+    turns: usize,
+    rng: &mut Rng,
+) -> Vec<u8> {
     let phone = how == Capture::Phone;
     let dpi = match how {
         Capture::Scan => 300.0,
@@ -517,14 +615,28 @@ pub fn capture(sheet: &Sheet, sheet_dpi: u32, how: Capture, turns: usize, rng: &
     };
     let (w, h) = (sheet.w, sheet.h);
     let (page_w, page_h) = (w as f64 / sheet_dpi as f64, h as f64 / sheet_dpi as f64);
-    let (ow, oh) = ((page_w * dpi).round() as usize, (page_h * dpi).round() as usize);
+    let (ow, oh) = (
+        (page_w * dpi).round() as usize,
+        (page_h * dpi).round() as usize,
+    );
     let s = rng.range(0.94, 1.0) * dpi / sheet_dpi as f64;
     let angle = rng.range(-1.6f64, 1.6).to_radians();
     let (sn, cs) = angle.sin_cos();
-    let (tx, ty) = (rng.range(-0.01, 0.01) * ow as f64, rng.range(-0.01, 0.01) * oh as f64);
+    let (tx, ty) = (
+        rng.range(-0.01, 0.01) * ow as f64,
+        rng.range(-0.01, 0.01) * oh as f64,
+    );
     // Slant: how much the far side shrinks. Bend: a wave of up to 0.6 mm.
-    let (kx, ky) = if phone { (rng.range(-0.04, 0.04), rng.range(-0.05, 0.05)) } else { (0.0, 0.0) };
-    let bend = if phone { rng.range(0.2, 0.6) * sheet_dpi as f64 / 25.4 } else { 0.0 };
+    let (kx, ky) = if phone {
+        (rng.range(-0.04, 0.04), rng.range(-0.05, 0.05))
+    } else {
+        (0.0, 0.0)
+    };
+    let bend = if phone {
+        rng.range(0.2, 0.6) * sheet_dpi as f64 / 25.4
+    } else {
+        0.0
+    };
     let phase = rng.range(0.0, 6.0);
     let mut grey = vec![[0f32; 3]; ow * oh];
     for v in 0..oh {
@@ -537,7 +649,9 @@ pub fn capture(sheet: &Sheet, sheet_dpi: u32, how: Capture, turns: usize, rng: &
                 let x = (cs * du + sn * dv) / d / s + w as f64 / 2.0;
                 let mut y = (-sn * du + cs * dv) / d / s + h as f64 / 2.0;
                 if bend != 0.0 {
-                    y += bend * (x / w as f64 * 3.5 + phase).sin() * (y / h as f64 * std::f64::consts::PI).sin();
+                    y += bend
+                        * (x / w as f64 * 3.5 + phase).sin()
+                        * (y / h as f64 * std::f64::consts::PI).sin();
                 }
                 if x >= 0.0 && y >= 0.0 && (x as usize) < w && (y as usize) < h {
                     let p = (y as usize * w + x as usize) * 3;
@@ -558,7 +672,8 @@ pub fn capture(sheet: &Sheet, sheet_dpi: u32, how: Capture, turns: usize, rng: &
         }
     }
     let sigma: f32 = if phone { 0.9 } else { 0.7 };
-    let kernel: [f32; 5] = std::array::from_fn(|i| (-((i as f32 - 2.0).powi(2)) / (2.0 * sigma * sigma)).exp());
+    let kernel: [f32; 5] =
+        std::array::from_fn(|i| (-((i as f32 - 2.0).powi(2)) / (2.0 * sigma * sigma)).exp());
     let sum: f32 = kernel.iter().sum();
     for (dx, dy) in [(1usize, 0usize), (0, 1)] {
         let src = grey.clone();
@@ -574,7 +689,11 @@ pub fn capture(sheet: &Sheet, sheet_dpi: u32, how: Capture, turns: usize, rng: &
             }
         }
     }
-    let shade = if phone { rng.range(0.2, 0.42) } else { rng.range(0.0, 0.06) };
+    let shade = if phone {
+        rng.range(0.2, 0.42)
+    } else {
+        rng.range(0.0, 0.06)
+    };
     let noise = if phone { 4.0 } else { 2.5 };
     let flip = rng.f() < 0.5;
     let mut out = Vec::with_capacity(ow * oh * 3);
@@ -593,7 +712,11 @@ pub fn capture(sheet: &Sheet, sheet_dpi: u32, how: Capture, turns: usize, rng: &
         3 => image::imageops::rotate270(&picture),
         _ => picture,
     };
-    let quality = if phone { 60 + rng.below(20) as u8 } else { 75 + rng.below(15) as u8 };
+    let quality = if phone {
+        60 + rng.below(20) as u8
+    } else {
+        75 + rng.below(15) as u8
+    };
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality)
         .encode_image(&picture)
@@ -630,7 +753,10 @@ pub fn has(regions: &[Region], kind: Kind) -> bool {
 /// page would have it.
 pub fn copy_code(forged: &mut Sheet, original: &Sheet, dpi: u32) {
     let k = dpi as f64 / 25.4;
-    let (x0, x1) = (forged.w / 2 - (10.5 * k) as usize, forged.w / 2 + (10.5 * k) as usize);
+    let (x0, x1) = (
+        forged.w / 2 - (10.5 * k) as usize,
+        forged.w / 2 + (10.5 * k) as usize,
+    );
     for y in forged.h - (25.0 * k) as usize..forged.h - (3.5 * k) as usize {
         let (a, b) = ((y * forged.w + x0) * 3, (y * forged.w + x1) * 3);
         forged.px[a..b].copy_from_slice(&original.px[a..b]);

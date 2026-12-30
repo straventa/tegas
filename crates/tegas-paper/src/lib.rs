@@ -65,9 +65,9 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Heic => f.write_str(
-                "HEIC photos are not read; save the photo as JPEG or PNG and try again",
-            ),
+            Error::Heic => {
+                f.write_str("HEIC photos are not read; save the photo as JPEG or PNG and try again")
+            }
             Error::UnknownFormat => f.write_str("the scan is not a PDF, PNG or JPEG file"),
             Error::TooLarge(what) => write!(f, "{what} is too large"),
             Error::Unreadable(what) => write!(f, "{what} cannot be read"),
@@ -199,7 +199,13 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
             (Some((s, _)), Some((r, _))) if code.is_some() => Some((*r, *s)),
             _ => None,
         };
-        ink::compare(&original.gray, &picture, corners, original.code.as_ref(), &mut result);
+        ink::compare(
+            &original.gray,
+            &picture,
+            corners,
+            original.code.as_ref(),
+            &mut result,
+        );
         pages.push(result);
     }
     let times = |n: u32| pages.iter().filter(|p| p.page == Some(n)).count();

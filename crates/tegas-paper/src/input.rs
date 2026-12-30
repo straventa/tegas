@@ -58,9 +58,18 @@ impl Pdf {
         self.render(index, limits, |_| 300.0 / 72.0)
     }
 
-    fn render(&self, index: usize, limits: &Limits, scale: impl Fn(f64) -> f64) -> Result<Rgb, Error> {
+    fn render(
+        &self,
+        index: usize,
+        limits: &Limits,
+        scale: impl Fn(f64) -> f64,
+    ) -> Result<Rgb, Error> {
         let drawn = catch_unwind(AssertUnwindSafe(|| {
-            let page = self.pdf.pages().get(index).ok_or(Error::Unreadable(self.name))?;
+            let page = self
+                .pdf
+                .pages()
+                .get(index)
+                .ok_or(Error::Unreadable(self.name))?;
             let (w, h) = page.render_dimensions();
             let (w, h) = (w as f64, h as f64);
             if !(w >= 1.0 && h >= 1.0 && w.is_finite() && h.is_finite()) {
@@ -74,13 +83,20 @@ impl Pdf {
                 bg_color: WHITE,
                 ..Default::default()
             };
-            let map = hayro::render(page, &RenderCache::new(), &InterpreterSettings::default(), &settings);
+            let map = hayro::render(
+                page,
+                &RenderCache::new(),
+                &InterpreterSettings::default(),
+                &settings,
+            );
             Ok(Rgb {
                 w: map.width() as usize,
                 h: map.height() as usize,
                 px: map
                     .data_as_u8_slice()
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .flat_map(|c| [c[0], c[1], c[2]])
                     .collect(),
                 shrunk: 1,
@@ -108,7 +124,10 @@ impl<'a> Scan<'a> {
         } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
             Ok(Scan::Jpeg(data))
         } else if data.get(4..8) == Some(b"ftyp")
-            && matches!(data.get(8..12), Some(b"heic" | b"heix" | b"hevc" | b"mif1" | b"msf1" | b"avif"))
+            && matches!(
+                data.get(8..12),
+                Some(b"heic" | b"heix" | b"hevc" | b"mif1" | b"msf1" | b"avif")
+            )
         {
             Err(Error::Heic)
         } else {
@@ -124,13 +143,14 @@ impl<'a> Scan<'a> {
     }
 
     pub fn page(&self, index: usize, limits: &Limits) -> Result<Rgb, Error> {
-        let picture = match self {
-            Scan::Pdf(pdf) => pdf.render(index, limits, |long| SCAN_SIDE / long)?,
-            Scan::Png(data) => catch_unwind(|| png(data, limits))
-                .unwrap_or(Err(Error::Unreadable("the scan")))?,
-            Scan::Jpeg(data) => catch_unwind(|| jpeg(data, limits))
-                .unwrap_or(Err(Error::Unreadable("the scan")))?,
-        };
+        let picture =
+            match self {
+                Scan::Pdf(pdf) => pdf.render(index, limits, |long| SCAN_SIDE / long)?,
+                Scan::Png(data) => catch_unwind(|| png(data, limits))
+                    .unwrap_or(Err(Error::Unreadable("the scan")))?,
+                Scan::Jpeg(data) => catch_unwind(|| jpeg(data, limits))
+                    .unwrap_or(Err(Error::Unreadable("the scan")))?,
+            };
         if picture.w < 200 || picture.h < 200 {
             return Err(Error::Unreadable("a scan of under 200 pixels"));
         }
@@ -146,7 +166,9 @@ fn png(data: &[u8], limits: &Limits) -> Result<Rgb, Error> {
     let mut reader = decoder.read_info().map_err(bad)?;
     let (w, h) = (reader.info().width as usize, reader.info().height as usize);
     pixels(w, h, limits)?;
-    let size = reader.output_buffer_size().ok_or(Error::TooLarge("the scan"))?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or(Error::TooLarge("the scan"))?;
     let mut buf = vec![0; size];
     let info = reader.next_frame(&mut buf).map_err(bad)?;
     let n = info.color_type.samples();
@@ -160,11 +182,18 @@ fn png(data: &[u8], limits: &Limits) -> Result<Rgb, Error> {
             rgb.map(|v| ((v as u32 * a + 255 * (255 - a)) / 255) as u8)
         })
         .collect();
-    Ok(Rgb { w, h, px, shrunk: 1 })
+    Ok(Rgb {
+        w,
+        h,
+        px,
+        shrunk: 1,
+    })
 }
 
 fn jpeg(data: &[u8], limits: &Limits) -> Result<Rgb, Error> {
-    use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+    use zune_jpeg::zune_core::{
+        bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions,
+    };
     let bad = |_| Error::Unreadable("the JPEG picture");
     let options = DecoderOptions::default()
         .jpeg_set_out_colorspace(ColorSpace::RGB)
@@ -172,13 +201,20 @@ fn jpeg(data: &[u8], limits: &Limits) -> Result<Rgb, Error> {
         .set_max_height(30_000);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
     decoder.decode_headers().map_err(bad)?;
-    let (w, h) = decoder.dimensions().ok_or(Error::Unreadable("the JPEG picture"))?;
+    let (w, h) = decoder
+        .dimensions()
+        .ok_or(Error::Unreadable("the JPEG picture"))?;
     let n = pixels(w, h, limits)?;
     let px = decoder.decode().map_err(bad)?;
     if Some(px.len()) != n.checked_mul(3) {
         return Err(Error::Unreadable("the JPEG picture"));
     }
-    Ok(Rgb { w, h, px, shrunk: 1 })
+    Ok(Rgb {
+        w,
+        h,
+        px,
+        shrunk: 1,
+    })
 }
 
 fn shrink(p: Rgb) -> Rgb {
@@ -201,5 +237,10 @@ fn shrink(p: Rgb) -> Rgb {
             }
         }
     }
-    Rgb { w, h, px, shrunk: k }
+    Rgb {
+        w,
+        h,
+        px,
+        shrunk: k,
+    }
 }
