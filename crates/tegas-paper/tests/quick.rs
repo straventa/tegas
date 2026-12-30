@@ -336,3 +336,46 @@ fn a_change_far_from_the_ink_of_a_long_stroke_is_different() {
         page.regions
     );
 }
+
+#[test]
+fn a_replaced_code_is_compared_when_none_was_read() {
+    let (_, gen::Doc { pdf, .. }) = document();
+    let mut sheet = gen::print(&pdf, 0, 600);
+    // The code and its quiet zone become a block of print.
+    let code = [164.0, 254.0, 192.0, 282.0];
+    gen::fill(&mut sheet, 600, code, 255);
+    gen::fill(&mut sheet, 600, [170.0, 262.0, 184.0, 272.0], 40);
+    let scan = gen::capture(&sheet, 600, Capture::Scan, 0, &mut Rng::new(35));
+    let options = Options {
+        page: Some(1),
+        ..Options::default()
+    };
+    let report = tegas_paper::compare(&pdf, &scan, &options).expect("readable");
+    let page = &report.pages[0];
+    assert!(!page.identity_checked && page.edge_mm == 5.0);
+    assert!(
+        gen::over(&page.regions, code, &[Kind::Different, Kind::Added]),
+        "{:?}",
+        page.regions
+    );
+}
+
+#[test]
+fn a_blank_side_outside_the_picture_is_unclear() {
+    let (_, gen::Doc { pdf, .. }) = document();
+    let scan = gen::capture(
+        &gen::print(&pdf, 0, 600),
+        600,
+        Capture::Scan,
+        0,
+        &mut Rng::new(36),
+    );
+    assert!(gen::compare(&pdf, &scan).identity_checked);
+    let page = gen::compare(&pdf, &gen::crop_left(&scan, 15.0));
+    assert!(
+        gen::over(&page.regions, [4.0, 60.0, 8.0, 200.0], &[Kind::Unclear]),
+        "{:?} {:?}",
+        page.status,
+        page.regions
+    );
+}

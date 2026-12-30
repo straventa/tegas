@@ -991,3 +991,16 @@ pub fn margin_stroke(sheet: &mut Sheet, dpi: u32) {
     fill(sheet, dpi, [9.0, 30.0, 9.5, h - 9.0], 40);
     fill(sheet, dpi, [9.0, h - 9.5, w - 60.0, h - 9.0], 40);
 }
+
+/// Cuts `mm` off the left side of a JPEG scan of an upright A4 sheet, as a
+/// picture that does not show all of it.
+pub fn crop_left(scan: &[u8], mm: f64) -> Vec<u8> {
+    let picture = image::load_from_memory(scan).expect("a JPEG").to_rgb8();
+    let cut = (mm / 210.0 * picture.width() as f64) as u32;
+    let part = image::imageops::crop_imm(&picture, cut, 0, picture.width() - cut, picture.height());
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
+        .encode_image(&part.to_image())
+        .expect("written to memory");
+    out
+}

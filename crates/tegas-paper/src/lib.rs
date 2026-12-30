@@ -125,6 +125,14 @@ pub struct ScanPage {
     pub status: Status,
     /// Measured on the fitted page, not taken from the file.
     pub dpi: Option<f32>,
+    /// Both the scanned page and the original had a readable page code, and
+    /// they name the same document, version and page. If not, nothing here says
+    /// that the paper is a print of this document, only how it compares.
+    pub identity_checked: bool,
+    /// On a page that was compared: the outer millimetres of the sheet that
+    /// were not, or not fully. A report must name them: "nothing found" never
+    /// speaks of them. 0 on a page that was not compared.
+    pub edge_mm: f32,
     pub regions: Vec<Region>,
     /// The page as a PNG with the regions drawn on it.
     pub marked: Option<Vec<u8>>,
@@ -170,6 +178,8 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
             code: code.clone(),
             status: Status::NoPage,
             dpi: None,
+            identity_checked: false,
+            edge_mm: 0.0,
             regions: Vec::new(),
             marked: None,
         };
@@ -197,6 +207,7 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
             }
         }
         result.page = Some(number);
+        result.identity_checked = printed.is_some() && code.is_some();
         let corners = match (&found, &original.code) {
             (Some((s, _)), Some((r, _))) if code.is_some() => Some((*r, *s)),
             _ => None,
@@ -206,6 +217,7 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
             &picture,
             corners,
             original.code.as_ref(),
+            result.identity_checked,
             &mut result,
         );
         pages.push(result);

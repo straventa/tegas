@@ -6,6 +6,15 @@ use crate::image::{Gray, Rgb};
 use crate::page::Found;
 use crate::{glyph, local, regions, ScanPage, Status, MM};
 
+/// The outer millimetres of the sheet in which nothing is compared: a scanner
+/// shows shadows and the edge of the paper there.
+const EDGE: f64 = 4.0;
+/// Print is compared tile by tile, and a tile that comes within 1 mm of the
+/// uncompared edge is left out; so print is compared from this far in.
+pub const PRINT_EDGE: f64 = 5.0;
+/// A code read from the scan stands at the place of the original's code when
+/// its corners are this near, in mm.
+const IN_PLACE: f64 = 2.0;
 /// The ink of the two pictures on the grid of the original.
 pub struct Ink<'a> {
     pub reference: &'a Gray,
@@ -22,6 +31,7 @@ pub fn compare(
     picture: &Rgb,
     corners: Option<([Point; 4], [Point; 4])>,
     code: Option<&Found>,
+    checked: bool,
     result: &mut ScanPage,
 ) {
     let mut flat = picture.gray();
@@ -81,7 +91,20 @@ pub fn compare(
         }
     }
     let field = local::fit(reference, &first);
+    // The code is left out only if the same payload was read from the scan,
+    // there. Otherwise it is compared like any print.
+    let code = code.filter(|(ours, _)| {
+        let near = IN_PLACE * MM * dpi / 300.0 / picture.shrunk as f64;
+        checked
+            && corners.is_some_and(|(_, theirs)| {
+                ours.iter().zip(theirs).all(|(o, t)| {
+                    let p = fit::apply(&map, o.0, o.1);
+                    (p.0 - t.0).hypot(p.1 - t.1) <= near
+                })
+            })
+    });
     let mut ink = lay(reference, picture, &flat, &map, &field, code);
+    result.edge_mm = PRINT_EDGE as f32;
     let glyphs = glyph::compare(reference, &ink.scan, &ink.masked);
     glyphs.settle(&mut ink.scan);
     glyphs.settle(&mut ink.chroma);
@@ -118,15 +141,16 @@ fn lay<'a>(
         }
     }
     let mut masked = vec![false; w * h];
-    // The edge of the sheet, and the code, whose text was compared.
-    let edge = (4.0 * MM) as usize;
+    // The edge of the sheet, and the code, whose text was compared. The quiet
+    // zone round it is compared as the blank paper it is.
+    let edge = (EDGE * MM) as usize;
     for y in 0..h {
         for x in 0..w {
             masked[y * w + x] = x < edge || y < edge || x + edge >= w || y + edge >= h;
         }
     }
     if let Some((corners, _)) = code {
-        let pad = 2.5 * MM;
+        let pad = 0.5 * MM;
         let low = |f: fn(&Point) -> f64| corners.iter().map(f).fold(f64::MAX, f64::min) - pad;
         let high = |f: fn(&Point) -> f64| corners.iter().map(f).fold(0.0, f64::max) + pad;
         let (x0, x1) = (

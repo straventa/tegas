@@ -35,6 +35,9 @@ const MATCHED: f32 = 0.75;
 /// Print is Covered only if added pen ink lies this near the differing place:
 /// 1 mm, about what a stroke and its blur spread.
 const UNDER: usize = 12;
+/// A part of the sheet outside the picture counts when it is wider than 2 mm:
+/// half of that, on each side of a pixel.
+const UNSEEN: usize = 12;
 /// A pen group no wider or higher than this, a stamp or initials, has one
 /// Covered box; a longer stroke has one for each place where it crosses print.
 const ONE_BOX: f64 = 40.0;
@@ -223,10 +226,37 @@ fn unclear(ink: &Ink) -> (Vec<bool>, usize) {
             // A cell filled with one colour has no edges to be sharp.
             let blurred =
                 contrast >= FAINT && printed * 2 < total && (edge as f64) < SHARP * contrast as f64;
+            // 20 pixels, a speck of print, may fall off unnoticed.
             out[cy * gw + cx] = lost > 20 || faint || blurred;
         }
     }
     (out, gw)
+}
+
+/// The parts of the sheet that the picture does not show, beyond the edge that
+/// is not compared anyway, printed or not.
+fn unseen(ink: &Ink) -> Vec<Area> {
+    let (w, h) = (ink.reference.w, ink.reference.h);
+    let gone: Vec<bool> = (0..w * h)
+        .map(|i| ink.outside[i] && !ink.masked[i])
+        .collect();
+    let sums = Sums::new(&gone, w, h);
+    let wide = |i: usize| {
+        let (x, y) = (i % w, i / w);
+        gone[i]
+            && x >= UNSEEN
+            && y >= UNSEEN
+            && x + UNSEEN < w
+            && y + UNSEEN < h
+            && sums.of([x - UNSEEN, y - UNSEEN, x + UNSEEN + 1, y + UNSEEN + 1]) as usize
+                == (2 * UNSEEN + 1) * (2 * UNSEEN + 1)
+    };
+    groups(wide, w, h, CELL / 4)
+        .into_iter()
+        .map(|cells| {
+            bounds(&cells, CELL / 4, w, h)
+        })
+        .collect()
 }
 
 /// Thick solid print within 12 mm of the edge of the page, such as a bar that
@@ -436,9 +466,16 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
         out.extend(join(areas, w, h).into_iter().map(|a| region(kind, a)));
     }
     out.extend(apart.into_iter().map(|a| region(Kind::Covered, a)));
-    for cells in groups(|i| doubt[i / w / CELL * gw + i % w / CELL], w, h, CELL) {
-        out.push(region(Kind::Unclear, bounds(&cells, CELL, w, h)));
-    }
+    let mut unclear: Vec<Area> = groups(|i| doubt[i / w / CELL * gw + i % w / CELL], w, h, CELL)
+        .into_iter()
+        .map(|cells| bounds(&cells, CELL, w, h))
+        .collect();
+    unclear.extend(unseen(ink));
+    out.extend(
+        join(unclear, w, h)
+            .into_iter()
+            .map(|a| region(Kind::Unclear, a)),
+    );
     out
 }
 
