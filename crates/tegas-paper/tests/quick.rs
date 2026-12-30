@@ -276,3 +276,44 @@ fn the_fresh_documents_export() {
         );
     }
 }
+
+#[test]
+fn light_ink_and_lighter_print_on_dark_are_added() {
+    let (_, gen::Doc { pdf, .. }) = document();
+    let clean = gen::print(&pdf, 0, 600);
+    // Light grey, and as pale as pencil, on blank paper.
+    for (seed, grey) in [(31, 0xa8), (32, 0xc0)] {
+        let mut rng = Rng::new(seed);
+        let mut sheet = clean.clone();
+        let place = gen::grey_text(&mut sheet, 600, grey, &mut rng).expect("room for it");
+        let scan = gen::capture(&sheet, 600, Capture::Scan, 0, &mut rng);
+        let page = gen::compare(&pdf, &scan);
+        assert!(
+            gen::over(&page.regions, place, &[Kind::Added]),
+            "grey {grey}: {place:?} {:?}",
+            page.regions
+        );
+    }
+}
+
+#[test]
+fn white_text_on_a_filled_area_is_added() {
+    let source = gen::source("contract-pengadaan-id");
+    let (pdf, sheet, place, mut rng) = ["bold@1.0", "report@1.0", "guide@1.0", "form@1.0"]
+        .iter()
+        .find_map(|theme| {
+            let pdf = gen::export(&source, theme)?.pdf;
+            let mut rng = Rng::new(33);
+            let mut sheet = gen::print(&pdf, 0, 600);
+            let place = gen::white_on_dark(&mut sheet, 600, &mut rng)?;
+            Some((pdf, sheet, place, rng))
+        })
+        .expect("a theme with a filled area");
+    let scan = gen::capture(&sheet, 600, Capture::Scan, 0, &mut rng);
+    let page = gen::compare(&pdf, &scan);
+    assert!(
+        gen::over(&page.regions, place, &[Kind::Added, Kind::Different]),
+        "{place:?} {:?}",
+        page.regions
+    );
+}

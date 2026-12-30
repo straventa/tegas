@@ -4,6 +4,7 @@ use crate::fit::{self, H};
 use crate::glyph::Glyphs;
 use crate::image::Rgb;
 use crate::ink::Ink;
+use crate::level;
 use crate::local::Field;
 use crate::{Kind, Region, MM};
 
@@ -20,6 +21,9 @@ const THRESHOLD: f64 = 0.035;
 /// Added ink higher or wider than this is more than a letter.
 const TALL: f64 = 9.0;
 const WIDE: f64 = 16.0;
+/// The least faint or light ink in a window that is reported, in mm²: more than
+/// for dark ink, as noise comes closer to it. Tuned on the tuning half.
+const FAINT_AREA: f64 = 0.12;
 /// A scan whose darkest ink is closer to the paper than this is faint.
 const FAINT: u32 = 95;
 /// Below this, there is no ink at all.
@@ -53,13 +57,13 @@ fn mask(px: &[u8], w: usize, h: usize, below: u8, grow: bool) -> Vec<bool> {
 }
 
 /// Sums of a mask, for any box in four reads.
-struct Sums {
+pub(crate) struct Sums {
     w: usize,
     v: Vec<u32>,
 }
 
 impl Sums {
-    fn new(m: &[bool], w: usize, h: usize) -> Sums {
+    pub fn new(m: &[bool], w: usize, h: usize) -> Sums {
         let mut v = vec![0u32; (w + 1) * (h + 1)];
         for y in 0..h {
             let mut row = 0;
@@ -71,7 +75,7 @@ impl Sums {
         Sums { w: w + 1, v }
     }
 
-    fn of(&self, [x0, y0, x1, y1]: Area) -> u32 {
+    pub fn of(&self, [x0, y0, x1, y1]: Area) -> u32 {
         let at = |x: usize, y: usize| self.v[y * self.w + x];
         at(x1, y1) + at(x0, y0) - at(x1, y0) - at(x0, y1)
     }
@@ -304,18 +308,26 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
     let sure = |i: usize| {
         !ink.masked[i] && !ink.outside[i] && !bar[i] && !doubt[i / w / CELL * gw + i % w / CELL]
     };
-    let added: Vec<bool> = (0..w * h)
+    let dark: Vec<bool> = (0..w * h)
         .map(|i| sure(i) && scan[i] && !reference_near[i])
         .collect();
+    // Even places are far enough from any edge that a bar is judged too.
+    let faint = level::odd(ink, |i| {
+        !ink.masked[i] && !ink.outside[i] && !doubt[i / w / CELL * gw + i % w / CELL]
+    });
+    let added: Vec<bool> = dark.iter().zip(&faint).map(|(&a, &b)| a || b).collect();
     let (mut different, mut marks, mut covered) = (Vec::new(), Vec::new(), Vec::new());
     // Stamps and pen: added ink that is large or coloured.
     let mut pens = Vec::new();
 
     // Cells of 0.5 mm join the strokes of a pen or a stamp.
-    let sums = Sums::new(&added, w, h);
+    let sums = Sums::new(&dark, w, h);
+    let pale = Sums::new(&faint, w, h);
     let print = Sums::new(&reference, w, h);
     for cells in groups(|i| added[i], w, h, 6) {
-        if score(&sums, &cells, 6, w, h) < THRESHOLD {
+        if score(&sums, &cells, 6, w, h) < THRESHOLD
+            && score(&pale, &cells, 6, w, h) < FAINT_AREA
+        {
             continue;
         }
         let area = bounds(&cells, 6, w, h);
@@ -328,12 +340,15 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
                     }
                     n += 1;
                     coloured += (ink.chroma.px[y * w + x] > 55) as u32;
-                    touches |= print.of([
-                        x.saturating_sub(4),
-                        y.saturating_sub(4),
-                        (x + 5).min(w),
-                        (y + 5).min(h),
-                    ]) > 0;
+                    // Light ink on an even place is clear of any edge, so
+                    // the comparison of the print does not see it.
+                    touches |= !faint[y * w + x]
+                        && print.of([
+                            x.saturating_sub(4),
+                            y.saturating_sub(4),
+                            (x + 5).min(w),
+                            (y + 5).min(h),
+                        ]) > 0;
                 }
             }
         }

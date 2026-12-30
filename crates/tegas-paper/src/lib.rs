@@ -10,6 +10,7 @@ mod glyph;
 mod image;
 mod ink;
 mod input;
+mod level;
 mod local;
 mod page;
 mod regions;

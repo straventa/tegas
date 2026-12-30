@@ -913,3 +913,72 @@ pub fn margin_text(sheet: &mut Sheet, dpi: u32, rng: &mut Rng) -> Option<[f64; 4
     }
     Some([dx, dy, dx + W, dy + H])
 }
+
+/// Fills every dark pixel of a copy of some print with `grey` on blank paper,
+/// as added text in a light ink. Gives its box in mm.
+pub fn grey_text(sheet: &mut Sheet, dpi: u32, grey: u8, rng: &mut Rng) -> Option<[f64; 4]> {
+    let from = sheet.clone();
+    let place = margin_text(sheet, dpi, rng)?;
+    let k = dpi as f64 / 25.4;
+    for y in (place[1] * k) as usize..((place[3] * k) as usize).min(sheet.h) {
+        for x in (place[0] * k) as usize..((place[2] * k) as usize).min(sheet.w) {
+            let at = (y * sheet.w + x) * 3;
+            if sheet.px[at..at + 3] != from.px[at..at + 3] {
+                let ink = 255 - sheet.px[at] as u32;
+                let v = (255 - ink * (255 - grey as u32) / 255) as u8;
+                sheet.px[at..at + 3].fill(v);
+            }
+        }
+    }
+    Some(place)
+}
+
+/// Fills a box of the sheet, in mm, with one grey.
+pub fn fill(sheet: &mut Sheet, dpi: u32, b: [f64; 4], grey: u8) {
+    let k = dpi as f64 / 25.4;
+    for y in (b[1] * k) as usize..((b[3] * k) as usize).min(sheet.h) {
+        let (x0, x1) = ((b[0] * k) as usize, ((b[2] * k) as usize).min(sheet.w));
+        sheet.px[(y * sheet.w + x0) * 3..(y * sheet.w + x1) * 3].fill(grey);
+    }
+}
+
+/// Writes white text, a piece of the page's own print the other way round,
+/// into the plain part of a filled area. Gives its box in mm, or `None` when
+/// the page has no such area.
+pub fn white_on_dark(sheet: &mut Sheet, dpi: u32, rng: &mut Rng) -> Option<[f64; 4]> {
+    const W: f64 = 13.0;
+    const H: f64 = 4.2;
+    let k = dpi as f64 / 25.4;
+    let px = |mm: f64| (mm * k) as usize;
+    let (page_w, page_h) = (sheet.w as f64 / k, sheet.h as f64 / k);
+    let at = |s: &Sheet, x: usize, y: usize| s.px[(y * s.w + x) * 3..][..3].to_vec();
+    let plain = |s: &Sheet, x0: f64, y0: f64| {
+        let first = at(s, px(x0), px(y0));
+        let grey = (first[0] as u32 * 3 + first[1] as u32 * 6 + first[2] as u32) / 10;
+        grey < 150
+            && (px(y0)..px(y0 + H))
+                .step_by(4)
+                .all(|y| (px(x0)..px(x0 + W)).step_by(4).all(|x| at(s, x, y) == first))
+    };
+    let (dx, dy) = (0..40_000).find_map(|_| {
+        let x = rng.range(8.0, page_w - 8.0 - W);
+        let y = rng.range(8.0, page_h - 8.0 - H);
+        (plain(sheet, x - 1.0, y - 1.0) && plain(sheet, x + 1.0, y + 1.0) && plain(sheet, x, y))
+            .then_some((x, y))
+    })?;
+    // Text from somewhere on the page: its dark pixels become white.
+    let mut source = sheet.clone();
+    let place = margin_text(&mut source, dpi, rng)?;
+    let (mw, mh) = (px(place[2] - place[0]), px(place[3] - place[1]));
+    for y in 0..mh.min(px(H)) {
+        for x in 0..mw.min(px(W)) {
+            let (sx, sy) = (px(place[0]) + x, px(place[1]) + y);
+            let v = source.px[(sy * sheet.w + sx) * 3];
+            if v < 128 {
+                let to = ((px(dy) + y) * sheet.w + px(dx) + x) * 3;
+                sheet.px[to..to + 3].fill(255);
+            }
+        }
+    }
+    Some([dx, dy, dx + W, dy + H])
+}
