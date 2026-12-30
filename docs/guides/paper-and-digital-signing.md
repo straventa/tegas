@@ -75,3 +75,36 @@ The code helps to find sheets that were mixed up or lost by mistake. It does not
 - Only the PDF has the code. Word, HTML, Markdown, LaTeX and Excel do not.
 - The bottom margin grows to 32 mm, so the pages may break differently.
 - The code is a hash of the document. Someone who knows all of a document but a small part, such as one amount, can test guesses against it.
+
+## 6. Check a paper that comes back
+
+`tegas compare` lays a scan of the paper over its PDF and marks what differs. It is a **preview**.
+
+1. Scan every page at 300 dpi, as PNG, JPEG or PDF. A phone photo works less well, and HEIC is not read.
+2. Run it with the sealed file, or with the PDF that you printed:
+
+   ```sh skip
+   tegas compare scan.pdf --with signed.tegasx -o checked
+   ```
+
+3. Read the report. A page without a readable QR code needs its number: `--page 3`.
+4. Open the marked pictures in `checked/` and look at every box beside the paper itself.
+5. Find out who the sealed file is from with `tegas verify`. A PDF alone says nothing about where it came from.
+
+| In the report | What it means |
+|---|---|
+| print differs | The paper does not show what the PDF shows there, also if a pen changed it |
+| added ink | Ink where the PDF has none, such as a signature, a stamp or a note |
+| covered, not checked | Print under a pen or a stamp. It may or may not be the same |
+| unclear, not checked | Too faint, too blurred or too bent to compare. **This is not "unchanged"** |
+| missing, twice, another document | A page was not scanned, was scanned more than once, or its code names another document or version |
+
+The exit code is 0 when all pages were compared and nothing was found, 1 when print differs or a page is of another document, 3 when a person must look, and 2 when it could not run. A signed paper gives 3, because of the signature. `--json` prints the report for programs.
+
+The limits:
+
+- All numbers come from **simulated** paper, not from real printers, scanners or phones ([what was measured](../../bench/paper-compare.md)). On real paper it may do worse.
+- Phone photos miss more changes than a scanner, and more of their pages are not checked.
+- Small marks, such as a comma, can be missed, more so under 250 dpi or in small text.
+- A pen signature is not judged: not whose it is, and not whether it was copied.
+- Finding nothing does not show that the paper is genuine. A person looks and decides.

@@ -112,10 +112,11 @@ lay over it. So the counts are not the same pages.
 - A removed line moves the lines under it, and half of those pages then match
   too poorly to be judged: Unclear as a whole, with no Different box. A reader
   must not take Unclear for unchanged.
-- Some phone pictures are not fitted at all. Such a page is Unclear as a whole,
-  and its print shows as Added boxes; a stamp over it is then Added, not
-  Covered. This was seen in one of the pictures of a missed stamp; the others
-  were not looked at.
+- Some phone pictures are not fitted at all. Such a page is Unclear as a whole
+  and has no other box. The numbers above are from before that: then its print
+  showed as Added boxes. So there are now fewer false Added on clean phone pages,
+  and a pen or stamp on such a page is not reported on its own. It was not
+  measured again.
 
 ## Not covered
 
@@ -124,5 +125,5 @@ lay over it. So the counts are not the same pages.
   read as about 300 whatever its pictures hold. The 150 dpi floor applies to PNG
   and JPEG; for a PDF only the blur test guards it.
 - Text moved from its neighbours shows as Different; it has no kind of its own.
-- No fuzz target yet, and `cargo deny` was not run. The crate builds for
+- The fuzz target `scan` was built, not run, and `cargo deny` was not run. The crate builds for
   wasm32, but was not run there.

@@ -11,6 +11,8 @@ Tegas is early work. Signatures are previews: do not use them for real sign-offs
 
 The [format](../spec/SPEC.md) and [sealed files](../spec/SEAL.md) are drafts. Nothing in the format is frozen until spec version 1.0 is declared.
 
+`tegas compare`, which checks a scan of a printed paper against its PDF, is a preview. Its report, its JSON and what it marks may change in any version. Its numbers are from [simulated paper](../bench/paper-compare.md) only.
+
 ## What a new engine version means for sealed files
 
 The engine makes the PDF. A sealed file names the engine that made its PDF. `verify` makes the PDF again and compares every byte, but only with that engine or one that makes the same bytes.
