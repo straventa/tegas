@@ -109,25 +109,38 @@ fn model(pairs: &[Pair]) -> Model {
     }
 }
 
-/// Least squares that leaves out the pairs far off the others.
-fn robust(all: &[Pair], start: H, floor: f64) -> H {
+/// Least squares that leaves out the pairs far off the others. The first
+/// `fixed` pairs are never left out, and do not count towards what is far.
+fn trim(
+    all: &[Pair],
+    start: H,
+    floor: f64,
+    fixed: usize,
+    rounds: usize,
+    model: impl Fn(&[Pair]) -> Model,
+) -> H {
     let mut h = start;
-    let residual = |h: &H, p: &Pair| {
+    let miss = |h: &H, p: &Pair| {
         let q = apply(h, p.0 .0, p.0 .1);
         (q.0 - p.1 .0).hypot(q.1 - p.1 .1)
     };
-    for round in 0..6 {
-        let mut r: Vec<f64> = all.iter().map(|p| residual(&h, p)).collect();
-        r.sort_by(f64::total_cmp);
+    for round in 0..rounds {
+        if all.len() <= fixed {
+            break;
+        }
+        let mut off: Vec<f64> = all[fixed..].iter().map(|p| miss(&h, p)).collect();
+        off.sort_by(f64::total_cmp);
         // The first rounds are generous: the start may be far off at an edge.
         let wide = [8.0, 4.0, 2.0].get(round).copied().unwrap_or(1.0);
-        let cut = (2.5 * r[r.len() / 2]).max(floor * wide);
+        let cut = (2.5 * off[off.len() / 2]).max(floor * wide);
         let kept: Vec<Pair> = all
             .iter()
-            .filter(|p| residual(&h, p) <= cut)
-            .copied()
+            .enumerate()
+            .filter(|(i, p)| *i < fixed || miss(&h, p) <= cut)
+            .map(|p| *p.1)
             .collect();
-        if kept.len() < 4 {
+        // Four points at least, or one more than the fixed ones.
+        if kept.len() < if fixed == 0 { 4 } else { fixed + 1 } {
             break;
         }
         match least_squares(&kept, model(&kept)) {
@@ -272,8 +285,52 @@ fn warp_small(scan: &Gray, h: &H, k: usize, w: usize, height: usize) -> Gray {
     out
 }
 
-/// One pass: matches blocks of the original at 1/k within `reach` of `near`
-/// and refits. Gives the new map and how many blocks matched.
+/// Matches blocks of the original at 1/k, within `reach` of `near`, to the scan
+/// laid by `h`. Adds a pair for each block that correlates by `least`, searched
+/// as far as `radius` says for its distance from `near`. Gives the number of
+/// blocks added and the sum of their correlations.
+#[allow(clippy::too_many_arguments)]
+fn match_blocks(
+    r: &Gray,
+    scan: &Gray,
+    h: H,
+    (k, size): (usize, usize),
+    (near, reach): (Point, f64),
+    radius: impl Fn(f64) -> isize,
+    least: f64,
+    pairs: &mut Vec<Pair>,
+) -> (usize, f64) {
+    let warped = warp_small(scan, &h, k, r.w, r.h);
+    let step = size * 3 / 4;
+    let centre = |v: usize| (v as f64 + (size as f64 - 1.0) / 2.0 + 0.5) * k as f64 - 0.5;
+    let (mut used, mut sum) = (0, 0.0);
+    for y0 in (0..r.h.saturating_sub(size)).step_by(step) {
+        for x0 in (0..r.w.saturating_sub(size)).step_by(step) {
+            let (cx, cy) = (centre(x0), centre(y0));
+            let far = (cx - near.0).hypot(cy - near.1);
+            if far > reach {
+                continue;
+            }
+            let Some(block) = Block::new(r, x0, y0, size, 2) else {
+                continue;
+            };
+            if !(block.holds.0 && block.holds.1) {
+                continue;
+            }
+            let (dx, dy, c) = block.search(&warped, radius(far));
+            if c < least {
+                continue;
+            }
+            used += 1;
+            sum += c;
+            pairs.push(((cx, cy), apply(&h, cx + dx * k as f64, cy + dy * k as f64)));
+        }
+    }
+    (used, sum)
+}
+
+/// One pass: matches blocks and refits. Gives the new map and how many blocks
+/// matched.
 #[allow(clippy::too_many_arguments)]
 fn pass(
     r: &Gray,
@@ -286,35 +343,23 @@ fn pass(
     reach: f64,
     corners: &[Pair],
 ) -> (H, usize) {
-    let warped = warp_small(scan, &h, k, r.w, r.h);
-    let step = size * 3 / 4;
+    /// A block that correlates this well is a match in the first, rough passes.
+    const ROUGH: f64 = 0.5;
     let mut pairs: Vec<Pair> = corners.to_vec();
-    let centre = |v: usize| (v as f64 + (size as f64 - 1.0) / 2.0 + 0.5) * k as f64 - 0.5;
-    let mut used = 0;
-    for y0 in (0..r.h.saturating_sub(size)).step_by(step) {
-        for x0 in (0..r.w.saturating_sub(size)).step_by(step) {
-            let (cx, cy) = (centre(x0), centre(y0));
-            if (cx - near.0).hypot(cy - near.1) > reach {
-                continue;
-            }
-            let Some(block) = Block::new(r, x0, y0, size, 2) else {
-                continue;
-            };
-            if !(block.holds.0 && block.holds.1) {
-                continue;
-            }
-            let (dx, dy, c) = block.search(&warped, radius);
-            if c < 0.5 {
-                continue;
-            }
-            used += 1;
-            pairs.push(((cx, cy), apply(&h, cx + dx * k as f64, cy + dy * k as f64)));
-        }
-    }
+    let (used, _) = match_blocks(
+        r,
+        scan,
+        h,
+        (k, size),
+        (near, reach),
+        |_| radius,
+        ROUGH,
+        &mut pairs,
+    );
     if pairs.len() < 4 {
         return (h, used);
     }
-    (robust(&pairs, h, 0.7 * k as f64), used)
+    (trim(&pairs, h, 0.7 * k as f64, 0, 6, model), used)
 }
 
 /// The map from the original to the scan. It starts from every pixel of the two
@@ -389,67 +434,29 @@ fn held(
     corners: &[Pair],
     slack: f64,
 ) -> (H, f64) {
-    let warped = warp_small(scan, &h, k, r.w, r.h);
-    let step = size * 3 / 4;
+    /// Stricter than the rough passes: this one chooses between starts.
+    const CLOSE: f64 = 0.6;
     let mut pairs: Vec<Pair> = corners.to_vec();
-    let centre = |v: usize| (v as f64 + (size as f64 - 1.0) / 2.0 + 0.5) * k as f64 - 0.5;
-    let mut sum = 0.0;
-    for y0 in (0..r.h.saturating_sub(size)).step_by(step) {
-        for x0 in (0..r.w.saturating_sub(size)).step_by(step) {
-            let (cx, cy) = (centre(x0), centre(y0));
-            let far = (cx - near.0).hypot(cy - near.1);
-            if far > reach {
-                continue;
-            }
-            let Some(block) = Block::new(r, x0, y0, size, 2) else {
-                continue;
-            };
-            if !(block.holds.0 && block.holds.1) {
-                continue;
-            }
-            let radius = 5 + (slack * far / k as f64).min(40.0) as isize;
-            let (dx, dy, c) = block.search(&warped, radius);
-            if c < 0.6 {
-                continue;
-            }
-            sum += c;
-            pairs.push(((cx, cy), apply(&h, cx + dx * k as f64, cy + dy * k as f64)));
-        }
-    }
+    let radius = |far: f64| 5 + (slack * far / k as f64).min(40.0) as isize;
+    let (_, sum) = match_blocks(
+        r,
+        scan,
+        h,
+        (k, size),
+        (near, reach),
+        radius,
+        CLOSE,
+        &mut pairs,
+    );
     let fixed = corners.len();
-    let mut out = h;
-    let miss = |h: &H, p: &Pair| {
-        let q = apply(h, p.0 .0, p.0 .1);
-        (q.0 - p.1 .0).hypot(q.1 - p.1 .1)
-    };
-    for round in 0..7 {
-        if pairs.len() <= fixed {
-            break;
-        }
-        let mut off: Vec<f64> = pairs[fixed..].iter().map(|p| miss(&out, p)).collect();
-        off.sort_by(f64::total_cmp);
-        let wide = [8.0, 4.0, 2.0].get(round).copied().unwrap_or(1.0);
-        let cut = (2.5 * off[off.len() / 2]).max(0.7 * k as f64 * wide);
-        let kept: Vec<Pair> = pairs
-            .iter()
-            .enumerate()
-            .filter(|(i, p)| *i < fixed || miss(&out, p) <= cut)
-            .map(|p| *p.1)
-            .collect();
-        if kept.len() <= fixed {
-            break;
-        }
-        let model = if kept.len() >= fixed + 4 {
+    let richest = |kept: &[Pair]| {
+        if kept.len() >= fixed + 4 {
             Model::Projective
         } else {
             Model::Affine
-        };
-        match least_squares(&kept, model) {
-            Some(n) => out = n,
-            None => break,
         }
-    }
-    (out, sum)
+    };
+    (trim(&pairs, h, 0.7 * k as f64, fixed, 7, richest), sum)
 }
 
 /// The map fitted to every pixel of the code (Gauss-Newton), from `start`.
@@ -598,10 +605,7 @@ fn from_corners(
             h = p;
         }
     }
-    let near = (
-        original.iter().map(|p| p.0).sum::<f64>() / 4.0,
-        original.iter().map(|p| p.1).sum::<f64>() / 4.0,
-    );
+    let near = middle_of(&original);
     let quarter = reference.shrink(4);
     for (reach, radius) in [(60.0, 8), (110.0, 8), (180.0, 10), (500.0, 12), (500.0, 5)] {
         h = pass(&quarter, scan, h, 4, 48, radius, near, reach * MM, &corners).0;

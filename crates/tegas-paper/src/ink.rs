@@ -6,6 +6,19 @@ use crate::image::{Gray, Rgb};
 use crate::page::Found;
 use crate::{glyph, local, regions, ScanPage, Status, MM};
 
+/// The dpi floors: 150 and 250 as documented, less 2, as the fit of a scan at
+/// just that resolution comes out a little under it.
+const COARSEST: f64 = 148.0;
+const FULL: f64 = 248.0;
+/// The outer millimetres of the sheet in which nothing is compared: a scanner
+/// shows shadows and the edge of the paper there.
+const EDGE: f64 = 4.0;
+/// Print is compared tile by tile, and a tile that comes within 1 mm of the
+/// uncompared edge is left out; so print is compared from this far in.
+pub const PRINT_EDGE: f64 = 5.0;
+/// A code read from the scan stands at the place of the original's code when
+/// its corners are this near, in mm.
+const IN_PLACE: f64 = 2.0;
 /// The ink of the two pictures on the grid of the original.
 pub struct Ink<'a> {
     pub reference: &'a Gray,
@@ -22,6 +35,7 @@ pub fn compare(
     picture: &Rgb,
     corners: Option<([Point; 4], [Point; 4])>,
     code: Option<&Found>,
+    checked: bool,
     result: &mut ScanPage,
 ) {
     let mut flat = picture.gray();
@@ -42,15 +56,17 @@ pub fn compare(
         fit::apply(&map, 0.0, reference.h as f64 / 2.0),
         fit::apply(&map, reference.w as f64, reference.h as f64 / 2.0),
     );
-    let dpi = 300.0 * (b.0 - a.0).hypot(b.1 - a.1) / reference.w as f64 * picture.shrunk as f64;
+    let dpi = 300.0 * (b.0 - a.0).hypot(b.1 - a.1) / reference.w as f64
+        * picture.shrunk as f64
+        * picture.fine;
     if !dpi.is_finite() || !(20.0..=5000.0).contains(&dpi) {
         result.status = Status::NotMatched;
         return;
     }
     result.dpi = Some(dpi as f32);
     result.status = match dpi {
-        d if d < 148.0 => Status::TooCoarse,
-        d if d < 248.0 => Status::ComparedCoarse,
+        d if d < COARSEST => Status::TooCoarse,
+        d if d < FULL => Status::ComparedCoarse,
         _ => Status::Compared,
     };
     if result.status == Status::TooCoarse {
@@ -81,11 +97,31 @@ pub fn compare(
         }
     }
     let field = local::fit(reference, &first);
+    // The code is left out only if the same payload was read from the scan,
+    // there. Otherwise it is compared like any print.
+    let code = code.filter(|(ours, _)| {
+        let near = IN_PLACE * MM * dpi / 300.0 / picture.shrunk as f64 / picture.fine;
+        checked
+            && corners.is_some_and(|(_, theirs)| {
+                ours.iter().zip(theirs).all(|(o, t)| {
+                    let p = fit::apply(&map, o.0, o.1);
+                    (p.0 - t.0).hypot(p.1 - t.1) <= near
+                })
+            })
+    });
     let mut ink = lay(reference, picture, &flat, &map, &field, code);
+    result.edge_mm = PRINT_EDGE as f32;
     let glyphs = glyph::compare(reference, &ink.scan, &ink.masked);
     glyphs.settle(&mut ink.scan);
     glyphs.settle(&mut ink.chroma);
     result.regions = regions::find(&ink, &glyphs);
+    // Only a page that is Unclear as a whole, and fully sharp enough to judge.
+    if glyphs.matched() < regions::MATCHED
+        && result.status == Status::Compared
+        && glyphs.mismatch(&ink.scan)
+    {
+        result.status = Status::DoesNotMatch;
+    }
     result.marked = regions::mark(picture, &map, Some(&field), w, h, &result.regions);
 }
 
@@ -118,15 +154,16 @@ fn lay<'a>(
         }
     }
     let mut masked = vec![false; w * h];
-    // The edge of the sheet, and the code, whose text was compared.
-    let edge = (4.0 * MM) as usize;
+    // The edge of the sheet, and the code, whose text was compared. The quiet
+    // zone round it is compared as the blank paper it is.
+    let edge = (EDGE * MM) as usize;
     for y in 0..h {
         for x in 0..w {
             masked[y * w + x] = x < edge || y < edge || x + edge >= w || y + edge >= h;
         }
     }
     if let Some((corners, _)) = code {
-        let pad = 2.5 * MM;
+        let pad = 0.5 * MM;
         let low = |f: fn(&Point) -> f64| corners.iter().map(f).fold(f64::MAX, f64::min) - pad;
         let high = |f: fn(&Point) -> f64| corners.iter().map(f).fold(0.0, f64::max) + pad;
         let (x0, x1) = (

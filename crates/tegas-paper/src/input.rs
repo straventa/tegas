@@ -9,18 +9,18 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{RenderCache, RenderSettings};
 
 use crate::image::Rgb;
-use crate::{Error, Limits};
+use crate::{guard, pictures, Error, Limits};
 
 /// The longer side of A4 at 300 dpi: scanned PDF pages are drawn to it.
 const SCAN_SIDE: f64 = 3508.0;
 /// A picture with a longer side than this is shrunk before it is compared.
 const MAX_SIDE: usize = 4600;
 
-fn pixels(w: usize, h: usize, limits: &Limits) -> Result<usize, Error> {
+fn pixels(w: usize, h: usize, limits: &Limits, name: &'static str) -> Result<usize, Error> {
     let n = (w as u64).checked_mul(h as u64);
     match n {
         Some(n) if n <= limits.max_pixels && w < 30_000 && h < 30_000 => Ok(n as usize),
-        _ => Err(Error::TooLarge("a page of the scan")),
+        _ => Err(Error::TooLarge(name)),
     }
 }
 
@@ -34,6 +34,8 @@ impl Pdf {
         if data.len() > limits.max_bytes {
             return Err(Error::TooLarge(name));
         }
+        catch_unwind(|| guard::check(data, limits, name))
+            .unwrap_or(Err(Error::Unreadable(name)))?;
         let pdf = catch_unwind(|| hayro::hayro_syntax::Pdf::new(data.to_vec()).ok())
             .ok()
             .flatten()
@@ -58,6 +60,24 @@ impl Pdf {
         self.render(index, limits, |_| 300.0 / 72.0)
     }
 
+    /// The pixels in a point of the pictures of a page, and its longer side in
+    /// points.
+    fn pictures(&self, index: usize, limits: &Limits) -> Result<Option<(f64, f64)>, Error> {
+        catch_unwind(AssertUnwindSafe(|| {
+            let page = self
+                .pdf
+                .pages()
+                .get(index)
+                .ok_or(Error::Unreadable(self.name))?;
+            let (w, h) = page.render_dimensions();
+            let layers = self.pdf.xref().has_optional_content_groups();
+            Ok(pictures::only(page, limits)
+                .filter(|_| !layers)
+                .map(|points| (points, f64::from(w.max(h)))))
+        }))
+        .unwrap_or(Err(Error::Unreadable(self.name)))
+    }
+
     fn render(
         &self,
         index: usize,
@@ -76,7 +96,8 @@ impl Pdf {
                 return Err(Error::Unreadable(self.name));
             }
             let s = scale(w.max(h));
-            pixels((w * s).ceil() as usize, (h * s).ceil() as usize, limits)?;
+            let (pw, ph) = ((w * s).ceil() as usize, (h * s).ceil() as usize);
+            pixels(pw, ph, limits, self.name)?;
             let settings = RenderSettings {
                 x_scale: s as f32,
                 y_scale: s as f32,
@@ -100,6 +121,7 @@ impl Pdf {
                     .flat_map(|c| [c[0], c[1], c[2]])
                     .collect(),
                 shrunk: 1,
+                fine: 1.0,
             })
         }));
         drawn.unwrap_or(Err(Error::Unreadable(self.name)))
@@ -142,10 +164,20 @@ impl<'a> Scan<'a> {
         }
     }
 
-    pub fn page(&self, index: usize, limits: &Limits) -> Result<Rgb, Error> {
+    /// One page of the scan, or `None` for a PDF page that holds more than
+    /// pictures.
+    pub fn page(&self, index: usize, limits: &Limits) -> Result<Option<Rgb>, Error> {
         let picture =
             match self {
-                Scan::Pdf(pdf) => pdf.render(index, limits, |long| SCAN_SIDE / long)?,
+                Scan::Pdf(pdf) => {
+                    let Some((points, long)) = pdf.pictures(index, limits)? else {
+                        return Ok(None);
+                    };
+                    let mut drawn = pdf.render(index, limits, |long| SCAN_SIDE / long)?;
+                    // Pixels of the picture for each pixel of the drawing.
+                    drawn.fine = (points * long / SCAN_SIDE).min(1.0);
+                    drawn
+                }
                 Scan::Png(data) => catch_unwind(|| png(data, limits))
                     .unwrap_or(Err(Error::Unreadable("the scan")))?,
                 Scan::Jpeg(data) => catch_unwind(|| jpeg(data, limits))
@@ -154,7 +186,7 @@ impl<'a> Scan<'a> {
         if picture.w < 200 || picture.h < 200 {
             return Err(Error::Unreadable("a scan of under 200 pixels"));
         }
-        Ok(shrink(picture))
+        Ok(Some(shrink(picture)))
     }
 }
 
@@ -165,7 +197,7 @@ fn png(data: &[u8], limits: &Limits) -> Result<Rgb, Error> {
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(bad)?;
     let (w, h) = (reader.info().width as usize, reader.info().height as usize);
-    pixels(w, h, limits)?;
+    pixels(w, h, limits, "a page of the scan")?;
     let size = reader
         .output_buffer_size()
         .ok_or(Error::TooLarge("the scan"))?;
@@ -187,6 +219,7 @@ fn png(data: &[u8], limits: &Limits) -> Result<Rgb, Error> {
         h,
         px,
         shrunk: 1,
+        fine: 1.0,
     })
 }
 
@@ -204,7 +237,7 @@ fn jpeg(data: &[u8], limits: &Limits) -> Result<Rgb, Error> {
     let (w, h) = decoder
         .dimensions()
         .ok_or(Error::Unreadable("the JPEG picture"))?;
-    let n = pixels(w, h, limits)?;
+    let n = pixels(w, h, limits, "a page of the scan")?;
     let px = decoder.decode().map_err(bad)?;
     if Some(px.len()) != n.checked_mul(3) {
         return Err(Error::Unreadable("the JPEG picture"));
@@ -214,6 +247,7 @@ fn jpeg(data: &[u8], limits: &Limits) -> Result<Rgb, Error> {
         h,
         px,
         shrunk: 1,
+        fine: 1.0,
     })
 }
 
@@ -242,5 +276,6 @@ fn shrink(p: Rgb) -> Rgb {
         h,
         px,
         shrunk: k,
+        fine: p.fine,
     }
 }

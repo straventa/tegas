@@ -1,0 +1,32 @@
+---
+format: 1
+profile: uat@1.0
+title: Appointment booking UAT, second round
+lang: en
+client: Pretend Family Clinic
+project: Appointment booking
+version: 2.4.1
+date: 2027-11-03
+---
+
+## Summary
+
+Seven scenarios were run on the test server. One failed and is listed with its evidence.
+
+## Results
+
+| ID {id} | Scenario               | Expected               | Actual                 | Result {enum:result} | Evidence {evidence list optional} |
+|---------|------------------------|------------------------|------------------------|----------------------|-----------------------------------|
+| AB-01   | Book a free slot       | Slot shows as taken    | Slot shows as taken    | pass                 | book.png                          |
+| AB-02   | Book a taken slot      | Booking is refused     | Booking is refused     | pass                 | ab-02.png                         |
+| AB-03   | Cancel on the same day | A fee of 5 is shown    | No fee is shown        | fail                 | cancel.png                        |
+| AB-04   | Move a booking         | Old slot is freed      | Old slot is freed      | pass                 | ab-04.png                         |
+| AB-05   | Remind the patient     | Message 24 hours ahead | Message 24 hours ahead | pass                 | ab-05.png                         |
+| AB-06   | Add a walk-in          | Queue number is given  | Queue number is given  | pass                 | ab-06.png                         |
+| AB-07   | Close the day          | Totals match the desk  | Totals match the desk  | pass                 | report.png                        |
+
+## Signatures {#signers}
+
+| Name {text}    | Organisation {text}    | Email {email}            |
+|----------------|------------------------|--------------------------|
+| Ayu Pretend    | Pretend Family Clinic  | ayu@clinic.example       |

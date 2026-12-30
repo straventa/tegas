@@ -105,6 +105,9 @@ pub struct Rgb {
     pub px: Vec<u8>,
     /// How many pixels of the file went into one of these, in each direction.
     pub shrunk: usize,
+    /// The part of a pixel of the file in one of these: under 1 when a PDF
+    /// picture was drawn larger than it is.
+    pub fine: f64,
 }
 
 impl Rgb {

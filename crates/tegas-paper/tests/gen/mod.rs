@@ -57,16 +57,20 @@ pub fn samples() -> Vec<String> {
     out
 }
 
-/// The made-up documents of `tests/fresh`, which no setting was tuned on.
-pub fn fresh() -> Vec<String> {
-    let mut out: Vec<String> =
-        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fresh"))
-            .expect("the fresh documents")
-            .filter_map(|e| {
-                let p = e.ok()?.path();
-                (p.extension()? == "tegas").then(|| p.file_stem()?.to_str().map(str::to_string))?
-            })
-            .collect();
+/// The made-up documents of `tests/fresh` or `tests/fresh2`, which no setting
+/// was tuned on.
+pub fn fresh(folder: &str) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(folder),
+    )
+    .expect("the fresh documents")
+    .filter_map(|e| {
+        let p = e.ok()?.path();
+        (p.extension()? == "tegas").then(|| p.file_stem()?.to_str().map(str::to_string))?
+    })
+    .collect();
     out.sort();
     out
 }
@@ -74,6 +78,11 @@ pub fn fresh() -> Vec<String> {
 pub fn source(name: &str) -> String {
     let fresh = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fresh/{name}.tegas"));
     std::fs::read_to_string(fresh)
+        .or_else(|_| {
+            std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fresh2/{name}.tegas")),
+            )
+        })
         .or_else(|_| {
             std::fs::read_to_string(root().join(format!("conformance/samples/{name}.tegas")))
         })
@@ -239,13 +248,18 @@ fn hayro_print(pdf: &[u8], page: usize, dpi: u32) -> Sheet {
 
 /// Where two prints of a page differ, as a box in mm; `None` when they do not.
 pub fn changed(a: &Sheet, b: &Sheet, dpi: u32) -> Option<[f64; 4]> {
+    changed_by(a, b, dpi, 90)
+}
+
+/// [`changed`], counting a pixel whose red differs by more than `least`.
+pub fn changed_by(a: &Sheet, b: &Sheet, dpi: u32, least: u8) -> Option<[f64; 4]> {
     if (a.w, a.h) != (b.w, b.h) {
         return None;
     }
     let mut out: Option<[f64; 4]> = None;
     let k = dpi as f64 / 25.4;
     for i in 0..a.w * a.h {
-        if a.px[i * 3].abs_diff(b.px[i * 3]) > 90 {
+        if a.px[i * 3].abs_diff(b.px[i * 3]) > least {
             let (x, y) = ((i % a.w) as f64 / k, (i / a.w) as f64 / k);
             let o = out.get_or_insert([x, y, x, y]);
             *o = [o[0].min(x), o[1].min(y), o[2].max(x), o[3].max(y)];
@@ -912,4 +926,301 @@ pub fn margin_text(sheet: &mut Sheet, dpi: u32, rng: &mut Rng) -> Option<[f64; 4
         }
     }
     Some([dx, dy, dx + W, dy + H])
+}
+
+/// Fills every dark pixel of a copy of some print with `grey` on blank paper,
+/// as added text in a light ink. Gives its box in mm.
+pub fn grey_text(sheet: &mut Sheet, dpi: u32, grey: u8, rng: &mut Rng) -> Option<[f64; 4]> {
+    let from = sheet.clone();
+    let place = margin_text(sheet, dpi, rng)?;
+    let k = dpi as f64 / 25.4;
+    for y in (place[1] * k) as usize..((place[3] * k) as usize).min(sheet.h) {
+        for x in (place[0] * k) as usize..((place[2] * k) as usize).min(sheet.w) {
+            let at = (y * sheet.w + x) * 3;
+            if sheet.px[at..at + 3] != from.px[at..at + 3] {
+                let ink = 255 - sheet.px[at] as u32;
+                let v = (255 - ink * (255 - grey as u32) / 255) as u8;
+                sheet.px[at..at + 3].fill(v);
+            }
+        }
+    }
+    Some(place)
+}
+
+/// Fills a box of the sheet, in mm, with one grey.
+pub fn fill(sheet: &mut Sheet, dpi: u32, b: [f64; 4], grey: u8) {
+    let k = dpi as f64 / 25.4;
+    for y in (b[1] * k) as usize..((b[3] * k) as usize).min(sheet.h) {
+        let (x0, x1) = ((b[0] * k) as usize, ((b[2] * k) as usize).min(sheet.w));
+        sheet.px[(y * sheet.w + x0) * 3..(y * sheet.w + x1) * 3].fill(grey);
+    }
+}
+
+/// Writes white text, a piece of the page's own print the other way round,
+/// into the plain part of a filled area. Gives its box in mm, or `None` when
+/// the page has no such area.
+pub fn white_on_dark(sheet: &mut Sheet, dpi: u32, rng: &mut Rng) -> Option<[f64; 4]> {
+    const W: f64 = 13.0;
+    const H: f64 = 4.2;
+    let k = dpi as f64 / 25.4;
+    let px = |mm: f64| (mm * k) as usize;
+    let (page_w, page_h) = (sheet.w as f64 / k, sheet.h as f64 / k);
+    let at = |s: &Sheet, x: usize, y: usize| s.px[(y * s.w + x) * 3..][..3].to_vec();
+    let plain = |s: &Sheet, x0: f64, y0: f64| {
+        let first = at(s, px(x0), px(y0));
+        let grey = (first[0] as u32 * 3 + first[1] as u32 * 6 + first[2] as u32) / 10;
+        grey < 150
+            && (px(y0)..px(y0 + H)).step_by(4).all(|y| {
+                (px(x0)..px(x0 + W))
+                    .step_by(4)
+                    .all(|x| at(s, x, y) == first)
+            })
+    };
+    let (dx, dy) = (0..40_000).find_map(|_| {
+        let x = rng.range(8.0, page_w - 8.0 - W);
+        let y = rng.range(8.0, page_h - 8.0 - H);
+        (plain(sheet, x - 1.0, y - 1.0) && plain(sheet, x + 1.0, y + 1.0) && plain(sheet, x, y))
+            .then_some((x, y))
+    })?;
+    // Text from somewhere on the page: its dark pixels become white.
+    let mut source = sheet.clone();
+    let place = margin_text(&mut source, dpi, rng)?;
+    let (mw, mh) = (px(place[2] - place[0]), px(place[3] - place[1]));
+    for y in 0..mh.min(px(H)) {
+        for x in 0..mw.min(px(W)) {
+            let (sx, sy) = (px(place[0]) + x, px(place[1]) + y);
+            let v = source.px[(sy * sheet.w + sx) * 3];
+            if v < 128 {
+                let to = ((px(dy) + y) * sheet.w + px(dx) + x) * 3;
+                sheet.px[to..to + 3].fill(255);
+            }
+        }
+    }
+    Some([dx, dy, dx + W, dy + H])
+}
+
+/// A thin pen line down the left margin and along the bottom one. Its box spans
+/// most of the page; its ink is nowhere near the text.
+pub fn margin_stroke(sheet: &mut Sheet, dpi: u32) {
+    let k = dpi as f64 / 25.4;
+    let (w, h) = (sheet.w as f64 / k, sheet.h as f64 / k);
+    fill(sheet, dpi, [9.0, 30.0, 9.5, h - 9.0], 40);
+    fill(sheet, dpi, [9.0, h - 9.5, w - 60.0, h - 9.0], 40);
+}
+
+/// Cuts `mm` off the left side of a JPEG scan of an upright A4 sheet, as a
+/// picture that does not show all of it.
+pub fn crop_left(scan: &[u8], mm: f64) -> Vec<u8> {
+    let picture = image::load_from_memory(scan).expect("a JPEG").to_rgb8();
+    let cut = (mm / 210.0 * picture.width() as f64) as u32;
+    let part = image::imageops::crop_imm(&picture, cut, 0, picture.width() - cut, picture.height());
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
+        .encode_image(&part.to_image())
+        .expect("written to memory");
+    out
+}
+
+/// A PDF of the objects, numbered from 1; the first is the catalog.
+pub fn pdf_of(objects: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut at = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        at.push(out.len());
+        out.extend(format!("{} 0 obj\n", i + 1).bytes());
+        out.extend(body);
+        out.extend(b"\nendobj\n");
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+    for a in at {
+        out.extend(format!("{a:010} 00000 n \n").bytes());
+    }
+    let size = objects.len() + 1;
+    out.extend(
+        format!("trailer\n<< /Root 1 0 R /Size {size} >>\nstartxref\n{xref}\n%%EOF\n").bytes(),
+    );
+    out
+}
+
+/// A stream object.
+pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
+    let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+    out.extend(data);
+    out.extend(b"\nendstream");
+    out
+}
+
+/// One JPEG on a page of `width` points, as a scanner stores it; `content` is
+/// drawn after it, and `page` is added to the page dictionary.
+pub fn scan_pdf(jpeg: &[u8], width: f64, content: &str, page: &str) -> Vec<u8> {
+    let (w, h) = image::load_from_memory(jpeg)
+        .expect("a JPEG")
+        .to_rgb8()
+        .dimensions();
+    let height = width * h as f64 / w as f64;
+    let draw = format!("q {width} 0 0 {height} 0 0 cm /P Do Q\n{content}");
+    let picture = format!(
+        "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB \
+         /BitsPerComponent 8 /Filter /DCTDecode"
+    );
+    pdf_of(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Contents 4 0 R \
+             /Resources << /XObject << /P 5 0 R >> /Font << /F 6 0 R >> >> {page} >>"
+        )
+        .into_bytes(),
+        stream("", draw.as_bytes()),
+        stream(&picture, jpeg),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    ])
+}
+
+/// Draws a QR code with `text` at a place in mm, in modules of 0.6 mm, on white.
+pub fn qr(sheet: &mut Sheet, dpi: u32, x: f64, y: f64, text: &str) {
+    let code =
+        qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Quartile).expect("a short text");
+    let (size, m) = (code.size(), 0.6);
+    fill(
+        sheet,
+        dpi,
+        [
+            x - 2.4,
+            y - 2.4,
+            x + size as f64 * m + 2.4,
+            y + size as f64 * m + 2.4,
+        ],
+        255,
+    );
+    for j in 0..size {
+        for i in 0..size {
+            if code.get_module(i, j) {
+                let (a, b) = (x + i as f64 * m, y + j as f64 * m);
+                fill(sheet, dpi, [a, b, a + m, b + m], 0);
+            }
+        }
+    }
+}
+
+/// A page full of the finder squares of QR codes.
+pub fn squares(sheet: &mut Sheet, dpi: u32) {
+    let (w, h) = (
+        sheet.w as f64 * 25.4 / dpi as f64,
+        sheet.h as f64 * 25.4 / dpi as f64,
+    );
+    fill(sheet, dpi, [0.0, 0.0, w, h], 255);
+    let mut y = 5.0;
+    while y + 9.0 < h {
+        let mut x = 5.0;
+        while x + 9.0 < w {
+            for (from, to, grey) in [(0.0, 7.0, 0), (1.0, 6.0, 255), (2.0, 5.0, 0)] {
+                fill(sheet, dpi, [x + from, y + from, x + to, y + to], grey);
+            }
+            x += 9.0;
+        }
+        y += 9.0;
+    }
+}
+
+/// Makes what `sheet` has that `before` had not as pale as `grey`.
+pub fn fade(sheet: &mut Sheet, before: &Sheet, grey: u8) {
+    let pairs = sheet.px.as_chunks_mut::<3>().0.iter_mut();
+    for (p, o) in pairs.zip(before.px.as_chunks::<3>().0) {
+        if p != o {
+            p.fill(grey);
+        }
+    }
+}
+
+/// The box of the changed letters themselves, not of the text that a change
+/// pushed along, and whether nothing after them moved. `band` is the box of all
+/// differing pixels of one line; `a` is the original print and `b` the changed.
+pub fn letters(a: &Sheet, b: &Sheet, dpi: u32, band: [f64; 4]) -> ([f64; 4], bool) {
+    let k = dpi as f64 / 25.4;
+    let dark = |s: &Sheet, x: usize, y: usize| s.px[(y * s.w + x) * 3] < 128;
+    let inked = |y: usize| (0..a.w).any(|x| dark(a, x, y) != dark(b, x, y));
+    // The rows of the line: out from what differs while a column near it has
+    // ink, at most 3 mm.
+    let (x0, x1) = (
+        ((band[0] - 1.0).max(0.0) * k) as usize,
+        ((band[2] + 1.0) * k) as usize,
+    );
+    let ink = |y: usize| (x0..x1.min(a.w)).any(|x| dark(a, x, y) || dark(b, x, y));
+    let (mut top, mut low) = ((band[1] * k) as usize, (band[3] * k) as usize);
+    while !inked(top) && top < low {
+        top += 1;
+    }
+    let most = (3.0 * k) as usize;
+    let (from, to) = (top.saturating_sub(most), (low + most).min(a.h - 1));
+    while top > from && ink(top - 1) {
+        top -= 1;
+    }
+    while low < to && ink(low + 1) {
+        low += 1;
+    }
+    // Letters: runs of columns with ink.
+    let blobs = |s: &Sheet| {
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for x in 0..s.w {
+            if (top..=low).any(|y| dark(s, x, y)) {
+                match out.last_mut() {
+                    Some(o) if o.1 == x => o.1 = x + 1,
+                    _ => out.push((x, x + 1)),
+                }
+            }
+        }
+        out
+    };
+    // The same letter: as wide, and no dark pixel of one further than a pixel
+    // from the other, but for a few.
+    let same = |p: (usize, usize), q: (usize, usize)| {
+        if (p.1 - p.0).abs_diff(q.1 - q.0) > 2 {
+            return false;
+        }
+        let alone = |s: &Sheet, p: (usize, usize), t: &Sheet, q: (usize, usize)| {
+            let (mut n, mut all) = (0u32, 0u32);
+            for y in top..=low {
+                for x in p.0..p.1 {
+                    if !dark(s, x, y) {
+                        continue;
+                    }
+                    all += 1;
+                    let u = q.0 + (x - p.0);
+                    let near = (y.saturating_sub(1)..=y + 1)
+                        .any(|v| (u.saturating_sub(1)..=u + 1).any(|u| dark(t, u.min(t.w - 1), v)));
+                    n += !near as u32;
+                }
+            }
+            (n, all)
+        };
+        let (n, all) = alone(a, p, b, q);
+        let (m, other) = alone(b, q, a, p);
+        (n + m) * 50 <= all + other
+    };
+    let (p, q) = (blobs(a), blobs(b));
+    let head = p.iter().zip(&q).take_while(|(p, q)| same(**p, **q)).count();
+    let tail = p[head..]
+        .iter()
+        .rev()
+        .zip(q[head..].iter().rev())
+        .take_while(|(p, q)| same(**p, **q))
+        .count();
+    let still = p[p.len() - tail..]
+        .iter()
+        .zip(&q[q.len() - tail..])
+        .all(|(p, q)| p.0.abs_diff(q.0) <= 2);
+    let changed: Vec<(usize, usize)> = p[head..p.len() - tail]
+        .iter()
+        .chain(&q[head..q.len() - tail])
+        .copied()
+        .collect();
+    let (Some(left), Some(right)) = (
+        changed.iter().map(|c| c.0).min(),
+        changed.iter().map(|c| c.1).max(),
+    ) else {
+        return (band, false);
+    };
+    ([left as f64 / k, band[1], right as f64 / k, band[3]], still)
 }

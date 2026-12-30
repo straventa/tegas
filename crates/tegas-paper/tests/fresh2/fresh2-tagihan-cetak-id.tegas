@@ -1,0 +1,42 @@
+---
+format: 1
+profile: invoice@1.0
+title: Tagihan pencetakan buku panduan
+lang: id
+number: TGH/2027/11/0527
+date: 2027-11-15
+seller: CV Cetak Angan
+seller-address: Jalan Angan 61, Yogyakarta
+seller-country: ID
+buyer: Perkumpulan Umpama Belajar
+buyer-address: Jalan Umpama 12, Sleman
+buyer-country: ID
+reference: SPK/2027/10/044
+payment-due: 2027-12-15
+payment-method: transfer
+bank-account: Bank Angan, 444-555-666
+total: IDR 11322000
+---
+
+## Rincian {#items}
+
+| Jenis {enum:line-kind #kind} | ID {id optional #id} | Uraian {text #item}     | Kuantitas {count optional #qty} | Harga satuan {money optional #unit-price} | Nilai {money sum #amount} |
+|------------------------------|----------------------|-------------------------|---------------------------------|-------------------------------------------|---------------------------|
+| item                         | C1                   | Buku panduan 48 halaman | 300                             | IDR 23000                                 | IDR 6900000               |
+| item                         | C2                   | Poster ukuran A2        | 75                              | IDR 18000                                 | IDR 1350000               |
+| item                         | C3                   | Lembar latihan          | 900                             | IDR 1500                                  | IDR 1350000               |
+| item                         | C4                   | Jasa tata letak         | 1                               | IDR 600000                                | IDR 600000                |
+| [Subtotal]{subtotal}         |                      |                         |                                 |                                           | IDR 10200000              |
+| tax                          |                      | PPN 11%                 |                                 |                                           | IDR 1122000               |
+| [Jumlah]{total}              |                      |                         |                                 |                                           | IDR 11322000              |
+
+## Pembayaran {#payment}
+
+Pembayaran dilakukan sekaligus ke rekening di atas paling lambat 30 hari setelah tagihan diterima. Keterlambatan dikenai denda 1% per bulan.
+
+## Penandatangan {#signers}
+
+| Nama {text #name} | Organisasi {text #organisation} | Surel {email #email}  | Peran {enum:signer-role #role} |
+|-------------------|---------------------------------|-----------------------|--------------------------------|
+| Dimas Angan       | CV Cetak Angan                  | dimas@cetak.example   | issued-by                        |
+| Nadia Umpama      | Perkumpulan Umpama Belajar      | nadia@belajar.example | issued-by                    |

@@ -4,14 +4,22 @@
 //! It compares pictures. It does not say that a paper or a signature is
 //! genuine: a page code and a QR are copied along with a page, and a person
 //! decides.
+//!
+//! In a native build a panic of one of the decoders is caught and reported as
+//! unreadable input. In WebAssembly it cannot be caught and ends the module: a
+//! web page must run each comparison in a worker that it can end, after a trap
+//! or a deadline, and report the file as unreadable.
 
 mod fit;
 mod glyph;
+mod guard;
 mod image;
 mod ink;
 mod input;
+mod level;
 mod local;
 mod page;
+mod pictures;
 mod regions;
 
 use std::fmt;
@@ -114,6 +122,18 @@ pub enum Status {
     NoPage,
     /// The page could not be laid over the original.
     NotMatched,
+    /// The page of a scan PDF holds more than pictures, such as visible text, a
+    /// drawing, a note or a layer: a reader could show what would not be
+    /// compared, so nothing was. Invisible text, as text recognition leaves it,
+    /// is allowed.
+    NotPictures,
+    /// The page shows a `TEGAS` code that is not valid, or several that say
+    /// different things. It was not compared.
+    BadCode,
+    /// The print can be read and is not that of the original, such as after a
+    /// removed line, so that nothing under it lines up. It is marked Unclear as
+    /// a whole, but it is a difference, not a poor scan.
+    DoesNotMatch,
 }
 
 #[derive(Clone, Debug)]
@@ -124,6 +144,14 @@ pub struct ScanPage {
     pub status: Status,
     /// Measured on the fitted page, not taken from the file.
     pub dpi: Option<f32>,
+    /// Both the scanned page and the original had a readable page code, and
+    /// they name the same document, version and page. If not, nothing here says
+    /// that the paper is a print of this document, only how it compares.
+    pub identity_checked: bool,
+    /// On a page that was compared: the outer millimetres of the sheet that
+    /// were not, or not fully. A report must name them: "nothing found" never
+    /// speaks of them. 0 on a page that was not compared.
+    pub edge_mm: f32,
     pub regions: Vec<Region>,
     /// The page as a PNG with the regions drawn on it.
     pub marked: Option<Vec<u8>>,
@@ -153,14 +181,31 @@ struct Original {
 pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Report, Error> {
     let limits = &options.limits;
     let original = input::Pdf::open(reference, limits, "the original PDF")?;
+    // An XFA form shows other pages in some readers than the ones in the file.
+    let form = scan.starts_with(b"%PDF-") && scan.windows(4).any(|w| w == b"/XFA");
     let scan = input::Scan::open(scan, limits)?;
     let count = original.pages() as u32;
     let mut pages = Vec::new();
     // The last reference page that was drawn: clean runs ask for it again.
     let mut drawn: Option<(u32, Original)> = None;
     for index in 0..scan.pages() {
-        let picture = scan.page(index, limits)?;
-        let found = page::find(&picture.gray());
+        let picture = scan.page(index, limits)?.filter(|_| !form);
+        let Some(picture) = picture else {
+            pages.push(ScanPage {
+                page: None,
+                code: None,
+                status: Status::NotPictures,
+                dpi: None,
+                identity_checked: false,
+                edge_mm: 0.0,
+                regions: Vec::new(),
+                marked: None,
+            });
+            continue;
+        };
+        let mut codes = page::find_all(&picture.gray());
+        let bad = codes.len() > 1 || codes.iter().any(|(_, t)| Code::parse(t).is_none());
+        let found = codes.pop().filter(|_| !bad);
         let code = found.as_ref().and_then(|(_, text)| Code::parse(text));
         let given = options.page.map(|p| p.saturating_add(index as u32));
         let number = code.as_ref().map(|c| c.page).or(given);
@@ -169,9 +214,16 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
             code: code.clone(),
             status: Status::NoPage,
             dpi: None,
+            identity_checked: false,
+            edge_mm: 0.0,
             regions: Vec::new(),
             marked: None,
         };
+        if bad {
+            result.status = Status::BadCode;
+            pages.push(result);
+            continue;
+        }
         let Some(number) = number else {
             pages.push(result);
             continue;
@@ -183,7 +235,10 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
         }
         if drawn.as_ref().is_none_or(|d| d.0 != number) {
             let gray = original.draw(number as usize - 1, limits)?.gray();
-            let code = page::find(&gray);
+            // Only a code that can be read as one, and the only one.
+            let mut found = page::find_all(&gray);
+            found.retain(|(_, t)| Code::parse(t).is_some());
+            let code = found.pop().filter(|_| found.is_empty());
             drawn = Some((number, Original { gray, code }));
         }
         let original = &drawn.as_ref().expect("drawn above").1;
@@ -196,6 +251,7 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
             }
         }
         result.page = Some(number);
+        result.identity_checked = printed.is_some() && code.is_some();
         let corners = match (&found, &original.code) {
             (Some((s, _)), Some((r, _))) if code.is_some() => Some((*r, *s)),
             _ => None,
@@ -205,6 +261,7 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
             &picture,
             corners,
             original.code.as_ref(),
+            result.identity_checked,
             &mut result,
         );
         pages.push(result);

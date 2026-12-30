@@ -1,9 +1,10 @@
 //! Sorting what differs into regions, and drawing them.
 
 use crate::fit::{self, H};
-use crate::glyph::Glyphs;
+use crate::glyph::{Glyphs, SHARP};
 use crate::image::Rgb;
 use crate::ink::Ink;
+use crate::level;
 use crate::local::Field;
 use crate::{Kind, Region, MM};
 
@@ -20,16 +21,40 @@ const THRESHOLD: f64 = 0.035;
 /// Added ink higher or wider than this is more than a letter.
 const TALL: f64 = 9.0;
 const WIDE: f64 = 16.0;
+/// The least faint or light ink in a window that is reported, in mm²: more than
+/// for dark ink, as noise comes closer to it. Tuned on the tuning half.
+const FAINT_AREA: f64 = 0.12;
 /// A scan whose darkest ink is closer to the paper than this is faint.
 const FAINT: u32 = 95;
 /// Below this, there is no ink at all.
 const BLANK: u32 = 35;
-/// The steepest edge of a sharp block, as a part of its contrast.
-const SHARP: f64 = 0.22;
 /// Under this share of well matching tiles, the page is not judged.
-const MATCHED: f32 = 0.75;
+pub const MATCHED: f32 = 0.75;
+/// Print is Covered only if added pen ink lies this near the differing place:
+/// 1 mm, about what a stroke and its blur spread.
+const UNDER: usize = 12;
+/// A group of differing pixels no larger than a letter, 4 mm, goes as one with
+/// the part of it that is most: the blur of a stroke reaches a little past 1 mm.
+const LETTER: f64 = 4.0;
+/// A part of the sheet outside the picture counts when it is wider than 2 mm:
+/// half of that, on each side of a pixel.
+const UNSEEN: usize = 12;
+/// A pen group no wider or higher than this, a stamp or initials, has one
+/// Covered box; a longer stroke has one for each place where it crosses print.
+const ONE_BOX: f64 = 40.0;
+/// The side of those places: 8 mm.
+const PIECE: usize = 95;
 /// The side of the cells that are judged unclear: 12 mm.
 const CELL: usize = 142;
+/// Added ink whose colour is this far from grey is pen or stamp, not toner: a
+/// JPEG of black print stays well under it.
+const COLOUR: u8 = 55;
+/// A cell with less dark print than this, about a short word, is not judged.
+const PRINTED: u32 = 80;
+/// Print of a cell that may be outside the picture unnoticed: a speck.
+const SPECK: u32 = 20;
+/// Solid print this near the edge of the page is taken for a bar off it.
+const BAR: f64 = 12.0;
 
 /// A box in pixels of the original: left, top, right, bottom.
 type Area = [usize; 4];
@@ -53,13 +78,13 @@ fn mask(px: &[u8], w: usize, h: usize, below: u8, grow: bool) -> Vec<bool> {
 }
 
 /// Sums of a mask, for any box in four reads.
-struct Sums {
+pub(crate) struct Sums {
     w: usize,
     v: Vec<u32>,
 }
 
 impl Sums {
-    fn new(m: &[bool], w: usize, h: usize) -> Sums {
+    pub fn new(m: &[bool], w: usize, h: usize) -> Sums {
         let mut v = vec![0u32; (w + 1) * (h + 1)];
         for y in 0..h {
             let mut row = 0;
@@ -71,7 +96,7 @@ impl Sums {
         Sums { w: w + 1, v }
     }
 
-    fn of(&self, [x0, y0, x1, y1]: Area) -> u32 {
+    pub fn of(&self, [x0, y0, x1, y1]: Area) -> u32 {
         let at = |x: usize, y: usize| self.v[y * self.w + x];
         at(x1, y1) + at(x0, y0) - at(x1, y0) - at(x0, y1)
     }
@@ -190,7 +215,7 @@ fn unclear(ink: &Ink) -> (Vec<bool>, usize) {
                     steep[next.max(below) as usize] += 1;
                 }
             }
-            if printed < 80 {
+            if printed < PRINTED {
                 continue;
             }
             // The value that a fifth of the print, or 1 pixel in 200, is beyond.
@@ -211,10 +236,34 @@ fn unclear(ink: &Ink) -> (Vec<bool>, usize) {
             // A cell filled with one colour has no edges to be sharp.
             let blurred =
                 contrast >= FAINT && printed * 2 < total && (edge as f64) < SHARP * contrast as f64;
-            out[cy * gw + cx] = lost > 20 || faint || blurred;
+            out[cy * gw + cx] = lost > SPECK || faint || blurred;
         }
     }
     (out, gw)
+}
+
+/// The parts of the sheet that the picture does not show, beyond the edge that
+/// is not compared anyway, printed or not.
+fn unseen(ink: &Ink) -> Vec<Area> {
+    let (w, h) = (ink.reference.w, ink.reference.h);
+    let gone: Vec<bool> = (0..w * h)
+        .map(|i| ink.outside[i] && !ink.masked[i])
+        .collect();
+    let sums = Sums::new(&gone, w, h);
+    let wide = |i: usize| {
+        let (x, y) = (i % w, i / w);
+        gone[i]
+            && x >= UNSEEN
+            && y >= UNSEEN
+            && x + UNSEEN < w
+            && y + UNSEEN < h
+            && sums.of([x - UNSEEN, y - UNSEEN, x + UNSEEN + 1, y + UNSEEN + 1]) as usize
+                == (2 * UNSEEN + 1) * (2 * UNSEEN + 1)
+    };
+    groups(wide, w, h, CELL / 4)
+        .into_iter()
+        .map(|cells| bounds(&cells, CELL / 4, w, h))
+        .collect()
 }
 
 /// Thick solid print within 12 mm of the edge of the page, such as a bar that
@@ -224,7 +273,7 @@ fn bleeding(reference: &[bool], w: usize, h: usize) -> Vec<bool> {
     const HALF: usize = 9;
     const REACH: usize = HALF + 4;
     let sums = Sums::new(reference, w, h);
-    let edge = (12.0 * MM) as usize;
+    let edge = (BAR * MM) as usize;
     let around = |x: usize, y: usize, r: usize| {
         [
             x.saturating_sub(r),
@@ -245,11 +294,6 @@ fn bleeding(reference: &[bool], w: usize, h: usize) -> Vec<bool> {
     (0..w * h)
         .map(|i| core.of(around(i % w, i / w, REACH)) > 0)
         .collect()
-}
-
-/// Whether two boxes touch or overlap, with `pad` pixels to spare.
-fn meet(a: Area, b: Area, pad: usize) -> bool {
-    a[0] <= b[2] + pad && b[0] <= a[2] + pad && a[1] <= b[3] + pad && b[1] <= a[3] + pad
 }
 
 /// Boxes that touch or overlap, joined into one, until none do.
@@ -304,18 +348,27 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
     let sure = |i: usize| {
         !ink.masked[i] && !ink.outside[i] && !bar[i] && !doubt[i / w / CELL * gw + i % w / CELL]
     };
-    let added: Vec<bool> = (0..w * h)
+    let dark: Vec<bool> = (0..w * h)
         .map(|i| sure(i) && scan[i] && !reference_near[i])
         .collect();
+    // Even places are far enough from any edge that a bar is judged too.
+    let faint = level::odd(ink, |i| {
+        !ink.masked[i] && !ink.outside[i] && !doubt[i / w / CELL * gw + i % w / CELL]
+    });
+    let added: Vec<bool> = dark.iter().zip(&faint).map(|(&a, &b)| a || b).collect();
     let (mut different, mut marks, mut covered) = (Vec::new(), Vec::new(), Vec::new());
-    // Stamps and pen: added ink that is large or coloured.
-    let mut pens = Vec::new();
+    // Stamps and pen: added ink that is large or coloured. The ink itself is
+    // kept, not its box: a long stroke has a box over much of the page.
+    let mut pens = vec![false; w * h];
+    // Boxes of Covered that are not joined, as that would give one box again.
+    let mut apart = Vec::new();
 
     // Cells of 0.5 mm join the strokes of a pen or a stamp.
-    let sums = Sums::new(&added, w, h);
+    let sums = Sums::new(&dark, w, h);
+    let pale = Sums::new(&faint, w, h);
     let print = Sums::new(&reference, w, h);
     for cells in groups(|i| added[i], w, h, 6) {
-        if score(&sums, &cells, 6, w, h) < THRESHOLD {
+        if score(&sums, &cells, 6, w, h) < THRESHOLD && score(&pale, &cells, 6, w, h) < FAINT_AREA {
             continue;
         }
         let area = bounds(&cells, 6, w, h);
@@ -327,40 +380,104 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
                         continue;
                     }
                     n += 1;
-                    coloured += (ink.chroma.px[y * w + x] > 55) as u32;
-                    touches |= print.of([
-                        x.saturating_sub(4),
-                        y.saturating_sub(4),
-                        (x + 5).min(w),
-                        (y + 5).min(h),
-                    ]) > 0;
+                    coloured += (ink.chroma.px[y * w + x] > COLOUR) as u32;
+                    // Light ink on an even place is clear of any edge, so
+                    // the comparison of the print does not see it.
+                    touches |= !faint[y * w + x]
+                        && print.of([
+                            x.saturating_sub(4),
+                            y.saturating_sub(4),
+                            (x + 5).min(w),
+                            (y + 5).min(h),
+                        ]) > 0;
                 }
             }
         }
         let large =
             (area[3] - area[1]) as f64 > TALL * MM || (area[2] - area[0]) as f64 > WIDE * MM;
+        // Coloured when most of it is.
         let pen = large || coloured * 2 > n;
+        // The pixels of the group, and those of them that lie on print.
+        let mut on_print = Vec::new();
         if pen {
-            pens.push(area);
+            for &(cx, cy) in &cells {
+                let mut touching = false;
+                for y in cy * 6..((cy + 1) * 6).min(h) {
+                    for x in cx * 6..((cx + 1) * 6).min(w) {
+                        if added[y * w + x] {
+                            pens[y * w + x] = true;
+                            touching |= print.of([
+                                x.saturating_sub(4),
+                                y.saturating_sub(4),
+                                (x + 5).min(w),
+                                (y + 5).min(h),
+                            ]) > 0;
+                        }
+                    }
+                }
+                if touching {
+                    on_print.push((cx, cy));
+                }
+            }
         }
         // Small ink on print is for the comparison of the print to judge.
         if !touches {
             marks.push(area);
         } else if pen {
             marks.push(area);
-            covered.push(area);
+            if (area[2] - area[0]).max(area[3] - area[1]) as f64 <= ONE_BOX * MM {
+                covered.push(area);
+            } else {
+                on_print.sort_by_key(|&(x, y)| (y * 6 / PIECE, x * 6 / PIECE));
+                apart.extend(
+                    on_print
+                        .chunk_by(|a, b| {
+                            (a.0 * 6 / PIECE, a.1 * 6 / PIECE) == (b.0 * 6 / PIECE, b.1 * 6 / PIECE)
+                        })
+                        .map(|piece| bounds(piece, 6, w, h)),
+                );
+            }
         }
     }
 
     let bad: Vec<bool> = (0..w * h).map(|i| sure(i) && glyphs.differs(i)).collect();
-    let pad = MM as usize;
+    // A difference is Covered only where pen ink lies on or near the pixels
+    // that differ; the rest of the same group stays Different.
+    let pens = Sums::new(&pens, w, h);
+    let under: Vec<bool> = (0..w * h)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            bad[i]
+                && pens.of([
+                    x.saturating_sub(UNDER),
+                    y.saturating_sub(UNDER),
+                    (x + UNDER + 1).min(w),
+                    (y + UNDER + 1).min(h),
+                ]) > 0
+        })
+        .collect();
+    let (near, all) = (Sums::new(&under, w, h), Sums::new(&bad, w, h));
+    let mut split = vec![false; w * h];
     for cells in groups(|i| bad[i], w, h, 6) {
         let area = bounds(&cells, 6, w, h);
-        if pens.iter().any(|&p| meet(p, area, pad)) {
+        let small = (area[2] - area[0]).max(area[3] - area[1]) as f64 <= LETTER * MM;
+        if small && near.of(area) * 2 >= all.of(area) {
             covered.push(area);
-        } else {
+        } else if small || near.of(area) == 0 {
             different.push(area);
+        } else {
+            for &(cx, cy) in &cells {
+                for y in cy * 6..((cy + 1) * 6).min(h) {
+                    split[y * w + cx * 6..y * w + ((cx + 1) * 6).min(w)].fill(true);
+                }
+            }
         }
+    }
+    for cells in groups(|i| split[i] && under[i], w, h, 6) {
+        covered.push(bounds(&cells, 6, w, h));
+    }
+    for cells in groups(|i| split[i] && bad[i] && !under[i], w, h, 6) {
+        different.push(bounds(&cells, 6, w, h));
     }
 
     let mut out = Vec::new();
@@ -371,9 +488,17 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
     ] {
         out.extend(join(areas, w, h).into_iter().map(|a| region(kind, a)));
     }
-    for cells in groups(|i| doubt[i / w / CELL * gw + i % w / CELL], w, h, CELL) {
-        out.push(region(Kind::Unclear, bounds(&cells, CELL, w, h)));
-    }
+    out.extend(apart.into_iter().map(|a| region(Kind::Covered, a)));
+    let mut unclear: Vec<Area> = groups(|i| doubt[i / w / CELL * gw + i % w / CELL], w, h, CELL)
+        .into_iter()
+        .map(|cells| bounds(&cells, CELL, w, h))
+        .collect();
+    unclear.extend(unseen(ink));
+    out.extend(
+        join(unclear, w, h)
+            .into_iter()
+            .map(|a| region(Kind::Unclear, a)),
+    );
     out
 }
 

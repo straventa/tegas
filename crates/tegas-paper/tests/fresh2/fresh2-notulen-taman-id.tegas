@@ -1,0 +1,50 @@
+---
+format: 1
+profile: minutes@1.0
+title: Notulen rapat panitia taman baca
+lang: id
+date: 2027-09-21
+start: 16:00
+end: 17:30
+place: Ruang baca lantai dua
+---
+
+## Peserta {#attendees}
+
+| Nama {text #name} | Bagian {text #organisation} | Hadir {bool #present} |
+|-------------------|-----------------------------|-----------------------|
+| Melati Angan      | Ketua                       | true                  |
+| Candra Umpama     | Bendahara                   | true                  |
+| Puspita Angan     | Sekretaris                  | true                  |
+| Wisnu Umpama      | Koleksi                     | false                 |
+| Lintang Angan     | Relawan                     | true                  |
+
+## Agenda
+
+1. Laporan jumlah pengunjung bulan Agustus.
+2. Rencana pembelian rak dan buku anak.
+3. Jadwal relawan untuk akhir pekan.
+
+## Pembahasan
+
+Pengunjung bulan Agustus tercatat 318 orang, naik dari 264 orang pada bulan Juli. Panitia sepakat membuka ruang baca satu jam lebih lama setiap Sabtu.
+
+| Bagian           | Anggaran {money sum} |
+|------------------|----------------------|
+| Rak kayu         | IDR 3650000          |
+| Buku anak        | IDR 5175000          |
+| Karpet dan lampu | IDR 1290000          |
+
+## Keputusan {#decisions}
+
+| Kode {id #id} | Keputusan {#decision}                                      |
+|---------------|------------------------------------------------------------|
+| K-1           | Ruang baca buka sampai pukul 18.00 setiap Sabtu            |
+| K-2           | Rak kayu dipesan sebelum [2027-10-08]{date}                |
+
+## Tindak lanjut {#actions}
+
+| Kode {id #id} | Tugas {#action}                    | Penanggung jawab {#owner} | Batas waktu {date #due} | Status {enum:action-status} |
+|---------------|------------------------------------|---------------------------|-------------------------|-----------------------------|
+| T-1           | Meminta penawaran rak              | Candra                    | 2027-09-28              | open                        |
+| T-2           | Menyusun jadwal relawan            | Puspita                   | 2027-10-01              | open                        |
