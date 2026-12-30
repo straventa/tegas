@@ -64,6 +64,8 @@ struct Scan {
     page: String,
     contents: String,
     xobjects: String,
+    /// More entries of the page tree's node.
+    tree: String,
     /// More entries of the page's resources.
     resources: String,
     content: Vec<u8>,
@@ -78,6 +80,7 @@ impl Default for Scan {
             page: String::new(),
             contents: "4 0 R".into(),
             xobjects: "/P 5 0 R".into(),
+            tree: String::new(),
             resources: String::new(),
             content: draw().into_bytes(),
             picture: jpeg_object(),
@@ -101,7 +104,7 @@ impl Scan {
     fn pdf(&self) -> Vec<u8> {
         let mut objects = vec![
             format!("<< /Type /Catalog /Pages 2 0 R {} >>", self.catalog).into_bytes(),
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            format!("<< /Type /Pages /Kids [3 0 R] /Count 1 {} >>", self.tree).into_bytes(),
             format!(
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {W} {H}] /Contents {} /Resources \
                  << /XObject << {} >> /Font << /F 6 0 R >> /ExtGState << /Fine << /ca 1 /BM \
@@ -993,4 +996,125 @@ fn a_number_of_very_many_digits_is_refused() {
 fn blank() -> Vec<u8> {
     let white = image::RgbImage::from_pixel(1240, 1754, image::Rgb([255; 3]));
     encoded(&white, image::ImageFormat::Jpeg)
+}
+
+/// An object stream of `header` and `bodies`, as object 7 of a scan. No
+/// reference goes to what is in it: it is read all the same.
+fn object_stream(n: usize, header: &str, bodies: &str) -> Vec<u8> {
+    Scan {
+        more: vec![gen::stream(
+            &format!("/Type /ObjStm /N {n} /First {}", header.len()),
+            format!("{header}{bodies}").as_bytes(),
+        )],
+        ..Scan::default()
+    }
+    .pdf()
+}
+
+/// B2: an object stream is read strictly, or the file is refused.
+#[test]
+fn an_object_stream_that_readers_could_take_in_two_ways_is_refused() {
+    let hidden = "[/Indexed [/DeviceN [/a] /DeviceRGB 1 0 R] 1 <00>]";
+    let cases = [
+        // (a) an offset that points before the object.
+        (1, "8 0 ", format!("  {hidden}")),
+        (1, "8 0 ", format!("% a comment\n{hidden}")),
+        (1, "8 0 ", "% a comment\n<< /A 1 >>".to_string()),
+        // (b) an entry that does not fit, with more after it.
+        (3, "8 0 9 4294967296 10 2 ", "1 2".to_string()),
+        (2, "8 0 ", "1".to_string()),
+        (1, "8 0 9 2 ", "1 2".to_string()),
+        (2, "8 0 8 2 ", "1 2".to_string()),
+        (2, "8 0 9 0 ", "1 2".to_string()),
+        (2, "8 2 9 4 ", "xx1 2".to_string()),
+        (1, "8 0 ", "1 2".to_string()),
+        // The offset would run into the first object.
+        (1, "8 0", "1".to_string()),
+        // (c) the number that the header gives is not the one the index does.
+        (1, "99 0 ", "/DeviceN".to_string()),
+        (1, "99 0 ", "<< /CS /Device#4e >>".to_string()),
+        (1, "99 0 ", hidden.to_string()),
+    ];
+    for (n, header, bodies) in cases {
+        let file = object_stream(n, header, &bodies);
+        assert!(
+            matches!(refused(&file), Error::Unreadable(_)),
+            "{header}{bodies}"
+        );
+    }
+}
+
+/// What writers put in object streams passes: one space or a new line between
+/// the offsets and between the objects, or nothing between two that cannot run
+/// together. These are made by hand, after lopdf, Word, pdfTeX and Ghostscript.
+#[test]
+fn ordinary_object_streams_are_read() {
+    let layouts = [
+        (2, "8 0 9 10 ", "<</A 1>> \n[/B (c d) 2 0 R]"),
+        (2, "8 0\n9 9\n", "<</A 1>>\n<</B [1.5 -2 true null]>>\n"),
+        (3, "8 0 9 8 10 13 ", "<</A 1>>[/Bc]/Name"),
+        (3, "8 0 9 3 10 9 ", "12 (text) <AB>"),
+        (1, "8 0\r\n", "  << /Type /Page0 >>\r\n"),
+    ];
+    for (n, header, bodies) in layouts {
+        let file = object_stream(n, header, bodies);
+        let result = compare(&file, &blank()).map(|_| ());
+        assert_eq!(result, Ok(()), "{header}{bodies}");
+    }
+    // As lopdf writes it.
+    let mut document = lopdf::Document::load_mem(&Scan::default().pdf()).expect("a PDF");
+    let mut packed = Vec::new();
+    document.save_modern(&mut packed).expect("in memory");
+    assert!(packed.windows(6).any(|w| w == b"ObjStm"));
+    assert_eq!(compare(&packed, &blank()).map(|_| ()), Ok(()));
+}
+
+/// F1: what hayro finds in the resources of a node above the page, in one of
+/// two fonts written in one object, and in a font that a graphics state sets.
+#[test]
+fn every_way_to_a_letter_or_a_pattern_is_walked() {
+    let mut content = b"BI /W 10 /H 10 /BPC 8 /CS /G /F /Fl ID ".to_vec();
+    content.extend(flate(&vec![0; 20 << 20]));
+    content.extend(b" EI");
+    let bomb = gen::stream(
+        "/Length1 9 /PatternType 1 /BBox [0 0 9 9] /XStep 9 /YStep 9",
+        &content,
+    );
+    let type3 = |procs: &str| format!("<< /Type /Font /Subtype /Type3 /CharProcs << {procs} >> >>");
+    let in_form = |resources: String| Scan {
+        xobjects: "/P 5 0 R /X 8 0 R".into(),
+        more: vec![
+            bomb.clone(),
+            gen::stream(
+                &format!("/Subtype /Form /BBox [0 0 9 9] /Resources << {resources} >>"),
+                b"",
+            ),
+        ],
+        ..Scan::default()
+    };
+    let inherited = Scan {
+        tree: "/Resources << /Pattern << /T 7 0 R >> >>".into(),
+        more: vec![bomb.clone()],
+        ..Scan::default()
+    };
+    let two_fonts = in_form(format!(
+        "/Font << /A {} /B {} >>",
+        type3(""),
+        type3("/a 7 0 R")
+    ));
+    let set_font = in_form(format!(
+        "/ExtGState << /E << /Font [{} 12] >> >>",
+        type3("/a 7 0 R")
+    ));
+    for (what, scan) in [
+        ("inherited", inherited),
+        ("two direct fonts", two_fonts),
+        ("a font of a graphics state", set_font),
+    ] {
+        assert_eq!(
+            compare(&scan.pdf(), &blank()).map(|_| ()),
+            Err(Error::Unreadable(UNREAD_FILTER)),
+            "{what}"
+        );
+    }
 }

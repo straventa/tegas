@@ -374,34 +374,75 @@ struct Check {
     name: &'static str,
 }
 
-/// Whether an array, however deep, says it is a `DeviceN` colour space: hayro
-/// makes room for every one of its colours. Called when every object is read,
-/// so that a name behind a reference is found.
-fn device_n(objects: &Objects<'_>, value: &Object<'_>) -> bool {
-    let named = |o: &Object<'_>| matches!(o, Object::Name(n) if &**n == b"DeviceN");
-    let inside = |v: MaybeRef<Object<'_>>| match v {
-        MaybeRef::NotRef(o) => device_n(objects, &o),
-        MaybeRef::Ref(_) => false,
-    };
+/// Whether an object is, or holds however deep, the name `DeviceN`: a colour
+/// space of that kind makes hayro make room for every one of its colours. An
+/// object that is the bare name is refused too, so that no reference needs to be
+/// followed, and it does not matter which number hayro gives it.
+fn device_n(value: &Object<'_>) -> bool {
+    let inside = |v: MaybeRef<Object<'_>>| matches!(v, MaybeRef::NotRef(o) if device_n(&o));
     match value {
-        Object::Array(a) => {
-            let first = match a.raw_iter().next() {
-                Some(MaybeRef::NotRef(o)) => named(&o),
-                Some(MaybeRef::Ref(r)) => objects
-                    .bodies
-                    .get(&(r.obj_number, r.gen_number))
-                    .into_iter()
-                    .flatten()
-                    .any(|b| {
-                        b.first() == Some(&b'/') && Object::from_bytes(b).is_some_and(|o| named(&o))
-                    }),
-                None => false,
-            };
-            first || a.raw_iter().any(inside)
-        }
+        Object::Name(n) => &**n == b"DeviceN",
+        Object::Array(a) => a.raw_iter().any(inside),
         Object::Dict(d) => d.entries().any(|(_, v)| inside(v)),
         _ => false,
     }
+}
+
+/// Where each object of an object stream starts and ends. The header is read
+/// strictly, not guessed at as hayro does: it holds exactly `n` pairs of a
+/// number and an offset, no number twice, and offsets that start at 0, rise and
+/// stay inside.
+fn places(out: &[u8], n: usize, first: usize) -> Option<Vec<(i32, usize, usize)>> {
+    let header = out.get(..first)?;
+    // Without this, the last offset runs into a number that is the first object.
+    let apart = n == 0
+        || header.last().is_some_and(|&b| space(b))
+        || matches!(out.get(first), Some(b'<' | b'[' | b'(' | b'/'));
+    let mut words = header.split(|&b| space(b)).filter(|w| !w.is_empty());
+    let mut next = || {
+        let word = words.next()?;
+        let (value, len) = number(word, 0)?;
+        (len == word.len()).then_some(value)
+    };
+    let (mut found, mut twice) = (Vec::<(i32, usize, usize)>::new(), HashSet::new());
+    for _ in 0..n {
+        let (object, offset) = (next()?, usize::try_from(next()?).ok()?);
+        let start = first.checked_add(offset)?;
+        let rises = match found.last_mut() {
+            None => offset == 0,
+            Some(before) => {
+                before.2 = start;
+                start > before.1
+            }
+        };
+        if !rises || start >= out.len() || !twice.insert(object) {
+            return None;
+        }
+        found.push((object, start, out.len()));
+    }
+    (apart && words.next().is_none()).then_some(found)
+}
+
+/// The one object between `start` and `end`, with nothing but white space around
+/// it, read as hayro reads it: from there on, however far it goes.
+fn one_object(out: &[u8], mut start: usize, end: usize) -> Option<&[u8]> {
+    while start < end && space(out[start]) {
+        start += 1;
+    }
+    let body = out.get(start..)?;
+    if body.first() == Some(&b'%') {
+        return None;
+    }
+    let mut reader = Reader::new(body);
+    // hayro would read a stream here, which is not checked.
+    if matches!(
+        reader.read_without_context::<Object<'_>>()?,
+        Object::Stream(_)
+    ) {
+        return None;
+    }
+    let rest = body.get(reader.offset()..end - start)?;
+    rest.iter().all(|&b| space(b)).then_some(body)
 }
 
 /// The dictionary of a body and, for a stream, everything from its first byte.
@@ -870,62 +911,42 @@ pub fn check(data: &[u8], limits: &Limits, label: &'static str) -> Result<(), Er
             continue;
         };
         if let Some(out) = check.stream(&objects, &dict, stream)? {
-            let n = objects.number(&dict, ["N", "N"], 0);
-            let first = objects.number(&dict, ["First", "First"], 0);
-            let (Ok(n), Ok(first)) = (n, first) else {
+            let whole = |key| match dict.get_raw::<Object<'_>>(key) {
+                Some(MaybeRef::NotRef(Object::Number(n))) => usize::try_from(n.as_i64()).ok(),
+                _ => None,
+            };
+            let (Some(n), Some(first)) = (whole("N"), whole("First")) else {
                 return Err(check.unreadable());
             };
-            packed.push((out, n, first as usize));
+            packed.push((out, n, first));
         }
     }
     // The objects inside object streams.
     for (out, n, first) in &packed {
-        let mut at = 0;
-        let mut budget = out.len();
-        for _ in 0..(*n).min(out.len() as u64) {
-            let mut next = || {
-                at = skip(out, at, &mut budget)?;
-                let (v, after) = out.get(at).and_then(|_| number(out, at))?;
-                at = after;
-                Some(v)
-            };
-            let (Some(object), Some(offset)) = (next(), next()) else {
-                break;
-            };
-            let start = first.saturating_add(offset as usize);
-            if let Some(body) = out.get(start..) {
-                let mut work = check.work.get();
-                walk(out, start, None, &mut work).map_err(|w| w.error(label))?;
-                check.work.set(work);
-                // hayro would read a stream here, which is not checked.
-                if split(body).is_some_and(|(_, stream)| stream.is_some()) {
-                    return Err(check.unreadable());
-                }
-                let bodies = objects.bodies.entry((object, 0)).or_default();
-                bodies.push(body);
-                if bodies.len() > DEFINITIONS {
-                    return Err(check.unreadable());
-                }
+        for (object, start, end) in places(out, *n, *first).ok_or(check.unreadable())? {
+            let mut work = check.work.get();
+            walk(out, start, None, &mut work).map_err(|w| w.error(label))?;
+            check.work.set(work);
+            let body = one_object(out, start, end).ok_or(check.unreadable())?;
+            let bodies = objects.bodies.entry((object, 0)).or_default();
+            bodies.push(body);
+            if bodies.len() > DEFINITIONS {
+                return Err(check.unreadable());
             }
         }
     }
     let (mut seen, mut open, mut roots) = (HashMap::new(), HashSet::new(), HashSet::new());
     let bodies = objects.bodies.values().flatten();
     for body in bodies {
-        if body.first() == Some(&b'[')
-            && Object::from_bytes(body).is_some_and(|a| device_n(&objects, &a))
+        // Only what can hold a name is parsed.
+        if matches!(body.first(), Some(b'[' | b'/' | b'<'))
+            && Object::from_bytes(body).is_some_and(|o| device_n(&o))
         {
             return Err(check.unreadable());
         }
         let Some(dict) = Dict::from_bytes(body) else {
             continue;
         };
-        if dict.entries().any(|(_, v)| match v {
-            MaybeRef::NotRef(o) => device_n(&objects, &o),
-            MaybeRef::Ref(_) => false,
-        }) {
-            return Err(check.unreadable());
-        }
         check.keys(&dict)?;
         if name(&dict, "Type", "Type") == b"Pages" {
             check.count(&objects, &dict, &mut seen, &mut open, 0)?;

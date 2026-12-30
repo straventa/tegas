@@ -534,8 +534,11 @@ fn filters<'a>(dict: &Dict<'a>) -> Option<Vec<Name<'a>>> {
     (names.len() == array.raw_iter().count()).then_some(names)
 }
 
+/// Looks up a colour space by its name in the resources.
+type Spaces<'s, 'a> = dyn Fn(&Name<'a>) -> Option<Object<'a>> + 's;
+
 /// The colours of one pixel in a colour space; `None` when it is not known.
-fn colours(space: &Object<'_>, resources: Option<&Dict<'_>>, depth: usize) -> Option<u64> {
+fn colours<'a>(space: &Object<'a>, named_space: &Spaces<'_, 'a>, depth: usize) -> Option<u64> {
     let named = |name: &[u8]| match name {
         b"DeviceGray" | b"G" | b"CalGray" => Some(1),
         b"DeviceRGB" | b"RGB" => Some(3),
@@ -544,9 +547,8 @@ fn colours(space: &Object<'_>, resources: Option<&Dict<'_>>, depth: usize) -> Op
     };
     match space {
         Object::Name(name) => named(name).or_else(|| {
-            let set = resources?.get::<Dict<'_>>("ColorSpace")?;
-            let other = set.get::<Object<'_>>(&**name)?;
-            colours(&other, resources, depth.checked_sub(1)?)
+            let other = named_space(name)?;
+            colours(&other, named_space, depth.checked_sub(1)?)
         }),
         Object::Array(array) => {
             let mut items = array.flex_iter();
@@ -583,9 +585,9 @@ fn whole_jpeg(data: &[u8]) -> bool {
 
 /// The sides of a picture whose data holds all of them. A reader draws the rows
 /// that are missing as blank paper, without a word.
-fn complete(
-    picture: &Stream<'_>,
-    resources: Option<&Dict<'_>>,
+fn complete<'a>(
+    picture: &Stream<'a>,
+    spaces: &Spaces<'_, 'a>,
     limits: &Limits,
 ) -> Option<(u32, u32)> {
     let dict = picture.dict();
@@ -604,7 +606,7 @@ fn complete(
     let (parts, bits) = if mask {
         (1, 1)
     } else {
-        let parts = colours(&space?, resources, 2)?;
+        let parts = colours(&space?, spaces, 2)?;
         let bits = get("BitsPerComponent", "BPC")?;
         (parts, u64::from(bits))
     };
@@ -645,7 +647,7 @@ fn complete(
 
 /// Whether the picture of a page of a scan can be shown only as it is, and the
 /// sides it has.
-fn sides(picture: &Stream<'_>, resources: &Dict<'_>, limits: &Limits) -> Option<(u32, u32)> {
+fn sides<'a>(picture: &Stream<'a>, resources: &Dict<'a>, limits: &Limits) -> Option<(u32, u32)> {
     let dict = picture.dict();
     let other = ["SMask", "Mask", "SMaskInData", "OC", "Alternates", "OPI"];
     if other.iter().any(|k| dict.contains_key(k)) || &*dict.get::<Name<'_>>("Subtype")? != b"Image"
@@ -665,7 +667,12 @@ fn sides(picture: &Stream<'_>, resources: &Dict<'_>, limits: &Limits) -> Option<
             .iter::<Dict<'_>>()
             .next()
     });
-    let (w, h) = complete(picture, Some(resources), limits)?;
+    let spaces = |name: &Name<'a>| {
+        resources
+            .get::<Dict<'a>>("ColorSpace")?
+            .get::<Object<'a>>(&**name)
+    };
+    let (w, h) = complete(picture, &spaces, limits)?;
     let fits = match filter.as_slice() {
         b"FlateDecode" | b"DCTDecode" => true,
         b"CCITTFaxDecode" => {
@@ -785,6 +792,30 @@ pub fn only(page: &Page<'_>, limits: &Limits) -> Option<Placed> {
     })
 }
 
+/// A dictionary in a dictionary; empty when it is not there.
+fn set<'a>(dict: &Dict<'a>, key: &str) -> Dict<'a> {
+    dict.get::<Dict<'a>>(key).unwrap_or_default()
+}
+
+/// The named things of one level of resources.
+struct Sets<'a> {
+    x_objects: Dict<'a>,
+    patterns: Dict<'a>,
+    ext_g_states: Dict<'a>,
+    fonts: Dict<'a>,
+}
+
+impl<'a> Sets<'a> {
+    fn of(resources: &Dict<'a>) -> Sets<'a> {
+        Sets {
+            x_objects: set(resources, "XObject"),
+            patterns: set(resources, "Pattern"),
+            ext_g_states: set(resources, "ExtGState"),
+            fonts: set(resources, "Font"),
+        }
+    }
+}
+
 struct Budget<'a> {
     limits: &'a Limits,
     bytes: usize,
@@ -818,7 +849,7 @@ impl Budget<'_> {
                     let data = object.decoded().map_err(|_| Why::Broken)?;
                     let own = dict.get::<Dict<'_>>("Resources").unwrap_or_default();
                     let resources = Resources::from_parent(own.clone(), resources.clone());
-                    self.held(&own, &resources, depth + 1)?;
+                    self.held(Sets::of(&own), &resources, depth + 1)?;
                     self.draw(&data, &resources, depth + 1)?;
                 }
                 Some(b"Image") => {
@@ -839,15 +870,16 @@ impl Budget<'_> {
     }
 
     /// A picture, with its masks, that holds all its rows.
-    fn picture(&mut self, picture: &Stream<'_>, resources: &Dict<'_>) -> Result<(), Why> {
+    fn picture<'a>(&mut self, picture: &Stream<'a>, all: &Resources<'a>) -> Result<(), Why> {
         let dict = picture.dict();
         if !self.new_one(dict) {
             return Ok(());
         }
-        complete(picture, Some(resources), self.limits).ok_or(Why::Broken)?;
+        let spaces = |name: &Name<'a>| all.get_color_space(name);
+        complete(picture, &spaces, self.limits).ok_or(Why::Broken)?;
         for key in ["SMask", "Mask"] {
             if let Some(mask) = dict.get::<Stream<'_>>(key) {
-                self.picture(&mask, resources)?;
+                self.picture(&mask, all)?;
             }
         }
         Ok(())
@@ -871,55 +903,82 @@ impl Budget<'_> {
         let data = stream.decoded().map_err(|_| Why::Broken)?;
         let own = dict.get::<Dict<'_>>("Resources").unwrap_or_default();
         let resources = Resources::from_parent(own.clone(), fallback.clone());
-        self.held(&own, &resources, depth + 1)?;
+        self.held(Sets::of(&own), &resources, depth + 1)?;
         self.draw(&data, &resources, depth + 1)
     }
 
-    /// Everything that the resources `own` name, whether it is used or not.
-    fn held(&mut self, own: &Dict<'_>, all: &Resources<'_>, depth: usize) -> Result<(), Why> {
+    /// Everything that a set of resources names, whether it is used or not.
+    fn held<'a>(&mut self, own: Sets<'a>, all: &Resources<'a>, depth: usize) -> Result<(), Why> {
         if depth > DEPTH {
             return Err(Why::Large);
         }
-        for object in named(own, "XObject") {
+        for object in self.named(&own.x_objects)? {
             let Some(stream) = object.clone().into_stream() else {
                 continue;
             };
             match stream.dict().get::<Name<'_>>("Subtype").as_deref() {
-                Some(b"Image") => self.picture(&stream, own)?,
+                Some(b"Image") => self.picture(&stream, all)?,
                 _ => self.inner(&stream, all, depth)?,
             }
         }
-        for object in named(own, "Pattern") {
+        for object in self.named(&own.patterns)? {
             if let Some(stream) = object.into_stream() {
                 self.inner(&stream, all, depth)?;
             }
         }
-        for object in named(own, "ExtGState") {
-            let mask = object
-                .into_dict()
-                .and_then(|set| set.get::<Dict<'_>>("SMask"))
+        for object in self.named(&own.ext_g_states)? {
+            let Some(set) = object.into_dict() else {
+                continue;
+            };
+            let mask = set
+                .get::<Dict<'_>>("SMask")
                 .and_then(|mask| mask.get::<Stream<'_>>("G"));
             if let Some(stream) = mask {
                 self.inner(&stream, all, depth)?;
             }
-        }
-        for object in named(own, "Font") {
-            let Some(font) = object.into_dict() else {
-                continue;
-            };
-            if !font.contains_key("CharProcs") || !self.new_one(&font) {
-                continue;
+            // A font can be set here as well as by name.
+            let font = set
+                .get::<Array<'_>>("Font")
+                .and_then(|a| a.iter::<Object<'_>>().next())
+                .and_then(Object::into_dict);
+            if let Some(font) = font {
+                self.font(&font, all, depth)?;
             }
-            let inside = font.get::<Dict<'_>>("Resources").unwrap_or_default();
-            let resources = Resources::from_parent(inside.clone(), all.clone());
-            self.held(&inside, &resources, depth + 1)?;
-            for object in named(&font, "CharProcs") {
-                if let Some(stream) = object.into_stream() {
-                    self.inner(&stream, &resources, depth + 1)?;
-                }
+        }
+        for object in self.named(&own.fonts)? {
+            if let Some(font) = object.into_dict() {
+                self.font(&font, all, depth)?;
             }
         }
         Ok(())
+    }
+
+    /// The letters of a Type 3 font. Fonts written inside one object share its
+    /// number, so a font is not skipped for having been seen: its letters are.
+    fn font(&mut self, font: &Dict<'_>, all: &Resources<'_>, depth: usize) -> Result<(), Why> {
+        if !font.contains_key("CharProcs") {
+            return Ok(());
+        }
+        let inside = font.get::<Dict<'_>>("Resources").unwrap_or_default();
+        let resources = Resources::from_parent(inside.clone(), all.clone());
+        self.held(Sets::of(&inside), &resources, depth + 1)?;
+        for object in self.named(&set(font, "CharProcs"))? {
+            if let Some(stream) = object.into_stream() {
+                self.inner(&stream, &resources, depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The objects of a dictionary, each counted: fonts that name each other
+    /// would else be walked without end.
+    fn named<'a>(&mut self, set: &Dict<'a>) -> Result<Vec<Object<'a>>, Why> {
+        let found: Vec<_> = set
+            .keys()
+            .filter_map(|k| set.get::<Object<'a>>(&*k))
+            .collect();
+        self.operators = self.operators.checked_sub(found.len()).ok_or(Why::Large)?;
+        Ok(found)
     }
 
     /// The looks of the notes of a page, which hayro draws.
@@ -935,7 +994,7 @@ impl Budget<'_> {
                 if let Some(stream) = looks.get::<Stream<'_>>(key) {
                     self.inner(&stream, page.resources(), 0)?;
                 } else {
-                    for object in named(&looks, key) {
+                    for object in self.named(&set(&looks, key))? {
                         if let Some(stream) = object.into_stream() {
                             self.inner(&stream, page.resources(), 0)?;
                         }
@@ -945,16 +1004,6 @@ impl Budget<'_> {
         }
         Ok(())
     }
-}
-
-/// The objects of a dictionary in a dictionary.
-fn named<'a>(dict: &Dict<'a>, key: &str) -> Vec<Object<'a>> {
-    let Some(set) = dict.get::<Dict<'a>>(key) else {
-        return Vec::new();
-    };
-    set.keys()
-        .filter_map(|k| set.get::<Object<'a>>(&*k))
-        .collect()
 }
 
 /// Whether drawing every page of an original once stays within the bounds: its
@@ -971,9 +1020,18 @@ pub fn bounded(pdf: &Pdf, limits: &Limits) -> Result<(), Why> {
     };
     pdf.pages().iter().try_for_each(|page| {
         let data = contents(page, budget.bytes).ok_or(Why::Broken)?;
-        // What the page names itself, or else what a node above it does.
-        if let Some(own) = resources(page) {
-            budget.held(&own, page.resources(), 0)?;
+        // What the page names, and what every node above it does: hayro
+        // looks in each for a name that the one below does not have.
+        let mut level = Some(page.resources());
+        while let Some(here) = level {
+            let own = Sets {
+                x_objects: here.x_objects.clone(),
+                patterns: here.patterns.clone(),
+                ext_g_states: here.ext_g_states.clone(),
+                fonts: here.fonts.clone(),
+            };
+            budget.held(own, page.resources(), 0)?;
+            level = here.parent();
         }
         budget.notes(page)?;
         budget.draw(&data, page.resources(), 0)

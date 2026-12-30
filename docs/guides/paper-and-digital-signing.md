@@ -87,7 +87,7 @@ The code helps to find sheets that were mixed up or lost by mistake. It does not
    tegas compare scan.pdf --with signed.tegasx -o checked
    ```
 
-3. Read the report. A page without a readable QR code needs its number: `--page 3`.
+3. Read the report. A page without a readable QR code needs its number: `--page 3`. The resolution (dpi) that it shows can read up to about 11 % high when a scan is uneven, finer one way than the other.
 4. Open the marked pictures in `checked/` and look at every box beside the paper itself.
 5. Find out who the sealed file is from with `tegas verify`. A PDF alone says nothing about where it came from.
 
