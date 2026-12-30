@@ -3,6 +3,8 @@
 
 use std::io::Cursor;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::vello_cpu::color::palette::css::WHITE;
@@ -56,18 +58,36 @@ impl Pdf {
         Ok(Pdf { pdf, name })
     }
 
+    /// The original, whose pages are drawn: also held to what drawing them
+    /// decodes.
+    pub fn original(data: &[u8], limits: &Limits) -> Result<Pdf, Error> {
+        let pdf = Pdf::open(data, limits, "the original PDF")?;
+        let fits = catch_unwind(AssertUnwindSafe(|| pictures::bounded(&pdf.pdf, limits)));
+        match fits {
+            Ok(true) => Ok(pdf),
+            Ok(false) => Err(Error::TooLarge(pdf.name)),
+            Err(_) => Err(Error::Unreadable(pdf.name)),
+        }
+    }
+
     pub fn pages(&self) -> usize {
         self.pdf.pages().len()
     }
 
-    /// One page on white, at 300 dpi.
+    /// One page on white, at 300 dpi. A page of which not everything can be
+    /// drawn is an error.
     pub fn draw(&self, index: usize, limits: &Limits) -> Result<Rgb, Error> {
-        self.render(index, limits, |_| 300.0 / 72.0)
+        let (page, whole) = self.render(index, limits, |_| 300.0 / 72.0)?;
+        whole.then_some(page).ok_or(Error::Unreadable(self.name))
     }
 
-    /// The pixels in a point of the pictures of a page, and its longer side in
+    /// The one picture of a page of a scan, and the longer side of the page in
     /// points.
-    fn pictures(&self, index: usize, limits: &Limits) -> Result<Option<(f64, f64)>, Error> {
+    fn picture(
+        &self,
+        index: usize,
+        limits: &Limits,
+    ) -> Result<Option<(pictures::Placed, f64)>, Error> {
         catch_unwind(AssertUnwindSafe(|| {
             let page = self
                 .pdf
@@ -75,12 +95,25 @@ impl Pdf {
                 .get(index)
                 .ok_or(Error::Unreadable(self.name))?;
             let (w, h) = page.render_dimensions();
-            let layers = self.pdf.xref().has_optional_content_groups();
             Ok(pictures::only(page, limits)
-                .filter(|_| !layers)
-                .map(|points| (points, f64::from(w.max(h)))))
+                .filter(|_| pictures::plain_catalog(&self.pdf))
+                .map(|placed| (placed, f64::from(w.max(h)))))
         }))
         .unwrap_or(Err(Error::Unreadable(self.name)))
+    }
+
+    /// Where the picture lies in the drawing of the page at `scale`: left, top,
+    /// right and bottom, in pixels.
+    fn cover(&self, index: usize, placed: &pictures::Placed, scale: f64) -> Option<[f64; 4]> {
+        let page = self.pdf.pages().get(index)?;
+        let t = page.initial_transform(true).as_coeffs();
+        let [a, b] = placed.corners.map(|(x, y)| {
+            (
+                scale * (t[0] * x + t[2] * y + t[4]),
+                scale * (t[1] * x + t[3] * y + t[5]),
+            )
+        });
+        Some([a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)])
     }
 
     fn render(
@@ -88,7 +121,11 @@ impl Pdf {
         index: usize,
         limits: &Limits,
         scale: impl Fn(f64) -> f64,
-    ) -> Result<Rgb, Error> {
+    ) -> Result<(Rgb, bool), Error> {
+        // hayro leaves out a picture or a font that it cannot read, and only
+        // says so here.
+        let failed = Arc::new(AtomicBool::new(false));
+        let sink = failed.clone();
         let drawn = catch_unwind(AssertUnwindSafe(|| {
             let page = self
                 .pdf
@@ -112,7 +149,10 @@ impl Pdf {
             let map = hayro::render(
                 page,
                 &RenderCache::new(),
-                &InterpreterSettings::default(),
+                &InterpreterSettings {
+                    warning_sink: Arc::new(move |_| sink.store(true, Ordering::Relaxed)),
+                    ..Default::default()
+                },
                 &settings,
             );
             Ok(Rgb {
@@ -127,9 +167,11 @@ impl Pdf {
                     .collect(),
                 shrunk: 1,
                 fine: 1.0,
+                cover: None,
             })
         }));
-        drawn.unwrap_or(Err(Error::Unreadable(self.name)))
+        let drawn = drawn.unwrap_or(Err(Error::Unreadable(self.name)))?;
+        Ok((drawn, !failed.load(Ordering::Relaxed)))
     }
 }
 
@@ -169,25 +211,29 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// One page of the scan, or `None` for a PDF page that holds more than
-    /// pictures.
+    /// One page of the scan, or `None` for a PDF page that holds more than one
+    /// picture, or whose picture cannot be decoded.
     pub fn page(&self, index: usize, limits: &Limits) -> Result<Option<Rgb>, Error> {
-        let picture =
-            match self {
-                Scan::Pdf(pdf) => {
-                    let Some((points, long)) = pdf.pictures(index, limits)? else {
-                        return Ok(None);
-                    };
-                    let mut drawn = pdf.render(index, limits, |long| SCAN_SIDE / long)?;
-                    // Pixels of the picture for each pixel of the drawing.
-                    drawn.fine = (points * long / SCAN_SIDE).min(1.0);
-                    drawn
+        let picture = match self {
+            Scan::Pdf(pdf) => {
+                let Some((placed, long)) = pdf.picture(index, limits)? else {
+                    return Ok(None);
+                };
+                let scale = SCAN_SIDE / long;
+                let (mut drawn, whole) = pdf.render(index, limits, |_| scale)?;
+                if !whole {
+                    return Ok(None);
                 }
-                Scan::Png(data) => catch_unwind(|| png(data, limits))
-                    .unwrap_or(Err(Error::Unreadable("the scan")))?,
-                Scan::Jpeg(data) => catch_unwind(|| jpeg(data, limits))
-                    .unwrap_or(Err(Error::Unreadable("the scan")))?,
-            };
+                // Pixels of the picture for each pixel of the drawing.
+                drawn.fine = (placed.fine / scale).min(1.0);
+                drawn.cover = pdf.cover(index, &placed, scale);
+                drawn
+            }
+            Scan::Png(data) => catch_unwind(|| png(data, limits))
+                .unwrap_or(Err(Error::Unreadable("the scan")))?,
+            Scan::Jpeg(data) => catch_unwind(|| jpeg(data, limits))
+                .unwrap_or(Err(Error::Unreadable("the scan")))?,
+        };
         if picture.w < 200 || picture.h < 200 {
             return Err(Error::Unreadable("a scan of under 200 pixels"));
         }
@@ -225,6 +271,7 @@ fn png(data: &[u8], limits: &Limits) -> Result<Rgb, Error> {
         px,
         shrunk: 1,
         fine: 1.0,
+        cover: None,
     })
 }
 
@@ -253,6 +300,7 @@ fn jpeg(data: &[u8], limits: &Limits) -> Result<Rgb, Error> {
         px,
         shrunk: 1,
         fine: 1.0,
+        cover: None,
     })
 }
 
@@ -282,5 +330,6 @@ fn shrink(p: Rgb) -> Rgb {
         px,
         shrunk: k,
         fine: p.fine,
+        cover: p.cover.map(|c| c.map(|v| v / k as f64)),
     }
 }

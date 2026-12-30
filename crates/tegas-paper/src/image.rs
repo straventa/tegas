@@ -108,6 +108,9 @@ pub struct Rgb {
     /// The part of a pixel of the file in one of these: under 1 when a PDF
     /// picture was drawn larger than it is.
     pub fine: f64,
+    /// Where the picture lies, as left, top, right and bottom, when it is not
+    /// all of this: a picture on a page of a PDF.
+    pub cover: Option<[f64; 4]>,
 }
 
 impl Rgb {

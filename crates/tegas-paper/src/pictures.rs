@@ -1,22 +1,34 @@
-//! A scan inside a PDF must be pictures and nothing else: a reader could show
-//! text, a drawing, a note or a layer that the comparison does not draw, or
-//! draws differently.
+//! What a PDF draws, read before hayro draws it.
+//!
+//! A page of a scan PDF must be one picture and, at most, invisible text: a
+//! reader could show anything else differently from what is compared. So the
+//! content is read here with a small strict reader of its own, and what it does
+//! not know is refused. Another PDF reader may still show a crafted file
+//! differently, which is why a report speaks of its own pictures only.
+//!
+//! The original is only held to bounds on what its forms make hayro decode.
 
 use hayro::hayro_syntax::content::ops::TypedInstruction as Op;
 use hayro::hayro_syntax::content::TypedIter;
-use hayro::hayro_syntax::object::{Array, Dict, Name, Object, Stream};
+use hayro::hayro_syntax::object::{Array, Dict, FromBytes, Name, Number, Object, Stream};
 use hayro::hayro_syntax::page::{Page, Resources};
+use hayro::hayro_syntax::Pdf;
 
-use crate::Limits;
+use crate::{guard, Limits};
 
-/// Forms inside forms, operators and pictures drawn on one page, at most.
-/// Scanners and text recognition stay far below.
-const DEPTH: usize = 4;
+/// Operators on one page of a scan, at most. Text recognition stays far below.
 const OPERATORS: usize = 200_000;
-const PICTURES: usize = 500;
+/// The decoded content of one page of a scan, at most.
+const CONTENT: usize = 8 << 20;
+/// Streams in the `Contents` of a page, and nested `q`, at most.
+const PARTS: usize = 1000;
+const SAVED: usize = 64;
+/// Forms inside forms, and operators of all pages of an original, at most.
+const DEPTH: usize = 12;
+const ALL_OPERATORS: usize = 5_000_000;
 /// Render mode 3: text that is not drawn, as text recognition lays it under a
 /// scan.
-const INVISIBLE: i64 = 3;
+const INVISIBLE: f64 = 3.0;
 
 type M = [f64; 6];
 
@@ -31,143 +43,467 @@ fn times(a: M, b: M) -> M {
     ]
 }
 
-struct Walk {
-    operators: usize,
-    pictures: usize,
-    pixels: u64,
-    /// The pixels in a point of the picture that covers most, and its area.
-    main: (f64, f64),
+/// The one picture of a page of a scan.
+pub struct Placed {
+    /// Its pixels in a point of the page.
+    pub fine: f64,
+    /// Two opposite corners, in the units of the page.
+    pub corners: [(f64, f64); 2],
 }
 
-impl Walk {
-    fn picture(&mut self, dict: &Dict<'_>, ctm: M) -> Option<()> {
-        if ["OC", "Alternates", "OPI"]
-            .iter()
-            .any(|k| dict.contains_key(k))
-        {
+/// Whether the catalog of a scan has nothing that lets a reader show other than
+/// the pages: a form, layers or a script.
+pub fn plain_catalog(pdf: &Pdf) -> bool {
+    let check = || {
+        let xref = pdf.xref();
+        let root = xref.get::<Dict<'_>>(xref.root_id())?;
+        let other = ["OCProperties", "NeedsRendering", "OpenAction", "AA"];
+        if other.iter().any(|k| root.contains_key(k)) {
             return None;
         }
-        let side = |long, short| dict.get::<u32>(long).or_else(|| dict.get::<u32>(short));
-        let (w, h) = (side("Width", "W")? as f64, side("Height", "H")? as f64);
-        self.pictures = self.pictures.checked_sub(1)?;
-        self.pixels = self.pixels.checked_sub((w * h) as u64)?;
-        let (across, up) = (ctm[0].hypot(ctm[1]), ctm[2].hypot(ctm[3]));
-        let area = (ctm[0] * ctm[3] - ctm[1] * ctm[2]).abs();
-        let fine = (w / across).min(h / up);
-        if area > self.main.1 && fine.is_finite() {
-            self.main = (fine, area);
+        if root.contains_key("Names") && root.get::<Dict<'_>>("Names")?.contains_key("JavaScript") {
+            return None;
+        }
+        if root.contains_key("AcroForm") {
+            let form = root.get::<Dict<'_>>("AcroForm")?;
+            let fields = form.get::<Array<'_>>("Fields")?;
+            if form.contains_key("XFA") || fields.raw_iter().next().is_some() {
+                return None;
+            }
         }
         Some(())
+    };
+    check().is_some()
+}
+
+/// The `Resources` of a page, its own or of the nearest node above it.
+fn resources<'a>(page: &Page<'a>) -> Option<Dict<'a>> {
+    let mut node = page.raw().clone();
+    for _ in 0..SAVED {
+        if node.contains_key("Resources") {
+            return node.get::<Dict<'a>>("Resources");
+        }
+        node = node.get::<Dict<'a>>("Parent")?;
+    }
+    None
+}
+
+/// The decoded content of a page. `None` if a part of it does not resolve or
+/// does not decode, or if it is over `most` bytes.
+fn contents(page: &Page<'_>, most: usize) -> Option<Vec<u8>> {
+    let raw = page.raw();
+    if !raw.contains_key("Contents") {
+        return Some(Vec::new());
+    }
+    let streams = match raw.get::<Stream<'_>>("Contents") {
+        Some(stream) => vec![stream],
+        None => {
+            let array = raw.get::<Array<'_>>("Contents")?;
+            let count = array.raw_iter().take(PARTS + 1).count();
+            // This iterator ends at the first item that does not resolve.
+            let streams: Vec<_> = array.iter::<Stream<'_>>().take(PARTS + 1).collect();
+            if count > PARTS || streams.len() != count {
+                return None;
+            }
+            streams
+        }
+    };
+    let mut out = Vec::new();
+    for stream in streams {
+        out.extend(stream.decoded().ok()?.iter());
+        out.push(b' ');
+        if out.len() > most {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+enum Token<'a> {
+    Number(f64),
+    Name(Name<'a>),
+    Text,
+    /// An array of strings and numbers, as `TJ` takes it.
+    List,
+    Operator(&'a [u8]),
+}
+
+fn regular(b: u8) -> bool {
+    !matches!(
+        b,
+        0 | 9 | 10 | 12 | 13 | 32 | b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+    )
+}
+
+struct Reader<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn space(&mut self) {
+        while matches!(self.data.get(self.at), Some(0 | 9 | 10 | 12 | 13 | 32)) {
+            self.at += 1;
+        }
     }
 
-    /// `None` when something else than a picture or invisible text is drawn.
-    fn ops(
-        &mut self,
-        mut ops: TypedIter<'_>,
-        resources: &Resources<'_>,
-        ctm: M,
-        mode: i64,
-        depth: usize,
-    ) -> Option<()> {
-        let mut state = (ctm, mode);
-        let mut saved = Vec::new();
-        while let Some(op) = ops.next() {
-            self.operators = self.operators.checked_sub(1)?;
-            match op {
-                Op::SaveState(_) => saved.push(state),
-                Op::RestoreState(_) => state = saved.pop().unwrap_or(state),
-                Op::Transform(t) => {
-                    let m = [t.0, t.1, t.2, t.3, t.4, t.5].map(|n| n.as_f64());
-                    state.0 = times(m, state.0);
+    fn run(&mut self) -> &'a [u8] {
+        let start = self.at;
+        while self.data.get(self.at).is_some_and(|&b| regular(b)) {
+            self.at += 1;
+        }
+        &self.data[start..self.at]
+    }
+
+    fn number(word: &[u8]) -> Option<f64> {
+        let digits = word.strip_prefix(b"-").or_else(|| word.strip_prefix(b"+"));
+        let digits = digits.unwrap_or(word);
+        let plain = digits.iter().all(|&b| b.is_ascii_digit() || b == b'.')
+            && digits.iter().any(u8::is_ascii_digit);
+        let value: f64 = std::str::from_utf8(word).ok()?.parse().ok()?;
+        (plain && value.abs() < 1e7).then_some(value)
+    }
+
+    /// A string, literal or hexadecimal, that starts here.
+    fn text(&mut self) -> Option<()> {
+        if self.data.get(self.at) == Some(&b'<') {
+            self.at += 1;
+            loop {
+                let b = *self.data.get(self.at)?;
+                self.at += 1;
+                match b {
+                    b'>' => return Some(()),
+                    b if b.is_ascii_hexdigit() || matches!(b, 0 | 9 | 10 | 12 | 13 | 32) => {}
+                    _ => return None,
                 }
-                Op::TextRenderingMode(r) => state.1 = r.0.as_i64(),
-                Op::ShowText(_)
-                | Op::ShowTexts(_)
-                | Op::NextLineAndShowText(_)
-                | Op::ShowTextWithParameters(_) => {
-                    if state.1 != INVISIBLE {
-                        return None;
+            }
+        }
+        let mut open = 0usize;
+        loop {
+            let b = *self.data.get(self.at)?;
+            self.at += 1;
+            match b {
+                b'\\' => self.at += 1,
+                b'(' => open += 1,
+                b')' => {
+                    open = open.checked_sub(1)?;
+                    if open == 0 {
+                        return Some(());
                     }
-                }
-                Op::FillPathEvenOdd(_)
-                | Op::FillPathNonZero(_)
-                | Op::FillPathNonZeroCompatibility(_)
-                | Op::FillAndStrokeEvenOdd(_)
-                | Op::FillAndStrokeNonZero(_)
-                | Op::CloseAndStrokePath(_)
-                | Op::CloseFillAndStrokeEvenOdd(_)
-                | Op::CloseFillAndStrokeNonZero(_)
-                | Op::StrokePath(_)
-                | Op::Shading(_) => return None,
-                Op::NonStrokeColorNamed(n) if n.1.is_some() => return None,
-                Op::StrokeColorNamed(n) if n.1.is_some() => return None,
-                Op::BeginMarkedContentWithProperties(p) if &**p.0 == b"OC" => return None,
-                Op::SetGraphicsState(gs) => {
-                    let set = resources.get_ext_g_state(gs.0)?;
-                    let masked = set.contains_key("SMask")
-                        && set.get::<Name<'_>>("SMask").is_none_or(|n| &*n != b"None");
-                    if masked {
-                        return None;
-                    }
-                }
-                Op::InlineImage(i) => self.picture(i.0.dict(), state.0)?,
-                Op::XObject(x) => {
-                    let Some(object) = resources.get_x_object(x.0) else {
-                        continue;
-                    };
-                    self.object(&object, resources, state, depth)?;
                 }
                 _ => {}
             }
         }
-        Some(())
     }
 
-    fn object(
-        &mut self,
-        object: &Stream<'_>,
-        resources: &Resources<'_>,
-        (ctm, mode): (M, i64),
-        depth: usize,
-    ) -> Option<()> {
-        let dict = object.dict();
-        match dict.get::<Name<'_>>("Subtype")?.as_ref() {
-            b"Image" => self.picture(dict, ctm),
-            b"Form" if depth < DEPTH && !dict.contains_key("OC") => {
-                let data = object.decoded().ok()?;
-                let mut matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-                if let Some(a) = dict.get::<Array<'_>>("Matrix") {
-                    for (m, v) in matrix.iter_mut().zip(a.iter::<f32>()) {
-                        *m = f64::from(v);
+    /// The next token, `Ok(None)` at the end. Comments, dictionaries and all
+    /// else that is not named here are an error.
+    fn next(&mut self) -> Result<Option<Token<'a>>, ()> {
+        self.space();
+        let Some(&first) = self.data.get(self.at) else {
+            return Ok(None);
+        };
+        let token = match first {
+            b'/' => {
+                let start = self.at;
+                self.at += 1;
+                self.run();
+                Token::Name(Name::from_bytes(&self.data[start..self.at]).ok_or(())?)
+            }
+            b'(' | b'<' => {
+                self.text().ok_or(())?;
+                Token::Text
+            }
+            b'[' => {
+                self.at += 1;
+                loop {
+                    self.space();
+                    match self.data.get(self.at).ok_or(())? {
+                        b']' => break,
+                        b'(' | b'<' => self.text().ok_or(())?,
+                        _ => {
+                            Self::number(self.run()).ok_or(())?;
+                        }
                     }
                 }
-                let own = dict.get::<Dict<'_>>("Resources").unwrap_or_default();
-                let resources = Resources::from_parent(own, resources.clone());
-                let ctm = times(matrix, ctm);
-                self.ops(TypedIter::new(&data), &resources, ctm, mode, depth + 1)
+                self.at += 1;
+                Token::List
             }
-            _ => None,
-        }
+            b if regular(b) => {
+                let word = self.run();
+                if matches!(b, b'0'..=b'9' | b'+' | b'-' | b'.') {
+                    Token::Number(Self::number(word).ok_or(())?)
+                } else {
+                    Token::Operator(word)
+                }
+            }
+            _ => return Err(()),
+        };
+        Ok(Some(token))
     }
 }
 
-/// The pixels that the main picture of the page has in one point of the page, or
-/// `None` when the page holds more than pictures.
-pub fn only(page: &Page<'_>, limits: &Limits) -> Option<f64> {
-    if page
-        .raw()
-        .get::<Array<'_>>("Annots")
-        .is_some_and(|a| a.iter::<Object<'_>>().next().is_some())
+/// Whether a graphics state changes nothing of how a picture is painted.
+fn harmless(set: &Dict<'_>) -> bool {
+    set.keys().all(|key| match &*key {
+        b"Type" | b"AIS" | b"TK" | b"SA" | b"OP" | b"op" | b"OPM" | b"SM" => true,
+        b"CA" | b"ca" => set
+            .get::<Number>(&*key)
+            .is_some_and(|n| n.as_f64() == 1.0),
+        b"BM" => set
+            .get::<Name<'_>>(&*key)
+            .is_some_and(|n| matches!(&*n, b"Normal" | b"Compatible")),
+        b"SMask" => set
+            .get::<Name<'_>>(&*key)
+            .is_some_and(|n| &*n == b"None"),
+        _ => false,
+    })
+}
+
+#[derive(Clone, Copy)]
+struct State {
+    ctm: M,
+    mode: f64,
+}
+
+/// The name of the one picture that the content draws, and where; `None` for
+/// anything but that and invisible text.
+fn read<'a>(data: &'a [u8], resources: &Dict<'_>) -> Option<(Name<'a>, M)> {
+    let mut reader = Reader { data, at: 0 };
+    let mut state = State {
+        ctm: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        mode: 0.0,
+    };
+    let (mut saved, mut operands) = (Vec::new(), Vec::new());
+    let (mut inside, mut picture, mut left) = (false, None, OPERATORS);
+    while let Some(token) = reader.next().ok()? {
+        let Token::Operator(operator) = token else {
+            if operands.len() == 32 {
+                return None;
+            }
+            operands.push(token);
+            continue;
+        };
+        left = left.checked_sub(1)?;
+        let numbers: Vec<f64> = operands
+            .iter()
+            .filter_map(|t| match t {
+                Token::Number(n) => Some(*n),
+                _ => None,
+            })
+            .collect();
+        let all = numbers.len() == operands.len();
+        let count = |n: usize| all && numbers.len() == n;
+        let fits = match operator {
+            b"q" => {
+                saved.push(state);
+                !inside && count(0) && saved.len() <= SAVED
+            }
+            b"Q" => {
+                state = saved.pop()?;
+                !inside && count(0)
+            }
+            b"cm" => {
+                let m: M = numbers.as_slice().try_into().ok()?;
+                state.ctm = times(m, state.ctm);
+                !inside && all
+            }
+            b"Do" => match operands.as_slice() {
+                [Token::Name(name)] if !inside && picture.is_none() => {
+                    picture = Some((name.clone(), state.ctm));
+                    true
+                }
+                _ => false,
+            },
+            b"BT" => {
+                let was = std::mem::replace(&mut inside, true);
+                !was && count(0)
+            }
+            b"ET" => std::mem::replace(&mut inside, false) && count(0),
+            b"Tc" | b"Tw" | b"Tz" | b"TL" | b"Ts" => count(1),
+            b"Tr" => {
+                state.mode = *numbers.first()?;
+                count(1)
+            }
+            b"Tf" => matches!(operands.as_slice(), [Token::Name(_), Token::Number(_)]),
+            b"Td" | b"TD" => inside && count(2),
+            b"Tm" => inside && count(6),
+            b"T*" => inside && count(0),
+            b"Tj" | b"'" | b"TJ" | b"\"" => {
+                let shape = match operator {
+                    b"TJ" => matches!(operands.as_slice(), [Token::List]),
+                    b"\"" => matches!(
+                        operands.as_slice(),
+                        [Token::Number(_), Token::Number(_), Token::Text]
+                    ),
+                    _ => matches!(operands.as_slice(), [Token::Text]),
+                };
+                inside && state.mode == INVISIBLE && shape
+            }
+            b"gs" => match operands.as_slice() {
+                [Token::Name(name)] => resources
+                    .get::<Dict<'_>>("ExtGState")
+                    .and_then(|all| all.get::<Dict<'_>>(&**name))
+                    .is_some_and(|set| harmless(&set)),
+                _ => false,
+            },
+            b"g" | b"G" => count(1),
+            b"rg" | b"RG" => count(3),
+            b"k" | b"K" => count(4),
+            b"sc" | b"SC" | b"scn" | b"SCN" => all && !numbers.is_empty(),
+            b"cs" | b"CS" => {
+                matches!(operands.as_slice(), [Token::Name(n)] if &**n != b"Pattern")
+            }
+            _ => false,
+        };
+        if !fits {
+            return None;
+        }
+        operands.clear();
+    }
+    let done = operands.is_empty() && saved.is_empty() && !inside;
+    picture.filter(|_| done)
+}
+
+/// Whether the picture can be decoded as it says, and the sides it has.
+fn sides(picture: &Stream<'_>) -> Option<(u32, u32)> {
+    let dict = picture.dict();
+    let other = ["SMask", "Mask", "SMaskInData", "OC", "Alternates", "OPI"];
+    if other.iter().any(|k| dict.contains_key(k))
+        || &*dict.get::<Name<'_>>("Subtype")? != b"Image"
     {
         return None;
     }
-    let mut walk = Walk {
-        operators: OPERATORS,
-        pictures: PICTURES,
-        pixels: limits.max_pixels.saturating_mul(4),
-        main: (0.0, 0.0),
+    let get = |long, short| dict.get::<u32>(long).or_else(|| dict.get::<u32>(short));
+    let (w, h) = (get("Width", "W")?, get("Height", "H")?);
+    // A colour space that does not resolve would be taken for grey.
+    let unresolved = ["ColorSpace", "CS"]
+        .iter()
+        .any(|k| dict.contains_key(k) && dict.get::<Object<'_>>(k).is_none());
+    let filter = match dict.get::<Name<'_>>("Filter") {
+        Some(name) => name,
+        None => {
+            let array = dict.get::<Array<'_>>("Filter")?;
+            let mut names = array.iter::<Name<'_>>();
+            let name = names.next()?;
+            if array.raw_iter().count() != 1 {
+                return None;
+            }
+            name
+        }
     };
-    let identity = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    walk.ops(page.typed_operations(), page.resources(), identity, 0, 0)?;
-    (walk.main.1 > 0.0).then_some(walk.main.0)
+    let parms = dict
+        .get::<Dict<'_>>("DecodeParms")
+        .or_else(|| dict.get::<Array<'_>>("DecodeParms")?.iter::<Dict<'_>>().next());
+    let fits = match &*filter {
+        b"FlateDecode" => true,
+        // Readers take the size from the frame of a JPEG, not from the file.
+        b"DCTDecode" => {
+            guard::jpeg_size(&picture.raw_data()) == Some((u64::from(w), u64::from(h)))
+        }
+        b"CCITTFaxDecode" => {
+            let get = |key, absent| parms.as_ref().map_or(Some(absent), |p| {
+                if p.contains_key(key) {
+                    p.get::<u32>(key)
+                } else {
+                    Some(absent)
+                }
+            });
+            get("Columns", 1728) == Some(w) && get("Rows", h) == Some(h)
+        }
+        _ => false,
+    };
+    (fits && !unresolved && w > 0 && h > 0).then_some((w, h))
+}
+
+/// The one picture of a page of a scan, or `None` when the page holds more, or
+/// something that this does not know.
+pub fn only(page: &Page<'_>, limits: &Limits) -> Option<Placed> {
+    let raw = page.raw();
+    if raw.contains_key("AA") {
+        return None;
+    }
+    if raw.contains_key("Annots") && raw.get::<Array<'_>>("Annots")?.raw_iter().next().is_some() {
+        return None;
+    }
+    let resources = resources(page)?;
+    // A default colour space changes how some readers paint the picture.
+    if resources.contains_key("ColorSpace") {
+        let spaces = resources.get::<Dict<'_>>("ColorSpace")?;
+        let default = ["DefaultGray", "DefaultRGB", "DefaultCMYK"];
+        if default.iter().any(|k| spaces.contains_key(k)) {
+            return None;
+        }
+    }
+    let data = contents(page, CONTENT)?;
+    let (name, m) = read(&data, &resources)?;
+    let picture = resources
+        .get::<Dict<'_>>("XObject")?
+        .get::<Stream<'_>>(&*name)?;
+    let (w, h) = sides(&picture)?;
+    if u64::from(w) * u64::from(h) > limits.max_pixels {
+        return None;
+    }
+    // Upright, or turned by quarters; not slanted and not mirrored.
+    let small = 1e-4 * (m[0].abs() + m[1].abs() + m[2].abs() + m[3].abs());
+    let square = (m[1].abs() <= small && m[2].abs() <= small)
+        || (m[0].abs() <= small && m[3].abs() <= small);
+    let fine = (f64::from(w) / m[0].hypot(m[1])).min(f64::from(h) / m[2].hypot(m[3]));
+    if !square || m[0] * m[3] - m[1] * m[2] <= 0.0 || !fine.is_finite() {
+        return None;
+    }
+    Some(Placed {
+        fine,
+        corners: [(m[4], m[5]), (m[0] + m[2] + m[4], m[1] + m[3] + m[5])],
+    })
+}
+
+struct Budget<'a> {
+    limits: &'a Limits,
+    bytes: usize,
+    operators: usize,
+}
+
+impl Budget<'_> {
+    fn draw(&mut self, data: &[u8], resources: &Resources<'_>, depth: usize) -> Option<()> {
+        self.bytes = self.bytes.checked_sub(data.len() + 64)?;
+        guard::content(data, self.limits).ok()?;
+        let mut ops = TypedIter::new(data);
+        while let Some(op) = ops.next() {
+            self.operators = self.operators.checked_sub(1)?;
+            let Op::XObject(x) = op else {
+                continue;
+            };
+            let Some(object) = resources.get_x_object(x.0) else {
+                continue;
+            };
+            let dict = object.dict();
+            if dict.get::<Name<'_>>("Subtype").is_none_or(|n| &*n != b"Form") {
+                continue;
+            }
+            if depth == DEPTH {
+                return None;
+            }
+            let data = object.decoded().ok()?;
+            let own = dict.get::<Dict<'_>>("Resources").unwrap_or_default();
+            let resources = Resources::from_parent(own, resources.clone());
+            self.draw(&data, &resources, depth + 1)?;
+        }
+        Some(())
+    }
+}
+
+/// Whether drawing every page of an original once stays within the bounds: its
+/// content and its forms are decoded each time they are drawn.
+pub fn bounded(pdf: &Pdf, limits: &Limits) -> bool {
+    let mut budget = Budget {
+        limits,
+        bytes: limits.max_bytes.saturating_mul(4),
+        operators: ALL_OPERATORS,
+    };
+    pdf.pages().iter().all(|page| {
+        contents(page, budget.bytes)
+            .and_then(|data| budget.draw(&data, page.resources(), 0))
+            .is_some()
+    })
 }

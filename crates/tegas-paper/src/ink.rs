@@ -139,13 +139,17 @@ fn lay<'a>(
     let mut scan = Gray::new(w, h, 255);
     let mut chroma = Gray::new(w, h, 0);
     let mut outside = vec![false; w * h];
-    let (mx, my) = (flat.w as f64 - 9.0, flat.h as f64 - 9.0);
+    // What lies beside the picture is not paper that was seen.
+    let all = [0.0, 0.0, flat.w as f64, flat.h as f64];
+    let [left, top, right, bottom] = picture.cover.unwrap_or(all);
+    let (lx, ly) = (left.max(0.0) + 8.0, top.max(0.0) + 8.0);
+    let (mx, my) = (right.min(all[2]) - 9.0, bottom.min(all[3]) - 9.0);
     for y in 0..h {
         for x in 0..w {
             let (dx, dy) = field.at(x as f64, y as f64);
             let p = fit::apply(map, x as f64 + dx, y as f64 + dy);
             let i = y * w + x;
-            if p.0 < 8.0 || p.1 < 8.0 || p.0 > mx || p.1 > my {
+            if p.0 < lx || p.1 < ly || p.0 > mx || p.1 > my {
                 outside[i] = true;
                 continue;
             }

@@ -3,6 +3,7 @@
 //! room for every declared pixel of a picture. So every object of the file is
 //! read here first. What cannot be followed is refused.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 
@@ -18,6 +19,22 @@ const DECODED: usize = 20;
 const DEPTH: usize = 64;
 /// The longest side of a picture.
 const SIDE: u64 = 30_000;
+/// Deeper nesting of `[` and `<<` than this is refused: hayro calls itself for
+/// each level and would overflow the stack.
+const NESTING: usize = 100;
+/// Definitions of one object number, and places in a content stream from which
+/// reading may resume after inline images.
+const DEFINITIONS: usize = 64;
+/// The keys that have a long and a short form. Readers differ in which one they
+/// take.
+const PAIRS: [(&str, &str); 6] = [
+    ("Width", "W"),
+    ("Height", "H"),
+    ("Filter", "F"),
+    ("DecodeParms", "DP"),
+    ("ColorSpace", "CS"),
+    ("BitsPerComponent", "BPC"),
+];
 
 type Id = (i32, i32);
 
@@ -53,37 +70,257 @@ fn skip(data: &[u8], mut at: usize, budget: &mut usize) -> Option<usize> {
     }
 }
 
-fn number(data: &[u8], at: usize) -> Option<(i32, usize)> {
-    let n = data[at..]
-        .iter()
-        .take(11)
-        .take_while(|b| b.is_ascii_digit())
-        .count();
-    let value = std::str::from_utf8(&data[at..at + n]).ok()?.parse().ok()?;
-    Some((value, at + n))
+fn numeric(b: u8) -> bool {
+    b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.')
 }
 
-/// Every `N G obj` in the file, with where its body starts.
+/// The run of digits, signs and dots at `at`.
+fn word(data: &[u8], at: usize) -> &[u8] {
+    let n = data[at..].iter().take_while(|&&b| numeric(b)).count();
+    &data[at..at + n]
+}
+
+/// A whole number of at most ten digits.
+fn number(data: &[u8], at: usize) -> Option<(i32, usize)> {
+    let digits = word(data, at);
+    if digits.len() > 10 || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let value = std::str::from_utf8(digits).ok()?.parse().ok()?;
+    Some((value, at + digits.len()))
+}
+
+/// Every `N G obj` in the file, with where its body starts. `None` for a header
+/// that hayro could read and this cannot, such as one with a very long or a real
+/// number.
 fn headers(data: &[u8]) -> Option<Vec<(Id, usize)>> {
     let mut budget = 2 * data.len() + (1 << 20);
     let mut out = Vec::new();
     for start in 0..data.len() {
-        if !data[start].is_ascii_digit() || (start > 0 && data[start - 1].is_ascii_digit()) {
+        if !numeric(data[start]) || (start > 0 && numeric(data[start - 1])) {
             continue;
         }
-        let Some((object, at)) = number(data, start) else {
+        let second = skip(data, start + word(data, start).len(), &mut budget)?;
+        if second >= data.len() || word(data, second).is_empty() {
             continue;
-        };
-        let at = skip(data, at, &mut budget)?;
-        let Some((generation, at)) = data.get(at).and_then(|_| number(data, at)) else {
-            continue;
-        };
-        let at = skip(data, at, &mut budget)?;
-        if data[at..].starts_with(b"obj") {
-            out.push(((object, generation), skip(data, at + 3, &mut budget)?));
         }
+        let keyword = skip(data, second + word(data, second).len(), &mut budget)?;
+        if !data[keyword..].starts_with(b"obj") {
+            continue;
+        }
+        let (object, _) = number(data, start)?;
+        let (generation, _) = number(data, second)?;
+        out.push((
+            (object, generation),
+            skip(data, keyword + 3, &mut budget)?,
+        ));
     }
     Some(out)
+}
+
+/// Why PDF syntax is refused.
+#[derive(Debug)]
+pub enum Why {
+    /// Nested too deep, too much work, or an inline image that cannot be read.
+    Broken,
+    /// An inline image with a filter.
+    Filtered,
+    /// An inline image over the bounds.
+    Large,
+}
+
+impl Why {
+    pub fn error(self, name: &'static str) -> Error {
+        match self {
+            Why::Broken => Error::Unreadable(name),
+            Why::Filtered => Error::Unreadable(UNREAD_FILTER),
+            Why::Large => Error::TooLarge(name),
+        }
+    }
+}
+
+fn delimiter(b: u8) -> bool {
+    matches!(
+        b,
+        b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+    )
+}
+
+/// The end of the token that starts at `at`, which is not white space.
+fn token(data: &[u8], at: usize) -> usize {
+    let run = |from: usize| {
+        from + data[from..]
+            .iter()
+            .take_while(|&&b| !space(b) && !delimiter(b))
+            .count()
+    };
+    match data[at] {
+        b'%' => {
+            at + data[at..]
+                .iter()
+                .take_while(|&&b| b != b'\n' && b != b'\r')
+                .count()
+        }
+        b'(' => {
+            let (mut i, mut open) = (at, 0usize);
+            while i < data.len() {
+                match data[i] {
+                    b'\\' => i += 1,
+                    b'(' => open += 1,
+                    b')' => {
+                        open -= 1;
+                        if open == 0 {
+                            return i + 1;
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            data.len()
+        }
+        b'<' | b'>' if data.get(at + 1) == Some(&data[at]) => at + 2,
+        b'<' => data[at..]
+            .iter()
+            .position(|&b| b == b'>')
+            .map_or(data.len(), |n| at + n + 1),
+        b'/' => run(at + 1),
+        b if delimiter(b) => at + 1,
+        _ => run(at),
+    }
+}
+
+/// The next token that is not a comment.
+fn next_token<'a>(data: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
+    loop {
+        while *at < data.len() && space(data[*at]) {
+            *at += 1;
+        }
+        if *at >= data.len() {
+            return None;
+        }
+        let start = *at;
+        *at = token(data, start);
+        if data[start] != b'%' {
+            return Some(&data[start..*at]);
+        }
+    }
+}
+
+/// Reads the dictionary of an inline image, after `BI`, up to `ID`: it must be
+/// plain, without a filter and within the bounds.
+fn inline_image(data: &[u8], at: &mut usize, limits: &Limits) -> Result<(), Why> {
+    let value = |t: &[u8]| {
+        t.starts_with(b"/")
+            || (t.starts_with(b"<") && t != b"<<")
+            || matches!(t, b"true" | b"false" | b"null")
+            || t.first().is_some_and(|&b| numeric(b))
+    };
+    let (mut width, mut height) = (None, None);
+    loop {
+        let key = next_token(data, at).ok_or(Why::Broken)?;
+        if key == b"ID" {
+            break;
+        }
+        let key = Name::from_bytes(key).ok_or(Why::Broken)?;
+        if matches!(&*key, b"F" | b"Filter") {
+            return Err(Why::Filtered);
+        }
+        let first = next_token(data, at).ok_or(Why::Broken)?;
+        if first == b"[" {
+            loop {
+                match next_token(data, at).ok_or(Why::Broken)? {
+                    b"]" => break,
+                    t if value(t) && !t.ends_with(b"DeviceN") => {}
+                    _ => return Err(Why::Broken),
+                }
+            }
+        } else if !value(first) {
+            return Err(Why::Broken);
+        }
+        let side = match &*key {
+            b"W" | b"Width" => &mut width,
+            b"H" | b"Height" => &mut height,
+            _ => continue,
+        };
+        let n = std::str::from_utf8(first)
+            .ok()
+            .and_then(|t| t.parse::<u64>().ok())
+            .ok_or(Why::Broken)?;
+        if side.replace(n).is_some() {
+            return Err(Why::Broken);
+        }
+    }
+    let (Some(w), Some(h)) = (width, height) else {
+        return Err(Why::Broken);
+    };
+    let fits = w <= SIDE && h <= SIDE && w * h <= limits.max_pixels;
+    fits.then_some(()).ok_or(Why::Large)
+}
+
+/// Reads one object at `from`, or with `limits` a whole content stream, without
+/// building anything, and refuses deep nesting. In a content stream it stops
+/// after the dictionary of an inline image and gives that place.
+fn walk(
+    data: &[u8],
+    from: usize,
+    limits: Option<&Limits>,
+    budget: &mut usize,
+) -> Result<Option<usize>, Why> {
+    let (mut at, mut depth) = (from, 0usize);
+    loop {
+        let before = at;
+        let Some(t) = next_token(data, &mut at) else {
+            return Ok(None);
+        };
+        *budget = budget.checked_sub(at - before).ok_or(Why::Broken)?;
+        match t {
+            b"[" | b"<<" => {
+                depth += 1;
+                if depth > NESTING {
+                    return Err(Why::Broken);
+                }
+            }
+            b"]" | b">>" => depth = depth.saturating_sub(1),
+            b"BI" => {
+                if let Some(limits) = limits {
+                    inline_image(data, &mut at, limits)?;
+                    return Ok(Some(at));
+                }
+            }
+            _ => {}
+        }
+        if limits.is_none() && depth == 0 {
+            return Ok(None);
+        }
+    }
+}
+
+/// The bounds on a content stream: its nesting, and its inline images. Where the
+/// data of an inline image ends is a guess of each reader, so what follows is
+/// checked from every place where it could end.
+pub fn content(data: &[u8], limits: &Limits) -> Result<(), Why> {
+    let mut starts = vec![0];
+    let mut seen = 0;
+    let mut i = 0;
+    while i < starts.len() {
+        let mut budget = usize::MAX;
+        if let Some(id) = walk(data, starts[i], Some(limits), &mut budget)? {
+            let from = id.max(seen);
+            for (n, two) in data.get(from..).unwrap_or_default().windows(2).enumerate() {
+                if two == b"EI" {
+                    starts.push(from + n + 2);
+                    if starts.len() > DEFINITIONS {
+                        return Err(Why::Broken);
+                    }
+                }
+            }
+            // Those before were added for an earlier image.
+            seen = data.len();
+        }
+        i += 1;
+    }
+    Ok(())
 }
 
 fn name(dict: &Dict<'_>, long: &str, short: &str) -> Vec<u8> {
@@ -119,7 +356,11 @@ impl<'a> Objects<'a> {
                 .get(&(r.obj_number, r.gen_number))
                 .into_iter()
                 .flatten()
-                .map(|b| Object::from_bytes(b).ok_or(()).and_then(plain))
+                .map(|b| {
+                    let is_number = b.first().is_some_and(|&b| numeric(b));
+                    let value = is_number.then(|| Object::from_bytes(b)).flatten();
+                    value.ok_or(()).and_then(plain)
+                })
                 .try_fold(None, |most: Option<u64>, v| v.map(|v| most.max(Some(v))))?
                 .ok_or(()),
         }
@@ -130,6 +371,9 @@ struct Check {
     limits: Limits,
     /// What is left of the bytes that streams may decode to.
     left: usize,
+    /// What is left of the bytes that may be parsed, so that many headers or
+    /// references to one large object cannot take hours.
+    work: Cell<usize>,
     name: &'static str,
 }
 
@@ -180,36 +424,39 @@ fn ascii85(data: &[u8], most: usize) -> Option<Vec<u8>> {
 }
 
 /// Inflates until the stream ends, and no further than `most`. Gives the length,
-/// and the bytes when `keep` is set.
-fn inflate(data: &[u8], most: usize, keep: bool) -> Option<(usize, Vec<u8>)> {
+/// and the bytes when `keep` is set. A stream that neither decoder takes to its
+/// end is refused: hayro has a third, lenient one, which is not bounded.
+fn inflate(data: &[u8], most: usize, keep: bool) -> Result<(usize, Vec<u8>), Why> {
     let run = |reader: &mut dyn Read| {
         let (mut out, mut total, mut part) = (Vec::new(), 0, [0u8; 1 << 16]);
         loop {
             match reader.read(&mut part) {
-                Ok(0) => return (true, Some((total, out))),
+                Ok(0) => return Ok((total, out)),
                 Ok(n) => {
                     total += n;
                     if total > most {
-                        return (true, None);
+                        return Err(Why::Large);
                     }
                     if keep {
                         out.extend(&part[..n]);
                     }
                 }
-                // hayro tries the bytes without a zlib header then.
-                Err(_) => return (false, Some((total, out))),
+                Err(_) => return Err(Why::Broken),
             }
         }
     };
-    let (whole, found) = run(&mut flate2::read::ZlibDecoder::new(data));
-    if whole {
-        return found;
+    if data.is_empty() {
+        return Ok((0, Vec::new()));
     }
-    run(&mut flate2::read::DeflateDecoder::new(data)).1
+    // hayro tries the bytes without a zlib header when the first fails.
+    match run(&mut flate2::read::ZlibDecoder::new(data)) {
+        Err(Why::Broken) => run(&mut flate2::read::DeflateDecoder::new(data)),
+        found => found,
+    }
 }
 
 /// Width and height of the frame of a JPEG.
-fn jpeg_size(data: &[u8]) -> Option<(u64, u64)> {
+pub fn jpeg_size(data: &[u8]) -> Option<(u64, u64)> {
     let mut at = 2;
     loop {
         let [0xff, marker] = *data.get(at..at + 2)? else {
@@ -233,17 +480,6 @@ fn jpeg_size(data: &[u8]) -> Option<(u64, u64)> {
     }
 }
 
-/// Width and height of a JPEG 2000 picture of at most four parts.
-fn jpx_size(data: &[u8]) -> Option<(u64, u64)> {
-    let start = data
-        .windows(4)
-        .take(1 << 16)
-        .position(|w| w == [0xff, 0x4f, 0xff, 0x51])?;
-    let d = data.get(start + 8..start + 42)?;
-    let word = |i: usize| u64::from(u32::from_be_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]));
-    (u16::from_be_bytes([d[32], d[33]]) <= 4).then(|| (word(0), word(4)))
-}
-
 impl Check {
     fn unreadable(&self) -> Error {
         Error::Unreadable(self.name)
@@ -259,6 +495,116 @@ impl Check {
         Ok(())
     }
 
+    fn work(&self, n: usize) -> Result<(), Error> {
+        let left = self.work.get().checked_sub(n).ok_or(self.unreadable())?;
+        self.work.set(left);
+        Ok(())
+    }
+
+    /// What no dictionary may say.
+    fn keys(&self, dict: &Dict<'_>) -> Result<(), Error> {
+        if dict.contains_key("Encrypt") {
+            return Err(Error::Unreadable(ENCRYPTED_PDF));
+        }
+        let twice = PAIRS
+            .iter()
+            .any(|(long, short)| dict.contains_key(long) && dict.contains_key(short));
+        (!twice).then_some(()).ok_or(self.unreadable())
+    }
+
+    /// The bytes of a stream as hayro takes them: by /Length when `endstream`
+    /// follows there, else up to the first `endstream`.
+    fn extent<'d>(
+        &self,
+        objects: &Objects<'_>,
+        dict: &Dict<'_>,
+        data: &'d [u8],
+    ) -> Result<&'d [u8], Error> {
+        let ends = |at: usize| {
+            data.get(at..).is_some_and(|rest| {
+                let n = rest.iter().take(32).take_while(|&&b| space(b)).count();
+                rest[n..].starts_with(b"endstream")
+            })
+        };
+        // A length that cannot be followed makes hayro search too.
+        let length = Some(())
+            .and_then(|()| {
+                let n = match dict.get_raw::<Object<'_>>("Length")? {
+                    MaybeRef::NotRef(Object::Number(n)) => u64::try_from(n.as_i64()).ok(),
+                    MaybeRef::Ref(r) => objects
+                        .bodies
+                        .get(&(r.obj_number, r.gen_number))
+                        .and_then(|b| number(b.last()?, 0))
+                        .and_then(|(n, _)| u64::try_from(n).ok()),
+                    _ => None,
+                }?;
+                usize::try_from(n).ok()
+            })
+            .filter(|&n| ends(n));
+        if let Some(n) = length {
+            return Ok(&data[..n]);
+        }
+        let n = data.windows(9).position(|w| w == b"endstream");
+        let n = n.unwrap_or(data.len());
+        self.work(n)?;
+        Ok(&data[..n])
+    }
+
+    /// Every dictionary of decode parameters of a stream: of one filter, or of
+    /// each filter of an array.
+    fn params<'a>(
+        &self,
+        objects: &Objects<'a>,
+        dict: &Dict<'a>,
+    ) -> Result<Vec<Dict<'a>>, Error> {
+        fn add<'a>(
+            check: &Check,
+            objects: &Objects<'a>,
+            value: MaybeRef<Object<'a>>,
+            out: &mut Vec<Dict<'a>>,
+            depth: usize,
+        ) -> Result<(), Error> {
+            match value {
+                MaybeRef::NotRef(Object::Null(_)) => {}
+                MaybeRef::NotRef(Object::Dict(d)) => {
+                    check.keys(&d)?;
+                    out.push(d);
+                }
+                MaybeRef::NotRef(Object::Array(a)) if depth == 0 => {
+                    for item in a.raw_iter().take(4) {
+                        add(check, objects, item, out, 1)?;
+                    }
+                    if a.raw_iter().count() > 3 {
+                        return Err(check.unreadable());
+                    }
+                }
+                MaybeRef::Ref(r) => {
+                    let bodies = objects.bodies.get(&(r.obj_number, r.gen_number));
+                    for body in bodies.ok_or(check.unreadable())? {
+                        let value = Object::from_bytes(body).ok_or(check.unreadable())?;
+                        if let Object::Dict(d) = &value {
+                            check.work(d.data().len())?;
+                        }
+                        if let Object::Array(a) = &value {
+                            check.work(a.data().len())?;
+                        }
+                        add(check, objects, MaybeRef::NotRef(value), out, depth)?;
+                    }
+                }
+                _ => return Err(check.unreadable()),
+            }
+            Ok(())
+        }
+        let mut out = Vec::new();
+        let value = dict
+            .get_raw::<Object<'a>>("DecodeParms")
+            .or_else(|| dict.get_raw::<Object<'a>>("DP"));
+        if let Some(value) = value {
+            add(self, objects, value, &mut out, 0)?;
+        }
+        Ok(out)
+    }
+
     /// Decodes one stream within the limits; the bytes of an object stream are
     /// kept.
     fn stream<'a>(
@@ -268,8 +614,29 @@ impl Check {
         data: &[u8],
     ) -> Result<Option<Vec<u8>>, Error> {
         let bad = self.unreadable();
+        // A file of its own.
+        if dict.contains_key("F") {
+            return Err(bad);
+        }
+        let data = self.extent(objects, dict, data)?;
         let kind = name(dict, "Type", "Type");
-        let keep = kind == b"ObjStm";
+        // hayro reads the objects of a stream whatever its type says.
+        let objects_in = kind == b"ObjStm" || (dict.contains_key("N") && dict.contains_key("First"));
+        let subtype = name(dict, "Subtype", "Subtype");
+        let picture_like =
+            subtype == b"Image" || (dict.contains_key("Width") || dict.contains_key("W"));
+        // Streams that may hold operators: not pictures, fonts, colour
+        // profiles, attached files or metadata, whose bytes can look like
+        // anything. What a page or a form draws is checked again where it is
+        // drawn.
+        let operators = !objects_in
+            && !picture_like
+            && !matches!(subtype.as_slice(), b"Type1C" | b"CIDFontType0C" | b"OpenType")
+            && !subtype.contains(&b'/')
+            && !matches!(kind.as_slice(), b"XRef" | b"EmbeddedFile" | b"Metadata")
+            && !dict.contains_key("Length1")
+            && !(dict.contains_key("N") && kind.is_empty());
+        let keep = objects_in || operators;
         let number = |keys, absent| {
             objects
                 .number(dict, keys, absent)
@@ -296,9 +663,7 @@ impl Check {
                 return Err(bad);
             }
         }
-        let value = dict
-            .get_raw::<Object<'_>>("F")
-            .or_else(|| dict.get_raw::<Object<'_>>("Filter"));
+        let value = dict.get_raw::<Object<'_>>("Filter");
         let filters: Vec<Vec<u8>> = match value {
             None => Vec::new(),
             Some(MaybeRef::NotRef(Object::Name(n))) => vec![n.to_vec()],
@@ -311,24 +676,22 @@ impl Check {
             }
             _ => return Err(bad),
         };
-        let params = dict
-            .get::<Dict<'_>>("DecodeParms")
-            .or_else(|| dict.get::<Dict<'_>>("DP"))
-            .or_else(|| {
-                dict.get::<Array<'_>>("DecodeParms")
-                    .or_else(|| dict.get::<Array<'_>>("DP"))
-                    .and_then(|a| a.iter::<Dict<'_>>().last())
-            })
-            .unwrap_or_default();
+        let params = self.params(objects, dict)?;
+        // The largest value of one parameter in all of them.
         let param = |key, absent| {
-            objects
-                .number(&params, [key, key], absent)
-                .map_err(|()| Error::Unreadable(self.name))
+            let mut most = None;
+            for d in &params {
+                let v = objects
+                    .number(d, [key, key], absent)
+                    .map_err(|()| Error::Unreadable(self.name))?;
+                most = most.max(Some(v));
+            }
+            Ok::<_, Error>(most.unwrap_or(absent))
         };
         let columns = param("Columns", 1)?;
         let colours = param("Colors", 1)?;
-        let rows = param("Rows", 0)?;
         let fax_columns = param("Columns", 1728)?;
+        let fax_rows = param("Rows", height)?;
         let most = usize::try_from(self.limits.max_pixels.saturating_mul(4))
             .unwrap_or(usize::MAX)
             .min(self.left);
@@ -348,27 +711,34 @@ impl Check {
                         return Err(Error::TooLarge(self.name));
                     }
                     let (n, out) =
-                        inflate(input, most, keep || !last).ok_or(Error::TooLarge(self.name))?;
+                        inflate(input, most, keep || !last).map_err(|w| w.error(self.name))?;
                     self.take(n)?;
                     held = Some(out);
                     inflated = true;
                 }
-                b"DCTDecode" | b"DCT" if last => {
+                b"DCTDecode" | b"DCT" if last && picture_like => {
                     let (w, h) = jpeg_size(input).ok_or(Error::Unreadable(self.name))?;
                     self.picture(w, h)?;
+                    return Ok(None);
                 }
-                b"JPXDecode" if last => {
-                    let (w, h) = jpx_size(input).ok_or(Error::Unreadable(self.name))?;
-                    self.picture(w, h)?;
-                }
-                b"CCITTFaxDecode" | b"CCF" if last => {
-                    self.picture(fax_columns, rows.max(height))?;
+                b"CCITTFaxDecode" | b"CCF" if last && picture_like => {
+                    // Without a number of rows, hayro decodes to the end of
+                    // the data.
+                    if fax_rows == 0 {
+                        return Err(bad);
+                    }
+                    self.picture(fax_columns, fax_rows.max(height))?;
+                    return Ok(None);
                 }
                 _ => return Err(Error::Unreadable(UNREAD_FILTER)),
             }
         }
+        let decoded = held.as_deref().unwrap_or(data);
+        if operators {
+            content(decoded, &self.limits).map_err(|w| w.error(self.name))?;
+        }
         // An object stream that is not inflated is stored as it is.
-        Ok(keep.then(|| held.unwrap_or_else(|| data.to_vec())))
+        Ok(objects_in.then(|| held.unwrap_or_else(|| data.to_vec())))
     }
 
     /// The pages and nodes below a page tree node, as hayro expands it.
@@ -395,6 +765,9 @@ impl Check {
                 .filter_map(|b| Array::from_bytes(b))
                 .collect(),
         };
+        for array in &kids {
+            self.work(array.data().len())?;
+        }
         let pages = |d: &Dict<'_>| name(d, "Type", "Type") == b"Pages";
         let mut worst = 1u64;
         for array in kids {
@@ -442,6 +815,7 @@ pub fn check(data: &[u8], limits: &Limits, label: &'static str) -> Result<(), Er
     let mut check = Check {
         limits: *limits,
         left: limits.max_bytes.saturating_mul(DECODED),
+        work: Cell::new(data.len().saturating_mul(4).saturating_add(16 << 20)),
         name: label,
     };
     let encrypted = data
@@ -452,8 +826,27 @@ pub fn check(data: &[u8], limits: &Limits, label: &'static str) -> Result<(), Er
     }
     let found = headers(data).ok_or(check.unreadable())?;
     let mut objects = Objects::default();
+    let mut budget = data.len().saturating_mul(4).saturating_add(16 << 20);
     for &(id, at) in &found {
-        objects.bodies.entry(id).or_default().push(&data[at..]);
+        let bodies = objects.bodies.entry(id).or_default();
+        bodies.push(&data[at..]);
+        if bodies.len() > DEFINITIONS {
+            return Err(check.unreadable());
+        }
+        // Before anything parses it.
+        walk(data, at, None, &mut budget).map_err(|w| w.error(label))?;
+    }
+    for (at, w) in data.windows(7).enumerate() {
+        if w != b"trailer" {
+            continue;
+        }
+        let start = skip(data, at + 7, &mut budget).ok_or(check.unreadable())?;
+        if data[start..].starts_with(b"<<") {
+            walk(data, start, None, &mut budget).map_err(|w| w.error(label))?;
+            if let Some(dict) = Dict::from_bytes(&data[start..]) {
+                check.keys(&dict)?;
+            }
+        }
     }
     let mut packed = Vec::new();
     for &(_, at) in &found {
@@ -483,23 +876,36 @@ pub fn check(data: &[u8], limits: &Limits, label: &'static str) -> Result<(), Er
             let (Some(object), Some(offset)) = (next(), next()) else {
                 break;
             };
-            if let Some(body) = out.get(first.saturating_add(offset as usize)..) {
-                objects.bodies.entry((object, 0)).or_default().push(body);
+            let start = first.saturating_add(offset as usize);
+            if let Some(body) = out.get(start..) {
+                let mut work = check.work.get();
+                walk(out, start, None, &mut work).map_err(|w| w.error(label))?;
+                check.work.set(work);
+                // hayro would read a stream here, which is not checked.
+                if split(body).is_some_and(|(_, stream)| stream.is_some()) {
+                    return Err(check.unreadable());
+                }
+                let bodies = objects.bodies.entry((object, 0)).or_default();
+                bodies.push(body);
+                if bodies.len() > DEFINITIONS {
+                    return Err(check.unreadable());
+                }
             }
         }
     }
-    let (mut seen, mut open) = (HashMap::new(), HashSet::new());
+    let (mut seen, mut open, mut roots) = (HashMap::new(), HashSet::new(), HashSet::new());
     let bodies = objects.bodies.values().flatten();
     for body in bodies {
         let Some(dict) = Dict::from_bytes(body) else {
             continue;
         };
+        check.keys(&dict)?;
         if name(&dict, "Type", "Type") == b"Pages" {
             check.count(&objects, &dict, &mut seen, &mut open, 0)?;
         }
         // The root of the tree, which need not say what it is.
         match dict.get_raw::<Object<'_>>("Pages") {
-            Some(MaybeRef::Ref(r)) => {
+            Some(MaybeRef::Ref(r)) if roots.insert((r.obj_number, r.gen_number)) => {
                 for root in objects.dicts((r.obj_number, r.gen_number)) {
                     check.count(&objects, &root, &mut seen, &mut open, 0)?;
                 }

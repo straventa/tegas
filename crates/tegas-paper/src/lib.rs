@@ -124,10 +124,9 @@ pub enum Status {
     NoPage,
     /// The page could not be laid over the original.
     NotMatched,
-    /// The page of a scan PDF holds more than pictures, such as visible text, a
-    /// drawing, a note or a layer: a reader could show what would not be
-    /// compared, so nothing was. Invisible text, as text recognition leaves it,
-    /// is allowed.
+    /// The page of a scan PDF is not one picture alone, or the file has a form,
+    /// layers or a script: a reader could show what would not be compared, so
+    /// nothing was. Invisible text, as text recognition leaves it, is allowed.
     NotPictures,
     /// The page shows a `TEGAS` code that is not valid, or several that say
     /// different things. It was not compared.
@@ -191,7 +190,7 @@ fn draw_original(pdf: &input::Pdf, index: usize, limits: &Limits) -> Result<Orig
 /// The page code of each page of an original PDF, read from the page as it is
 /// printed; `None` for a page without exactly one valid code.
 pub fn original_codes(pdf: &[u8], limits: &Limits) -> Result<Vec<Option<Code>>, Error> {
-    let pdf = input::Pdf::open(pdf, limits, "the original PDF")?;
+    let pdf = input::Pdf::original(pdf, limits)?;
     (0..pdf.pages())
         .map(|i| {
             let page = draw_original(&pdf, i, limits)?;
@@ -200,21 +199,23 @@ pub fn original_codes(pdf: &[u8], limits: &Limits) -> Result<Vec<Option<Code>>, 
         .collect()
 }
 
+/// The number of pages of a scan file, within the bounds.
+pub fn scan_pages(scan: &[u8], limits: &Limits) -> Result<usize, Error> {
+    Ok(input::Scan::open(scan, limits)?.pages())
+}
+
 /// Compares each page of `scan` (PDF, PNG or JPEG) with its page of the
 /// `reference` PDF.
 pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Report, Error> {
     let limits = &options.limits;
-    let original = input::Pdf::open(reference, limits, "the original PDF")?;
-    // An XFA form shows other pages in some readers than the ones in the file.
-    let form = scan.starts_with(b"%PDF-") && scan.windows(4).any(|w| w == b"/XFA");
+    let original = input::Pdf::original(reference, limits)?;
     let scan = input::Scan::open(scan, limits)?;
     let count = original.pages() as u32;
     let mut pages = Vec::new();
     // The last reference page that was drawn: clean runs ask for it again.
     let mut drawn: Option<(u32, Original)> = None;
     for index in 0..scan.pages() {
-        let picture = scan.page(index, limits)?.filter(|_| !form);
-        let Some(picture) = picture else {
+        let Some(picture) = scan.page(index, limits)? else {
             pages.push(ScanPage {
                 page: None,
                 code: None,
