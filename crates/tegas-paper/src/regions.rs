@@ -291,6 +291,11 @@ fn join(mut areas: Vec<Area>, w: usize, h: usize) -> Vec<Area> {
 
 pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
     let (w, h) = (ink.reference.w, ink.reference.h);
+    // A page that mostly does not match is not judged at all: what looks added
+    // there may be its own print, out of place.
+    if glyphs.matched() < MATCHED {
+        return vec![region(Kind::Unclear, [0, 0, w, h])];
+    }
     let reference = mask(&ink.reference.px, w, h, INK, false);
     let reference_near = mask(&ink.reference.px, w, h, REFERENCE_NEAR, true);
     let scan = mask(&ink.scan.px, w, h, INK, false);
@@ -358,11 +363,6 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
         }
     }
 
-    // A page that mostly does not match is not judged at all.
-    let lost = glyphs.matched() < MATCHED;
-    if lost {
-        different.clear();
-    }
     let mut out = Vec::new();
     for (kind, areas) in [
         (Kind::Different, different),
@@ -371,12 +371,8 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
     ] {
         out.extend(join(areas, w, h).into_iter().map(|a| region(kind, a)));
     }
-    if lost {
-        out.push(region(Kind::Unclear, [0, 0, w, h]));
-    } else {
-        for cells in groups(|i| doubt[i / w / CELL * gw + i % w / CELL], w, h, CELL) {
-            out.push(region(Kind::Unclear, bounds(&cells, CELL, w, h)));
-        }
+    for cells in groups(|i| doubt[i / w / CELL * gw + i % w / CELL], w, h, CELL) {
+        out.push(region(Kind::Unclear, bounds(&cells, CELL, w, h)));
     }
     out
 }
