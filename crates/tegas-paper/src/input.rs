@@ -214,26 +214,27 @@ impl<'a> Scan<'a> {
     /// One page of the scan, or `None` for a PDF page that holds more than one
     /// picture, or whose picture cannot be decoded.
     pub fn page(&self, index: usize, limits: &Limits) -> Result<Option<Rgb>, Error> {
-        let picture = match self {
-            Scan::Pdf(pdf) => {
-                let Some((placed, long)) = pdf.picture(index, limits)? else {
-                    return Ok(None);
-                };
-                let scale = SCAN_SIDE / long;
-                let (mut drawn, whole) = pdf.render(index, limits, |_| scale)?;
-                if !whole {
-                    return Ok(None);
+        let picture =
+            match self {
+                Scan::Pdf(pdf) => {
+                    let Some((placed, long)) = pdf.picture(index, limits)? else {
+                        return Ok(None);
+                    };
+                    let scale = SCAN_SIDE / long;
+                    let (mut drawn, whole) = pdf.render(index, limits, |_| scale)?;
+                    if !whole {
+                        return Ok(None);
+                    }
+                    // Pixels of the picture for each pixel of the drawing.
+                    drawn.fine = (placed.fine / scale).min(1.0);
+                    drawn.cover = pdf.cover(index, &placed, scale);
+                    drawn
                 }
-                // Pixels of the picture for each pixel of the drawing.
-                drawn.fine = (placed.fine / scale).min(1.0);
-                drawn.cover = pdf.cover(index, &placed, scale);
-                drawn
-            }
-            Scan::Png(data) => catch_unwind(|| png(data, limits))
-                .unwrap_or(Err(Error::Unreadable("the scan")))?,
-            Scan::Jpeg(data) => catch_unwind(|| jpeg(data, limits))
-                .unwrap_or(Err(Error::Unreadable("the scan")))?,
-        };
+                Scan::Png(data) => catch_unwind(|| png(data, limits))
+                    .unwrap_or(Err(Error::Unreadable("the scan")))?,
+                Scan::Jpeg(data) => catch_unwind(|| jpeg(data, limits))
+                    .unwrap_or(Err(Error::Unreadable("the scan")))?,
+            };
         if picture.w < 200 || picture.h < 200 {
             return Err(Error::Unreadable("a scan of under 200 pixels"));
         }

@@ -226,10 +226,14 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
             !fits
         });
         let changes: Vec<Change> = now.iter().map(|e| e.1.clone()).collect();
+        // A batch that is not tried is counted, edit by edit.
+        let drop = |why: &str| now.iter().for_each(|_| run.count("any", why));
         let Some(other) = gen::forge(&gen::apply(&source, &changes), theme, &doc) else {
+            drop("edits dropped: batch did not export");
             continue;
         };
         if gen::page_count(&other) != count {
+            drop("edits dropped: batch changed the page count");
             continue;
         }
         let forged = gen::print(&other, p, PRINT);
@@ -494,9 +498,9 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
             let scan = gen::capture(&sheet, PRINT, how, rng.below(4), &mut rng);
             let page = run.page(&pdf, &scan);
             run.count(label, "edit far from a pen stroke: total");
-            if page.status == Status::DoesNotMatch
-                || gen::over(&page.regions, place, &[Kind::Different])
-            {
+            if page.status == Status::DoesNotMatch {
+                run.count(label, "edit far from a pen stroke: page does not match");
+            } else if gen::over(&page.regions, place, &[Kind::Different]) {
                 run.count(label, "edit far from a pen stroke: Different");
             }
         }

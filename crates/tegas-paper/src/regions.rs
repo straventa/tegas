@@ -372,6 +372,15 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
             continue;
         }
         let area = bounds(&cells, 6, w, h);
+        // Within 4 px of print of the original.
+        let near_print = |x: usize, y: usize| {
+            print.of([
+                x.saturating_sub(4),
+                y.saturating_sub(4),
+                (x + 5).min(w),
+                (y + 5).min(h),
+            ]) > 0
+        };
         let (mut n, mut coloured, mut touches) = (0u32, 0u32, false);
         for &(cx, cy) in &cells {
             for y in cy * 6..((cy + 1) * 6).min(h) {
@@ -383,13 +392,7 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
                     coloured += (ink.chroma.px[y * w + x] > COLOUR) as u32;
                     // Light ink on an even place is clear of any edge, so
                     // the comparison of the print does not see it.
-                    touches |= !faint[y * w + x]
-                        && print.of([
-                            x.saturating_sub(4),
-                            y.saturating_sub(4),
-                            (x + 5).min(w),
-                            (y + 5).min(h),
-                        ]) > 0;
+                    touches |= !faint[y * w + x] && near_print(x, y);
                 }
             }
         }
@@ -406,12 +409,7 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
                     for x in cx * 6..((cx + 1) * 6).min(w) {
                         if added[y * w + x] {
                             pens[y * w + x] = true;
-                            touching |= print.of([
-                                x.saturating_sub(4),
-                                y.saturating_sub(4),
-                                (x + 5).min(w),
-                                (y + 5).min(h),
-                            ]) > 0;
+                            touching |= near_print(x, y);
                         }
                     }
                 }

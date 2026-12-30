@@ -131,7 +131,21 @@ enum Token<'a> {
 fn regular(b: u8) -> bool {
     !matches!(
         b,
-        0 | 9 | 10 | 12 | 13 | 32 | b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+        0 | 9
+            | 10
+            | 12
+            | 13
+            | 32
+            | b'('
+            | b')'
+            | b'<'
+            | b'>'
+            | b'['
+            | b']'
+            | b'{'
+            | b'}'
+            | b'/'
+            | b'%'
     )
 }
 
@@ -247,15 +261,11 @@ impl<'a> Reader<'a> {
 fn harmless(set: &Dict<'_>) -> bool {
     set.keys().all(|key| match &*key {
         b"Type" | b"AIS" | b"TK" | b"SA" | b"OP" | b"op" | b"OPM" | b"SM" => true,
-        b"CA" | b"ca" => set
-            .get::<Number>(&*key)
-            .is_some_and(|n| n.as_f64() == 1.0),
+        b"CA" | b"ca" => set.get::<Number>(&*key).is_some_and(|n| n.as_f64() == 1.0),
         b"BM" => set
             .get::<Name<'_>>(&*key)
             .is_some_and(|n| matches!(&*n, b"Normal" | b"Compatible")),
-        b"SMask" => set
-            .get::<Name<'_>>(&*key)
-            .is_some_and(|n| &*n == b"None"),
+        b"SMask" => set.get::<Name<'_>>(&*key).is_some_and(|n| &*n == b"None"),
         _ => false,
     })
 }
@@ -369,8 +379,7 @@ fn read<'a>(data: &'a [u8], resources: &Dict<'_>) -> Option<(Name<'a>, M)> {
 fn sides(picture: &Stream<'_>) -> Option<(u32, u32)> {
     let dict = picture.dict();
     let other = ["SMask", "Mask", "SMaskInData", "OC", "Alternates", "OPI"];
-    if other.iter().any(|k| dict.contains_key(k))
-        || &*dict.get::<Name<'_>>("Subtype")? != b"Image"
+    if other.iter().any(|k| dict.contains_key(k)) || &*dict.get::<Name<'_>>("Subtype")? != b"Image"
     {
         return None;
     }
@@ -392,23 +401,25 @@ fn sides(picture: &Stream<'_>) -> Option<(u32, u32)> {
             name
         }
     };
-    let parms = dict
-        .get::<Dict<'_>>("DecodeParms")
-        .or_else(|| dict.get::<Array<'_>>("DecodeParms")?.iter::<Dict<'_>>().next());
+    let parms = dict.get::<Dict<'_>>("DecodeParms").or_else(|| {
+        dict.get::<Array<'_>>("DecodeParms")?
+            .iter::<Dict<'_>>()
+            .next()
+    });
     let fits = match &*filter {
         b"FlateDecode" => true,
         // Readers take the size from the frame of a JPEG, not from the file.
-        b"DCTDecode" => {
-            guard::jpeg_size(&picture.raw_data()) == Some((u64::from(w), u64::from(h)))
-        }
+        b"DCTDecode" => guard::jpeg_size(&picture.raw_data()) == Some((u64::from(w), u64::from(h))),
         b"CCITTFaxDecode" => {
-            let get = |key, absent| parms.as_ref().map_or(Some(absent), |p| {
-                if p.contains_key(key) {
-                    p.get::<u32>(key)
-                } else {
-                    Some(absent)
-                }
-            });
+            let get = |key, absent| {
+                parms.as_ref().map_or(Some(absent), |p| {
+                    if p.contains_key(key) {
+                        p.get::<u32>(key)
+                    } else {
+                        Some(absent)
+                    }
+                })
+            };
             get("Columns", 1728) == Some(w) && get("Rows", h) == Some(h)
         }
         _ => false,
@@ -478,7 +489,10 @@ impl Budget<'_> {
                 continue;
             };
             let dict = object.dict();
-            if dict.get::<Name<'_>>("Subtype").is_none_or(|n| &*n != b"Form") {
+            if dict
+                .get::<Name<'_>>("Subtype")
+                .is_none_or(|n| &*n != b"Form")
+            {
                 continue;
             }
             if depth == DEPTH {
