@@ -19,7 +19,9 @@ test.afterEach(() => expect(failures).toEqual([]));
 /** The logo stands in the header, and the Straventa line at the end. */
 async function branded(page: Page): Promise<void> {
   await expect(page.getByRole("banner").getByRole("img", { name: "Tegas" })).toBeVisible();
-  const by = page.getByRole("contentinfo").getByRole("link", { name: "An open source project by Straventa" });
+  const lang = await page.locator("html").getAttribute("lang");
+  const words = lang === "id" ? "Proyek sumber terbuka oleh" : "An open source project by";
+  const by = page.getByRole("contentinfo").getByRole("link", { name: `${words} Straventa` });
   await expect(by).toHaveAttribute("href", "https://straventa.com");
   const picture = by.getByRole("img");
   await picture.scrollIntoViewIfNeeded();
