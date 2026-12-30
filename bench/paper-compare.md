@@ -5,6 +5,10 @@ numbers are from made-up paper only. **No real printer, scanner, phone or pen
 was used**, so they do not show how well it does on real paper. The real paper
 test of the design (section e) is still to be done.
 
+**Out of date.** The numbers below are from before the review fixes on
+`ci/paper-fixes`. The report half, `tests/fresh` and `tests/fresh2` have not
+been run on the fixed code. Only the tuning half was (at the end of this file).
+
 ## How
 
 - **Report half**: 22 samples of `conformance/samples`, each in five themes (110
@@ -126,3 +130,29 @@ lay over it. So the counts are not the same pages.
 - Text moved from its neighbours shows as Different; it has no kind of its own.
 - No fuzz target yet, and `cargo deny` was not run. The crate builds for
   wasm32, but was not run there.
+
+## Tuning half after the review fixes (not a result)
+
+39 sample-theme pairs, settings partly tuned on these pages, so it says nothing
+about pages that were not looked at. Run before the last two changes (when print
+does not match, and Covered for a letter at the edge of a stroke). Scan, phone:
+
+- Digit, letter, word edits not marked: 0 of 328 found pages compared, 3 of 319;
+  not compared 5 and 14 of 333.
+- Punctuation edits not marked: 1 and 3 of 166.
+- Clean pages with a false Different: 0 and 0 of 234. A false "does not match":
+  0 and 3 of 234; the rule was then made stricter, and on the logged figures of
+  those pages it no longer holds.
+- Signature on blank paper with a Different: 2 of 59 and 2 of 58 (**over** the
+  2 % bar for scans).
+- Print under pen or stamp not reported: 0 of 58, 4 of 56.
+- Added grey #A8 and #C0 and a pale pen: all marked on scans; phone 32 of 35, 33
+  of 34, 36 of 39. White on dark: 10 of 10, 8 of 10. A side cut off by 15 mm:
+  reported 78 of 78. A change far from a long pen line: Different 14 and 13 of 15.
+- Another version: rejected by its code 39 of 39.
+- A compare took 3.6 s at the median and 7.7 s at the 95th percentile, on a
+  machine with a load of 20 or more.
+
+The faintest ink found by design is about 35 levels of 255 from the level around
+it, on an even place at least 0.5 mm from any print; nearer print only dark ink
+and the tile comparison see it.

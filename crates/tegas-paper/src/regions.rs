@@ -33,6 +33,9 @@ pub const MATCHED: f32 = 0.75;
 /// Print is Covered only if added pen ink lies this near the differing place:
 /// 1 mm, about what a stroke and its blur spread.
 const UNDER: usize = 12;
+/// A group of differing pixels no larger than a letter, 4 mm, goes as one with
+/// the part of it that is most: the blur of a stroke reaches a little past 1 mm.
+const LETTER: f64 = 4.0;
 /// A part of the sheet outside the picture counts when it is wider than 2 mm:
 /// half of that, on each side of a pixel.
 const UNSEEN: usize = 12;
@@ -453,10 +456,27 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
                 ]) > 0
         })
         .collect();
-    for cells in groups(|i| under[i], w, h, 6) {
+    let (near, all) = (Sums::new(&under, w, h), Sums::new(&bad, w, h));
+    let mut split = vec![false; w * h];
+    for cells in groups(|i| bad[i], w, h, 6) {
+        let area = bounds(&cells, 6, w, h);
+        let small = (area[2] - area[0]).max(area[3] - area[1]) as f64 <= LETTER * MM;
+        if small && near.of(area) * 2 >= all.of(area) {
+            covered.push(area);
+        } else if small || near.of(area) == 0 {
+            different.push(area);
+        } else {
+            for &(cx, cy) in &cells {
+                for y in cy * 6..((cy + 1) * 6).min(h) {
+                    split[y * w + cx * 6..y * w + ((cx + 1) * 6).min(w)].fill(true);
+                }
+            }
+        }
+    }
+    for cells in groups(|i| split[i] && under[i], w, h, 6) {
         covered.push(bounds(&cells, 6, w, h));
     }
-    for cells in groups(|i| bad[i] && !under[i], w, h, 6) {
+    for cells in groups(|i| split[i] && bad[i] && !under[i], w, h, 6) {
         different.push(bounds(&cells, 6, w, h));
     }
 

@@ -30,10 +30,15 @@ const FITS: f32 = 0.93;
 const GAIN: f32 = 0.03;
 /// Print on a scan is darker than print drawn: its weight is this power.
 const TONER: f32 = 1.15;
-/// The print does not match, and is not merely unreadable, when this share of
-/// the tiles fits and this share of the others is dark and sharp. Tuned on the
-/// tuning half, so that no clean page gets it.
-const IN_PLACE: f32 = 0.2;
+/// The print does not match, and is not merely unreadable, when the page can be
+/// cut across so that above the cut almost every tile fits, as print that has
+/// not moved does on a picture that is laid right, and under it few do; each
+/// part holds this share of the tiles at least; and this share of the tiles that
+/// fail is dark and sharp. Tuned on the tuning half, where a picture that could
+/// not be fitted never fits so well above any cut.
+const PART: f32 = 0.1;
+const ABOVE: f32 = 0.98;
+const UNDER: f32 = 0.4;
 const READABLE: f32 = 0.6;
 /// A tile with ink: this far between its lightest and darkest pixel.
 const INKED: u8 = 95;
@@ -71,9 +76,26 @@ impl Glyphs {
         }
     }
 
-    /// Whether the print can be read and is not the original's: a part of the
-    /// page fits, so the picture is laid right, and most of the tiles that do
-    /// not fit hold dark and sharp print.
+    /// Whether the print fits from the top down to some line, and not below.
+    fn breaks_off(&self) -> bool {
+        // The tiles are in rows from the top down.
+        let all = self.tiles.len();
+        let good = self.tiles.iter().filter(|t| t.fit > GOOD).count();
+        let part = (PART * all as f32) as usize;
+        let mut above = 0;
+        self.tiles.windows(2).enumerate().any(|(i, pair)| {
+            above += (pair[0].fit > GOOD) as usize;
+            let (cut, under) = (i + 1, all - i - 1);
+            pair[0].y != pair[1].y
+                && cut >= part
+                && under >= part
+                && above as f32 >= ABOVE * cut as f32
+                && (good - above) as f32 <= UNDER * under as f32
+        })
+    }
+
+    /// Whether the print can be read and is not the original's, as after a
+    /// removed line.
     pub fn mismatch(&self, scan: &Gray) -> bool {
         let failing: Vec<&Tile> = self.tiles.iter().filter(|t| t.fit <= GOOD).collect();
         let sharp = |t: &&&Tile| {
@@ -90,8 +112,7 @@ impl Glyphs {
             }
             high - low >= INKED && step as f64 >= SHARP * (high - low) as f64
         };
-        let good = self.tiles.len() - failing.len();
-        good as f32 >= IN_PLACE * self.tiles.len() as f32
+        self.breaks_off()
             && failing.iter().filter(sharp).count() as f32 >= READABLE * failing.len() as f32
     }
 
