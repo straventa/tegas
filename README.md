@@ -40,7 +40,7 @@ On macOS and Linux:
 curl -fsSL https://raw.githubusercontent.com/straventa/tegas/main/install.sh | sh
 ```
 
-The [script](install.sh) downloads the latest release, checks its SHA-256 sum and puts `tegas` in `~/.local/bin`, without `sudo`. `TEGAS_VERSION=v0.4.0` before `sh` picks a release, and `TEGAS_BIN=DIR` another folder.
+The [script](install.sh) downloads the latest release, checks its SHA-256 sum and puts `tegas` in `~/.local/bin`, without `sudo`. `TEGAS_VERSION=v0.4.1` before `sh` picks a release, and `TEGAS_BIN=DIR` another folder.
 
 Or with [Homebrew](https://brew.sh):
 
@@ -74,7 +74,7 @@ In GitHub Actions, this checks every `.tegas` file of a repository and marks the
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: straventa/tegas@v0.4.0
+- uses: straventa/tegas@v0.4.1
   with:
     files: "**/*.tegas" # the default
 ```
@@ -249,8 +249,9 @@ Tegas itself uses the network only in `seal`, `sign`, `reject`, `trust add` and 
 
 ## Release notes
 
-0.4.0:
+0.4.1:
 
+- 0.4.0 was not published: this is the first release with the changes below. In its last check, one of about 220 sample PDFs came out with other bytes on one build machine, and not again in many thousands of tries. The cause is not known. So `seal` and `finalize` now make each PDF two times and refuse if they differ (S3009), and `verify` tries a second time before it says that a PDF was not made from its source.
 - New profiles `uat@1.1`, `handover@1.1` and `acceptance-record@1.0`. They show a word for each value in English and Indonesian, name the document type in words, and have places to sign by pen. See [Sign on paper and by login](docs/guides/paper-and-digital-signing.md). `tegas new uat` and `tegas new handover` now give version 1.1. Version 1.0 stays as it is.
 - A new column type `handwritten`: a box that is filled with a pen after printing. It is not a signature. A table of signers with such a `signature` column is shown as sign-off blocks beside each other, in the look of the theme.
 - Lines that start with `>` make a note, and `contents: N` in the front matter lists the headings before the text.
@@ -262,8 +263,8 @@ Tegas itself uses the network only in `seal`, `sign`, `reject`, `trust add` and 
 - The engine is now 0.3.0. It prints every document that 0.2.0 could print with the same bytes, so this version still checks, signs and finalizes files that 0.2.0 sealed.
 - An installed Tegas 0.3.0 does not know the new things. Update it first:
   - `check` of a `.tegas` file reports the new profiles as not known (T2001), a note as a block that is not in the format (T1301), and `handwritten` as not a type (T1501).
-  - `verify` of a file that 0.4.0 sealed never checks its PDF (S3007). With `uat@1.1` or `handover@1.1` the profile is newer (S3003). With `acceptance-record@1.0` it wrongly says that the profile cannot be trusted (S3002). With a note, or another new part of the format, it wrongly reports problems in the document (S3001).
-  - A final PDF made by 0.4.0 is not checked (S7004), also for a file that 0.2.0 sealed.
+  - `verify` of a file that 0.4.1 sealed never checks its PDF (S3007). With `uat@1.1` or `handover@1.1` the profile is newer (S3003). With `acceptance-record@1.0` it wrongly says that the profile cannot be trusted (S3002). With a note, or another new part of the format, it wrongly reports problems in the document (S3001).
+  - A final PDF made by 0.4.1 is not checked (S7004), also for a file that 0.2.0 sealed.
 
 0.3.0:
 

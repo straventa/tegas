@@ -51,6 +51,16 @@ impl World {
         signers: &[&str],
         previous: Option<&[u8]>,
     ) -> Result<Vec<u8>> {
+        self.seal_with(&self.engine, source, signers, previous)
+    }
+
+    fn seal_with(
+        &self,
+        engine: &dyn Renderer,
+        source: &str,
+        signers: &[&str],
+        previous: Option<&[u8]>,
+    ) -> Result<Vec<u8>> {
         seal(
             SealInput {
                 source: source.as_bytes(),
@@ -61,7 +71,7 @@ impl World {
                 profiles: &|id| (id == "site-note@1.0").then(|| PROFILE.into()),
                 themes: &|id| tegas_theme::builtin_theme(id).map(Vec::from),
             },
-            &self.engine,
+            engine,
         )
     }
 
@@ -105,6 +115,85 @@ fn codes(report: &Report) -> Vec<Code> {
 }
 
 const ALL: [&str; 3] = [BUDI, SITI, ADI];
+
+/// An engine on a computer with a fault: the next `spoilt` PDFs have a wrong byte.
+struct Faulty {
+    engine: FakeEngine,
+    spoilt: std::cell::Cell<usize>,
+}
+
+impl Faulty {
+    fn new(spoilt: usize) -> Faulty {
+        Faulty {
+            engine: FakeEngine::default(),
+            spoilt: spoilt.into(),
+        }
+    }
+
+    fn pass(&self, mut pdf: Vec<u8>) -> Vec<u8> {
+        if let Some(left) = self.spoilt.get().checked_sub(1) {
+            self.spoilt.set(left);
+            *pdf.last_mut().unwrap() ^= 1;
+        }
+        pdf
+    }
+}
+
+impl Renderer for Faulty {
+    fn version(&self) -> &str {
+        self.engine.version()
+    }
+
+    fn released(&self) -> &[&str] {
+        self.engine.released()
+    }
+
+    fn same_bytes(&self) -> &[&str] {
+        self.engine.same_bytes()
+    }
+
+    fn render(&self, input: &RenderInput) -> std::result::Result<Vec<u8>, String> {
+        self.engine.render(input).map(|pdf| self.pass(pdf))
+    }
+
+    fn add_signature_page(
+        &self,
+        base: &[u8],
+        page: &SignaturePage,
+        attach: Option<&[u8]>,
+    ) -> std::result::Result<Vec<u8>, String> {
+        self.engine
+            .add_signature_page(base, page, attach)
+            .map(|pdf| self.pass(pdf))
+    }
+}
+
+#[test]
+fn a_pdf_that_came_out_wrong_once_is_not_sealed_and_blames_no_file() {
+    let w = World::new();
+    let sealed = |spoilt| w.seal_with(&Faulty::new(spoilt), SOURCE, &[BUDI], None);
+    assert_eq!(sealed(1).unwrap_err().code, Code::S3009);
+    let good = sealed(0).unwrap();
+    assert_eq!(good, w.seal(&[BUDI], None).unwrap());
+
+    let signed = w.sign(&w.sign(&good, HANA), BUDI);
+    let answer = |file: &[u8], spoilt| {
+        let engine = Faulty::new(spoilt);
+        let options = VerifyOptions {
+            renderer: Some(&engine),
+            ..w.options()
+        };
+        verify(file, &options).pdf_matches_source
+    };
+    assert_eq!(answer(&signed, 0), "yes");
+    assert_eq!(answer(&signed, 1), "yes");
+    assert_eq!(answer(&signed, 2), "no");
+
+    let plan = finalize_plan(&signed, false, &w.options()).unwrap();
+    let made = |spoilt| plan.make(&Faulty::new(spoilt));
+    assert_eq!(made(1).unwrap_err().code, Code::S3009);
+    assert!(made(0).is_ok());
+}
 
 #[test]
 fn full_round() {

@@ -105,13 +105,26 @@ pub fn seal(input: SealInput, renderer: &dyn Renderer) -> Result<Vec<u8>> {
         return Err(problem);
     }
     container.statement.check()?;
-    container.pdf = render(&container, renderer)?;
+    container.pdf = twice(|| render(&container, renderer))?;
     container.statement.files = container.entries();
     container.statement_bytes = container.statement.to_bytes();
     let bytes = container.to_bytes()?;
     // What was written must be readable again, with all limits.
     Container::open(&bytes)?;
     Ok(bytes)
+}
+
+/// Makes a PDF two times. A PDF that came out wrong once, through a fault of the
+/// computer, would never verify, so it must not get into a sealed file.
+fn twice(make: impl Fn() -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+    let pdf = make()?;
+    if make()? != pdf {
+        return fail(
+            Code::S3009,
+            "The PDF came out different the second time, so nothing was written. Try again",
+        );
+    }
+    Ok(pdf)
 }
 
 pub(crate) fn render(container: &Container, renderer: &dyn Renderer) -> Result<Vec<u8>> {
@@ -793,14 +806,16 @@ impl FinalizePlan {
         if engine_age(&self.page.engine, Some(renderer)) != EngineAge::Same {
             return fail(Code::S3009, "The plan was made for another engine version");
         }
-        let made = renderer
-            .add_signature_page(&self.base, &self.page, self.attach.as_deref())
-            .or_else(|why| {
-                fail(
-                    Code::S3009,
-                    format!("The signature page could not be made: {why}"),
-                )
-            })?;
+        let made = twice(|| {
+            renderer
+                .add_signature_page(&self.base, &self.page, self.attach.as_deref())
+                .or_else(|why| {
+                    fail(
+                        Code::S3009,
+                        format!("The signature page could not be made: {why}"),
+                    )
+                })
+        })?;
         if !made.starts_with(&self.base) || made.len() == self.base.len() {
             return fail(Code::S3009, "The engine changed the sealed pages");
         }
