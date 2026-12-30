@@ -45,29 +45,37 @@
 
 // The footer of a page with a code: the title, then the page and the code, and
 // the QR code at the right. A centered footer has as much room left of the text.
-#let coded-footer() = {
-  // The page and the code stay on one line.
-  let numbers = box({
-    counter(page).display("1/1", both: true)
+// Where the page and the code do not fit on one line, they take two, and the
+// code gets as small as its column needs.
+#let coded-footer() = layout(room => {
+  let number = counter(page).display("1/1", both: true)
+  let code-text(size) = box(text(font: d.mono, size: size, features: (calt: 0), d.code.text))
+  let one = box({
+    number
     h(1.5em)
-    text(font: d.mono, features: (calt: 0), d.code.text)
+    code-text(text.size)
   })
+  let centered = lay.footer == "centered"
+  // On a narrow page the room left of a centered text goes to the text.
+  let spare = if centered and measure(one).width <= room.width - 2 * side - 8mm { side } else { 0mm }
+  let column = room.width - side - spare - if centered { 8mm } else { 4mm }
+  let numbers = if measure(one).width <= column { one } else {
+    let full = measure(code-text(text.size)).width
+    block(number)
+    block(above: 0.5em, code-text(text.size * calc.min(1.0, column / full)))
+  }
   let words = {
     block(footer-title())
     block(above: 0.5em, numbers)
   }
   // The first pass has no QR codes yet.
   let code = qr(d.code.pages.at(counter(page).get().first() - 1, default: ()))
-  if lay.footer == "centered" {
-    // On a narrow page the room left of the text goes to the text.
-    layout(room => {
-      let spare = if measure(numbers).width <= room.width - 2 * side - 8mm { side } else { 0mm }
-      grid(columns: (spare, 1fr, side), column-gutter: 4mm, align: (left + bottom, center + bottom, right + bottom), [], words, code)
-    })
+  if centered {
+    grid(columns: (spare, 1fr, side), column-gutter: 4mm, align: (left + bottom, center + bottom, right + bottom), [], words, code)
   } else {
     grid(columns: (1fr, side), column-gutter: 4mm, align: (left + bottom, right + bottom), words, code)
   }
-}
+})
 
 // Page furniture. It is behind the text, in the margins, and is an artifact.
 #let edge = if lay.edge == "top" {
@@ -98,7 +106,8 @@
   fill: th.background,
   background: edge,
   footer: context {
-    set text(size: th.footer, fill: th.muted)
+    // With a page code the footer has room for three lines of 14 pt.
+    set text(size: if "code" in d { calc.min(th.footer, 14pt) } else { th.footer }, fill: th.muted)
     if lay.footer == "ruled" { line(length: 100%, stroke: 0.75pt + th.accent); v(-0.6em) }
     if "code" in d { coded-footer() } else {
       grid(

@@ -45,7 +45,8 @@ pub struct Stamp {
     /// written into the PDF; only a hash of it is.
     pub id: String,
     /// The hash of `tegas_core::page_code::page_code`. It is printed only if
-    /// the document asks for a page code.
+    /// the document asks for a page code, and such a document has no PDF
+    /// without it.
     pub page_code: Option<[u8; 32]>,
 }
 

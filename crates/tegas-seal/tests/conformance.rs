@@ -249,6 +249,35 @@ fn parts() {
         tegas_core::page_code::payload(&hash, 2, 5),
         text("page-code-payload")
     );
+
+    // CRLF line ends, a table that is not padded and two files whose names
+    // differ by case, so the check has errors, but the hash is defined.
+    let source = text("page-two-source").as_bytes();
+    assert_eq!(
+        tegas_core::format(source).unwrap(),
+        text("page-two-standard")
+    );
+    let files = [("b.png", "page-two-lower"), ("B.png", "page-two-upper")]
+        .map(|(name, key)| (name.to_string(), text(key).as_bytes().to_vec()))
+        .into();
+    let report = tegas_core::check(
+        source,
+        &tegas_core::Options {
+            profiles: &tegas_core::builtin_profile,
+            attachments: &["b.png".to_string(), "B.png".to_string()],
+            baseline: None,
+        },
+    );
+    let hash = tegas_core::page_code::page_code(
+        source,
+        &report,
+        &|_| Some(text("page-code-profile").as_bytes().to_vec()),
+        text("page-code-theme-id"),
+        text("page-code-theme").as_bytes(),
+        &files,
+    )
+    .unwrap();
+    assert_eq!(hash.to_vec(), bytes("page-two-hash"));
 }
 
 /// Every code in the spec is one of the crate, with the same words.

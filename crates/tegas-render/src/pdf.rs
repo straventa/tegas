@@ -964,8 +964,14 @@ pub fn render_pdf(
     stamp: &Stamp,
 ) -> Result<Vec<u8>, RenderError> {
     let (mut data, maths, wanted) = document_data(report, theme, attachments)?;
-    let Some(hash) = stamp.page_code.filter(|_| wanted) else {
+    if !wanted {
         return Ok(compile(theme, data, stamp, STANDARD, maths)?.0);
+    }
+    // Never a PDF without the code that the document asks for.
+    let Some(hash) = stamp.page_code else {
+        return Err(RenderError::BadInput(
+            "The document asks for a page code, but none could be made. Attach every file it names",
+        ));
     };
     // Each QR code names the number of pages, so the first pass counts them.
     // The place of a code has a fixed size, so the second pass cannot differ.

@@ -243,7 +243,8 @@ fn export(request: &Request) -> Result<Json, String> {
             .unwrap_or(tegas_theme::DEFAULT_THEME);
         let bytes =
             theme(&own_themes, id).ok_or_else(|| format!("the theme `{id}` was not found"))?;
-        Theme::parse(id, &bytes).map_err(|e| e.to_string())
+        let theme = Theme::parse(id, &bytes).map_err(|e| e.to_string())?;
+        Ok::<_, String>((theme, id.to_string(), bytes))
     };
     // The pictures of a LaTeX file, which must be beside it.
     let mut beside = Vec::new();
@@ -260,23 +261,21 @@ fn export(request: &Request) -> Result<Json, String> {
                 .map_err(|e| e.to_string())?
                 .into_bytes()
         }
-        (None, "md") => tegas_render::render_markdown(&report, &look()?)
+        (None, "md") => tegas_render::render_markdown(&report, &look()?.0)
             .map_err(|e| e.to_string())?
             .into_bytes(),
         (None, "latex") => {
-            let latex = tegas_render::render_latex(&report, &look()?, &files)
+            let latex = tegas_render::render_latex(&report, &look()?.0, &files)
                 .map_err(|e| tegas_render::why_not_made(&source, &e))?;
             beside = latex.files;
             warnings = latex.warnings;
             latex.tex.into_bytes()
         }
-        (None, "html") => tegas_render::render_html(&report, &look()?, &files)
+        (None, "html") => tegas_render::render_html(&report, &look()?.0, &files)
             .map_err(|e| e.to_string())?
             .into_bytes(),
         (None, "pdf") => {
-            let look = look()?;
-            let id = format!("{}@{}", look.name, look.version);
-            let bytes = theme(&own_themes, &id).unwrap_or_default();
+            let (look, id, bytes) = look()?;
             let profiles = |id: &str| profile(&own_profiles, id);
             let stamp = engine::page_stamp(&source, &report, &profiles, &id, &bytes, &files);
             tegas_render::render_pdf(&report, &look, &files, &stamp)

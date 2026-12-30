@@ -61,7 +61,13 @@ Add `page-code: yes` to the front matter:
 page-code: yes
 ```
 
-Each page of the PDF then has, at the foot, the title, the page number as `2/5`, a code such as `7K3M-9QXA-02TD-WZ5H` and a QR code. They say which document and which page a printed sheet claims to be. A loose page, a page of another version or a missing page can be seen.
+Each page of the PDF then has, at the foot, the title, the page number as `2/5`, a code such as `7K3M-9QXA-02TD-WZ5H` and a QR code. They say which document and which page a printed sheet claims to be.
+
+The code helps to find sheets that were mixed up or lost by mistake. It does not stop a person who copies a code.
+
+- Print all sheets from one PDF. Another engine version may break the pages elsewhere and print the same code.
+- The 16 printed characters are for a quick look. An author can make two documents that share them. A real check compares all 52 characters in the QR code.
+- A signature page has no code and is not counted in `2/5`.
 
 **The code never proves that the words on the paper are unchanged.** Anyone can copy the code and the QR code onto a page with other words. To know what the paper should say, compare it with the PDF of the sealed file or export the source again, and read both.
 

@@ -148,7 +148,7 @@ impl Preview {
     }
 
     pub fn html(&self, source: &[u8]) -> Result<String, String> {
-        let (report, theme) = self.open(source)?;
+        let (report, theme, ..) = self.open(source)?;
         tegas_render::render_html(&report, &theme, &self.names)
             .map_err(|e| error(None, &e.to_string()))
     }
@@ -156,7 +156,7 @@ impl Preview {
     /// The fonts of the style of this text that the HTML does not carry, one on
     /// each line. The page loads them, or says that another font is shown.
     pub fn left_out(&self, source: &[u8]) -> Result<String, String> {
-        let (_, theme) = self.open(source)?;
+        let (_, theme, ..) = self.open(source)?;
         Ok(tegas_render::fonts_left_out(&theme).join("\n"))
     }
 
@@ -188,10 +188,10 @@ impl Preview {
     /// pictures is a zip of the .tex file and the pictures. Only the module with
     /// the PDF engine makes a PDF.
     pub fn document(&self, source: &[u8], format: &str) -> Result<Vec<u8>, String> {
-        let (report, theme) = self.open(source)?;
+        let (report, theme, id, bytes) = self.open(source)?;
         let fail = |e: tegas_render::RenderError| error(None, &e.to_string());
         match format {
-            "pdf" => self.pdf(source, &report, &theme),
+            "pdf" => self.pdf(source, &report, &theme, (&id, bytes)),
             "docx" => {
                 let files: Vec<_> = self.names.clone().into_iter().collect();
                 let profiles = |id: &str| profile_of(&self.names, id);
@@ -223,21 +223,26 @@ impl Preview {
 impl Preview {
     /// The same call as `tegas export pdf`, so the bytes are the same.
     #[cfg(feature = "engine")]
-    fn pdf(&self, source: &[u8], report: &Report, theme: &Theme) -> Result<Vec<u8>, String> {
-        let id = format!("{}@{}", theme.name, theme.version);
-        let bytes = tegas_theme::builtin_theme(&id).unwrap_or_default();
+    fn pdf(
+        &self,
+        source: &[u8],
+        report: &Report,
+        theme: &Theme,
+        (id, bytes): (&str, &[u8]),
+    ) -> Result<Vec<u8>, String> {
         let profiles = |id: &str| profile_of(&self.names, id);
-        let stamp = crate::engine::page_stamp(source, report, &profiles, &id, bytes, &self.names);
+        let stamp = crate::engine::page_stamp(source, report, &profiles, id, bytes, &self.names);
         tegas_render::render_pdf(report, theme, &self.names, &stamp)
             .map_err(|e| error(None, &tegas_render::why_not_made(source, &e)))
     }
 
     #[cfg(not(feature = "engine"))]
-    fn pdf(&self, _: &[u8], _: &Report, _: &Theme) -> Result<Vec<u8>, String> {
+    fn pdf(&self, _: &[u8], _: &Report, _: &Theme, _: (&str, &[u8])) -> Result<Vec<u8>, String> {
         Err(error(None, "The PDF needs the PDF engine."))
     }
 
-    fn open(&self, source: &[u8]) -> Result<(Report, Theme), String> {
+    /// The checked document and its theme, with the theme's name and bytes.
+    fn open(&self, source: &[u8]) -> Result<(Report, Theme, String, &'static [u8]), String> {
         let names: Vec<&str> = self.names.keys().map(String::as_str).collect();
         let report = check_with(source, &names.join("\n"), &self.names);
         let id = report
@@ -248,7 +253,8 @@ impl Preview {
         let bytes = tegas_theme::builtin_theme(id)
             .ok_or_else(|| error(None, "This page knows only the built-in themes."))?;
         let theme = Theme::parse(id, bytes).map_err(|e| error(None, &e.to_string()))?;
-        Ok((report, theme))
+        let id = id.to_string();
+        Ok((report, theme, id, bytes))
     }
 }
 

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 
+use crate::profile::wants_page_code;
 use crate::Report;
 
 /// The letters of base32 as Crockford chose them: no I, L, O or U.
@@ -24,10 +25,8 @@ pub fn frame(label: &str, parts: &[&[u8]]) -> Vec<u8> {
 /// The hash of a document that asks for a page code with `page-code: yes`.
 /// `profiles` gives the bytes of the profile of the document, `theme` is the
 /// theme it is shown with, and `files` holds at least the files it names.
-/// `None` when the document asks for no code, or when a part is missing.
-///
-/// A profile that declares the key takes it over. The caller's renderer knows
-/// that and prints no code then.
+/// `None` when the document asks for no code, also because its profile
+/// declares the key and so takes it over, or when a part is missing.
 pub fn page_code(
     source: &[u8],
     report: &Report,
@@ -37,7 +36,7 @@ pub fn page_code(
     files: &BTreeMap<String, Vec<u8>>,
 ) -> Option<[u8; 32]> {
     let document = report.document.as_ref()?;
-    if document.front_value("page-code") != Some("yes") {
+    if !wants_page_code(document, report.profile.as_ref()) {
         return None;
     }
     let standard = crate::format(source).ok()?;

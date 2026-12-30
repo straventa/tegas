@@ -200,6 +200,12 @@ def main():
     printed = "-".join(letters[i:i + 4] for i in range(0, 16, 4))
     check(printed == parts["page-code-printed"], "parts: page-code-printed")
     check(f"TEGAS1 2/5 {letters}" == parts["page-code-payload"], "parts: page-code-payload")
+    two = {k[len("page-two-"):]: v.encode() for k, v in parts.items() if k.startswith("page-two-")}
+    check(b"\r\n" in two["source"] and two["source"] != two["standard"], "parts: page-two-standard")
+    framed = frame("tegas-page-code-v1", sha(two["standard"]), b"blank@1.0", sha(text["profile"]),
+                   text["theme-id"], sha(text["theme"]), b"B.png", sha(two["upper"]),
+                   b"b.png", sha(two["lower"]))
+    check(sha(framed).hex() == parts["page-two-hash"], "parts: page-two-hash")
 
     rows = json.loads((HERE / "lists.json").read_text())
     used = {r["code"] for r in rows if r["code"]}
