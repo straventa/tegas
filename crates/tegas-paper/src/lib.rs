@@ -130,6 +130,10 @@ pub enum Status {
     /// The page shows a `TEGAS` code that is not valid, or several that say
     /// different things. It was not compared.
     BadCode,
+    /// The print can be read and is not that of the original, such as after a
+    /// removed line, so that nothing under it lines up. It is marked Unclear as
+    /// a whole, but it is a difference, not a poor scan.
+    DoesNotMatch,
 }
 
 #[derive(Clone, Debug)]

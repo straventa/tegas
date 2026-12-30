@@ -1,7 +1,7 @@
 //! Sorting what differs into regions, and drawing them.
 
 use crate::fit::{self, H};
-use crate::glyph::Glyphs;
+use crate::glyph::{Glyphs, SHARP};
 use crate::image::Rgb;
 use crate::ink::Ink;
 use crate::level;
@@ -28,10 +28,8 @@ const FAINT_AREA: f64 = 0.12;
 const FAINT: u32 = 95;
 /// Below this, there is no ink at all.
 const BLANK: u32 = 35;
-/// The steepest edge of a sharp block, as a part of its contrast.
-const SHARP: f64 = 0.22;
 /// Under this share of well matching tiles, the page is not judged.
-const MATCHED: f32 = 0.75;
+pub const MATCHED: f32 = 0.75;
 /// Print is Covered only if added pen ink lies this near the differing place:
 /// 1 mm, about what a stroke and its blur spread.
 const UNDER: usize = 12;
@@ -45,6 +43,15 @@ const ONE_BOX: f64 = 40.0;
 const PIECE: usize = 95;
 /// The side of the cells that are judged unclear: 12 mm.
 const CELL: usize = 142;
+/// Added ink whose colour is this far from grey is pen or stamp, not toner: a
+/// JPEG of black print stays well under it.
+const COLOUR: u8 = 55;
+/// A cell with less dark print than this, about a short word, is not judged.
+const PRINTED: u32 = 80;
+/// Print of a cell that may be outside the picture unnoticed: a speck.
+const SPECK: u32 = 20;
+/// Solid print this near the edge of the page is taken for a bar off it.
+const BAR: f64 = 12.0;
 
 /// A box in pixels of the original: left, top, right, bottom.
 type Area = [usize; 4];
@@ -205,7 +212,7 @@ fn unclear(ink: &Ink) -> (Vec<bool>, usize) {
                     steep[next.max(below) as usize] += 1;
                 }
             }
-            if printed < 80 {
+            if printed < PRINTED {
                 continue;
             }
             // The value that a fifth of the print, or 1 pixel in 200, is beyond.
@@ -226,8 +233,7 @@ fn unclear(ink: &Ink) -> (Vec<bool>, usize) {
             // A cell filled with one colour has no edges to be sharp.
             let blurred =
                 contrast >= FAINT && printed * 2 < total && (edge as f64) < SHARP * contrast as f64;
-            // 20 pixels, a speck of print, may fall off unnoticed.
-            out[cy * gw + cx] = lost > 20 || faint || blurred;
+            out[cy * gw + cx] = lost > SPECK || faint || blurred;
         }
     }
     (out, gw)
@@ -266,7 +272,7 @@ fn bleeding(reference: &[bool], w: usize, h: usize) -> Vec<bool> {
     const HALF: usize = 9;
     const REACH: usize = HALF + 4;
     let sums = Sums::new(reference, w, h);
-    let edge = (12.0 * MM) as usize;
+    let edge = (BAR * MM) as usize;
     let around = |x: usize, y: usize, r: usize| {
         [
             x.saturating_sub(r),
@@ -375,7 +381,7 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
                         continue;
                     }
                     n += 1;
-                    coloured += (ink.chroma.px[y * w + x] > 55) as u32;
+                    coloured += (ink.chroma.px[y * w + x] > COLOUR) as u32;
                     // Light ink on an even place is clear of any edge, so
                     // the comparison of the print does not see it.
                     touches |= !faint[y * w + x]
@@ -390,6 +396,7 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
         }
         let large =
             (area[3] - area[1]) as f64 > TALL * MM || (area[2] - area[0]) as f64 > WIDE * MM;
+        // Coloured when most of it is.
         let pen = large || coloured * 2 > n;
         // The pixels of the group, and those of them that lie on print.
         let mut on_print = Vec::new();

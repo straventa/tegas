@@ -276,7 +276,7 @@ fn a_page_that_cannot_be_matched_has_one_box() {
         &pdf,
         &gen::capture(&sheet, 600, Capture::Scan, 0, &mut Rng::new(14)),
     );
-    assert_eq!(page.status, Status::Compared);
+    assert_eq!(page.status, Status::DoesNotMatch);
     assert_eq!(page.regions.len(), 1, "{:?}", page.regions);
     assert_eq!(page.regions[0].kind, Kind::Unclear);
     assert!(page.regions[0].width > 200.0);
@@ -527,4 +527,23 @@ fn a_page_full_of_finder_squares_ends_soon() {
     let page = gen::compare(&pdf, &scan);
     assert_eq!(page.status, Status::NoPage);
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}
+
+#[test]
+fn print_moved_up_by_a_line_does_not_match() {
+    let (_, gen::Doc { pdf, .. }) = document();
+    let mut sheet = gen::print(&pdf, 0, 600);
+    // As after a removed line high on the page: everything from 70 mm down to
+    // the footer stands 6 mm higher.
+    let (k, row) = (600.0 / 25.4, sheet.w * 3);
+    let (from, to) = ((100.0 * k) as usize, sheet.h - (40.0 * k) as usize);
+    let line = (6.0 * k) as usize;
+    sheet.px.copy_within((from + line) * row..to * row, from * row);
+    let page = gen::compare(
+        &pdf,
+        &gen::capture(&sheet, 600, Capture::Scan, 0, &mut Rng::new(83)),
+    );
+    assert_eq!(page.status, Status::DoesNotMatch, "{:?}", page.regions);
+    assert_eq!(page.regions.len(), 1, "{:?}", page.regions);
+    assert_eq!(page.regions[0].kind, Kind::Unclear);
 }

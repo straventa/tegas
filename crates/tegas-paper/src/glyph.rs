@@ -19,6 +19,26 @@ const MOST: f32 = 3.0;
 /// The mean of 3 by 3 pixels of what is left over, in parts of the local
 /// contrast, above which the print differs.
 const LIMIT: f32 = 0.40;
+/// A tile whose correlation is above this matches.
+const GOOD: f32 = 0.8;
+/// A tile above this is sure enough of its shift to steer its neighbours.
+const SURE: f32 = 0.85;
+/// A whole shift is searched only for a tile that does not fit this well where
+/// it is, and is taken only if it gains this much: a shift must pay for itself,
+/// or a changed letter is moved onto one like it.
+const FITS: f32 = 0.93;
+const GAIN: f32 = 0.03;
+/// Print on a scan is darker than print drawn: its weight is this power.
+const TONER: f32 = 1.15;
+/// The print does not match, and is not merely unreadable, when this share of
+/// the tiles fits and this share of the others is dark and sharp. Tuned on the
+/// tuning half, so that no clean page gets it.
+const IN_PLACE: f32 = 0.2;
+const READABLE: f32 = 0.6;
+/// A tile with ink: this far between its lightest and darkest pixel.
+const INKED: u8 = 95;
+/// The steepest edge of sharp print, as a part of its contrast.
+pub const SHARP: f64 = 0.22;
 
 struct Tile {
     x: usize,
@@ -43,12 +63,36 @@ impl Glyphs {
 
     /// The share of the tiles that match well.
     pub fn matched(&self) -> f32 {
-        let good = self.tiles.iter().filter(|t| t.fit > 0.8).count();
+        let good = self.tiles.iter().filter(|t| t.fit > GOOD).count();
         if self.tiles.is_empty() {
             1.0
         } else {
             good as f32 / self.tiles.len() as f32
         }
+    }
+
+    /// Whether the print can be read and is not the original's: a part of the
+    /// page fits, so the picture is laid right, and most of the tiles that do
+    /// not fit hold dark and sharp print.
+    pub fn mismatch(&self, scan: &Gray) -> bool {
+        let failing: Vec<&Tile> = self.tiles.iter().filter(|t| t.fit <= GOOD).collect();
+        let sharp = |t: &&&Tile| {
+            let (mut low, mut high, mut step) = (255u8, 0u8, 0u8);
+            // In its window: a tile alone often falls between two lines.
+            let (x0, y0) = (t.x * TILE - LEFT, t.y * TILE - LEFT);
+            for y in y0..y0 + WIN {
+                for x in x0..x0 + WIN {
+                    let v = scan.px[y * self.w + x];
+                    (low, high) = (low.min(v), high.max(v));
+                    step = step.max(v.abs_diff(scan.at(x as isize + 2, y as isize)));
+                    step = step.max(v.abs_diff(scan.at(x as isize, y as isize + 2)));
+                }
+            }
+            high - low >= INKED && step as f64 >= SHARP * (high - low) as f64
+        };
+        let good = self.tiles.len() - failing.len();
+        good as f32 >= IN_PLACE * self.tiles.len() as f32
+            && failing.iter().filter(sharp).count() as f32 >= READABLE * failing.len() as f32
     }
 
     /// Moves each tile of a picture of the scan to where its print fits.
@@ -193,7 +237,7 @@ impl Window<'_> {
     fn find(&self, model: &[f32]) -> (f32, f32, f32) {
         let still = self.at(model, 0, 0);
         let mut best = (still, 0, 0);
-        if still < 0.93 {
+        if still < FITS {
             for dy in (-REACH..=REACH).step_by(2) {
                 for dx in (-REACH..=REACH).step_by(2) {
                     let c = self.at(model, dx, dy);
@@ -203,7 +247,7 @@ impl Window<'_> {
                 }
             }
             // A shift must pay for itself.
-            if best.0 < still + 0.03 {
+            if best.0 < still + GAIN {
                 best = (still, 0, 0);
             }
         }
@@ -215,7 +259,7 @@ impl Window<'_> {
 pub fn compare(reference: &Gray, scan: &Gray, masked: &[bool]) -> Glyphs {
     let (w, h) = (reference.w, reference.h);
     // Darkness from 0 to 1; the print a little heavier, as toner spreads.
-    let weight: [f32; 256] = std::array::from_fn(|v| 1.0 - (v as f32 / 255.0).powf(1.15));
+    let weight: [f32; 256] = std::array::from_fn(|v| 1.0 - (v as f32 / 255.0).powf(TONER));
     let print: Vec<f32> = reference.px.iter().map(|&v| weight[v as usize]).collect();
     let seen: Vec<f32> = scan.px.iter().map(|&v| 1.0 - v as f32 / 255.0).collect();
     let mut places = Vec::new();
@@ -280,7 +324,7 @@ pub fn compare(reference: &Gray, scan: &Gray, masked: &[bool]) -> Glyphs {
 fn keep_to_neighbours(tiles: &mut [Tile], gw: usize, gh: usize) {
     let mut grid = vec![None; gw * gh];
     for t in tiles.iter() {
-        grid[t.y * gw + t.x] = (t.fit > 0.85).then_some((t.dx, t.dy));
+        grid[t.y * gw + t.x] = (t.fit > SURE).then_some((t.dx, t.dy));
     }
     for t in tiles {
         let (mut xs, mut ys) = (Vec::new(), Vec::new());
@@ -307,7 +351,7 @@ fn keep_to_neighbours(tiles: &mut [Tile], gw: usize, gh: usize) {
         xs.sort_by(f32::total_cmp);
         ys.sort_by(f32::total_cmp);
         let (x, y) = (xs[xs.len() / 2], ys[ys.len() / 2]);
-        if !(t.fit > 0.8 && (t.dx - x).abs() < MOST && (t.dy - y).abs() < MOST) {
+        if !(t.fit > GOOD && (t.dx - x).abs() < MOST && (t.dy - y).abs() < MOST) {
             (t.dx, t.dy) = (x, y);
         }
     }

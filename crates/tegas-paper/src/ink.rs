@@ -6,6 +6,10 @@ use crate::image::{Gray, Rgb};
 use crate::page::Found;
 use crate::{glyph, local, regions, ScanPage, Status, MM};
 
+/// The dpi floors: 150 and 250 as documented, less 2, as the fit of a scan at
+/// just that resolution comes out a little under it.
+const COARSEST: f64 = 148.0;
+const FULL: f64 = 248.0;
 /// The outer millimetres of the sheet in which nothing is compared: a scanner
 /// shows shadows and the edge of the paper there.
 const EDGE: f64 = 4.0;
@@ -60,8 +64,8 @@ pub fn compare(
     }
     result.dpi = Some(dpi as f32);
     result.status = match dpi {
-        d if d < 148.0 => Status::TooCoarse,
-        d if d < 248.0 => Status::ComparedCoarse,
+        d if d < COARSEST => Status::TooCoarse,
+        d if d < FULL => Status::ComparedCoarse,
         _ => Status::Compared,
     };
     if result.status == Status::TooCoarse {
@@ -110,6 +114,13 @@ pub fn compare(
     glyphs.settle(&mut ink.scan);
     glyphs.settle(&mut ink.chroma);
     result.regions = regions::find(&ink, &glyphs);
+    // Only a page that is Unclear as a whole, and fully sharp enough to judge.
+    if glyphs.matched() < regions::MATCHED
+        && result.status == Status::Compared
+        && glyphs.mismatch(&ink.scan)
+    {
+        result.status = Status::DoesNotMatch;
+    }
     result.marked = regions::mark(picture, &map, Some(&field), w, h, &result.regions);
 }
 
