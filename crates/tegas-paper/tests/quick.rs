@@ -155,6 +155,29 @@ fn too_coarse_is_not_checked() {
 }
 
 #[test]
+fn a_page_that_cannot_be_matched_has_one_box() {
+    let (_, gen::Doc { pdf, .. }) = document();
+    let mut sheet = gen::print(&pdf, 0, 600);
+    // Strips of 6 mm moved to the side by turns, above the page code: no smooth
+    // sheet follows that.
+    let (k, row) = (600.0 / 25.4, sheet.w * 3);
+    let strip = (6.0 * k) as usize;
+    for y in 0..sheet.h - (40.0 * k) as usize {
+        if y / strip % 2 == 1 {
+            sheet.px[y * row..][..row].rotate_right((2.5 * k) as usize * 3);
+        }
+    }
+    let page = gen::compare(
+        &pdf,
+        &gen::capture(&sheet, 600, Capture::Scan, 0, &mut Rng::new(14)),
+    );
+    assert_eq!(page.status, Status::Compared);
+    assert_eq!(page.regions.len(), 1, "{:?}", page.regions);
+    assert_eq!(page.regions[0].kind, Kind::Unclear);
+    assert!(page.regions[0].width > 200.0);
+}
+
+#[test]
 fn a_page_without_a_code_needs_its_number() {
     let (_, gen::Doc { pdf, .. }) = document();
     let mut sheet = gen::print(&pdf, 0, 600);

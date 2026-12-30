@@ -70,10 +70,12 @@ HEIC is refused with a clear message.
 3. **Read the scan.** Take dpi from the fitted page, not from file metadata. Under 150: not checked. 150 to 250: compared, with "small marks can be missed". 250 and up: full check.
 4. **Find the page by QR** in any rotation. Full hash differs: "this page names another document or version", no comparison. No QR: `--page N` is needed, and only flat scans work.
 5. **Coarse fit.** Homography from the QR corners, refined on printed blocks across the page (robust fit).
-6. **Local fit.** 12 mm blocks, normalised correlation, sub-pixel, smoothed. A block may not leave its neighbours by more than 0.5 mm; otherwise it is "moved", so a shifted line is not hidden.
+6. **Local fit.** 12 mm blocks, half over each other, normalised correlation, then one smooth sheet through the offsets that agree. A block far off the sheet stops counting, so that a shifted line is not followed and hidden. There is no "moved" kind: what the sheet does not explain shows as a difference.
 7. **Ink maps.** Divide the scan by its local paper brightness, which removes shadow. Threshold the reference as a printer would. This matters: without it, clean pages scored as high as a 3 changed to 8 [sim].
-8. **Two differences**, with 1 pixel tolerance: *missing* = printed in the original, absent on paper; *added* = ink on paper only. Sum each in a 1.5 mm window.
-9. **Sort each region.** The print is compared tile by tile: the original, blurred like the scan, is fitted to each tile of 20 px, and what is left over is measured against the local contrast. Where the page cannot be matched, nothing on it is called different: **if under 75 % of the tiles of a page correlate above 0.8, the page is Unclear as a whole and has no Different boxes.**
+8. **Two comparisons.**
+   - *Added*: ink on the scan where the original has none within 1 pixel, summed in a 1.5 mm window, reported from 0.035 mm².
+   - *Print*: tile by tile. Each tile of 20 px is moved to where its print fits, never far from its neighbours. The original, blurred like the scan, is taken from it. Where what is left over, measured against the local contrast, is over 0.40, the print differs, whether it is gone or new.
+9. **Sort each region.** Where the page cannot be matched, nothing on it is called anything: **if under 75 % of the tiles of a page correlate above 0.8, the page is Unclear as a whole and has no other boxes.**
 
 | Region | Report |
 |---|---|
