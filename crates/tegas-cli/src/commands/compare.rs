@@ -93,7 +93,7 @@ pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
     };
     let with = args.with.display().to_string();
     let json = tegas_compare::report(&original, &with, entries, &found);
-    let json = format!("{}\n", json.to_pretty());
+    let json = format!("{}\n", tegas_compare::printable(json.to_pretty()));
     if let (Some(folder), Some(report_file)) = (&args.output, &report_file) {
         std::fs::create_dir_all(folder)
             .map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
@@ -122,7 +122,12 @@ pub fn run(args: &Args, global: &Global) -> Result<Outcome, String> {
 fn original(path: &Path, global: &Global) -> Result<Original, String> {
     let bytes = context::read_limited(path, MAX_SEALED.max(MAX_FINAL))?;
     if bytes.starts_with(b"%PDF-") {
-        tegas_compare::from_pdf(bytes).map_err(|why| refused(path, why))
+        // Its pages are drawn to read their codes, within the same time.
+        let pages = scan_pages(&bytes, &Limits::default()).unwrap_or(1);
+        let time = PER_PAGE * u32::try_from(pages.max(1)).unwrap_or(1);
+        within(time, move || tegas_compare::from_pdf(bytes))
+            .map_err(|late| format!("{}: {late}", context::safe_path(path)))?
+            .map_err(|why| refused(path, why))
     } else {
         from_sealed(path, &bytes, global)
     }
@@ -211,7 +216,12 @@ fn scan(args: &Args, original: &Original) -> Result<Vec<Scanned>, String> {
         let pdf = original.pdf.clone();
         let time = PER_PAGE * u32::try_from(pages.max(1)).unwrap_or(1);
         within(time, move || {
-            compare(&pdf, &bytes, &Options { limits, page })
+            let options = Options {
+                limits,
+                page,
+                only: None,
+            };
+            compare(&pdf, &bytes, &options)
         })
         .map_err(|late| format!("{shown}: {late}"))?
         .map(|r| r.pages)

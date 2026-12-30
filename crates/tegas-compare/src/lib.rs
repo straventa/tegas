@@ -339,6 +339,25 @@ pub fn outcome(original: &Original, entries: &[Json]) -> Outcome {
     }
 }
 
+/// JSON as it is written for a report: the characters that a terminal or a
+/// viewer acts on, such as those that turn the direction of text, are written
+/// as `\u` escapes. Outside strings, JSON has none of them.
+pub fn printable(json: String) -> String {
+    let acts = |c: char| {
+        matches!(c, '\u{7f}'..='\u{9f}' | '\u{61c}' | '\u{200e}' | '\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    if !json.contains(acts) {
+        return json;
+    }
+    json.chars()
+        .map(|c| match acts(c) {
+            true => format!("\\u{:04x}", u32::from(c)),
+            false => c.to_string(),
+        })
+        .collect()
+}
+
 /// The JSON report. `name` is that of the file the paper was compared with.
 pub fn report(original: &Original, name: &str, entries: Vec<Json>, outcome: &Outcome) -> Json {
     let numbers = |list: &[u32]| Json::Array(list.iter().map(|&n| Json::num(n as usize)).collect());
@@ -361,6 +380,14 @@ pub fn report(original: &Original, name: &str, entries: Vec<Json>, outcome: &Out
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_report_writes_what_a_terminal_acts_on_as_escapes() {
+        let name = "a\u{202e}fdp.exe\u{9b}2J\u{7f}";
+        let json = printable(Json::str(name).to_compact());
+        assert_eq!(json, r#""a\u202efdp.exe\u009b2J\u007f""#);
+        assert_eq!(tegas_core::json::parse(&json, 1), Ok(Json::str(name)));
+    }
 
     #[test]
     fn an_original_over_the_bounds_is_refused_before_it_is_opened() {

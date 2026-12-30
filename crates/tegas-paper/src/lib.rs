@@ -59,6 +59,9 @@ pub struct Options {
     /// The page number of a scanned page that has no page code, from 1. The
     /// pages after it in the same scan count on from there.
     pub page: Option<u32>,
+    /// Compare only this page of the scan, from 0, for a caller that shows one
+    /// page at a time. `page` is still that of the first page of the file.
+    pub only: Option<usize>,
 }
 
 /// Why nothing could be compared.
@@ -214,7 +217,8 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
     let mut pages = Vec::new();
     // The last reference page that was drawn: clean runs ask for it again.
     let mut drawn: Option<(u32, Original)> = None;
-    for index in 0..scan.pages() {
+    let asked = |i: &usize| options.only.is_none_or(|only| only == *i);
+    for index in (0..scan.pages()).filter(asked) {
         let Some(picture) = scan.page(index, limits)? else {
             pages.push(ScanPage {
                 page: None,

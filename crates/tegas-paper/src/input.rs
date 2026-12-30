@@ -21,6 +21,8 @@ const MAX_SIDE: usize = 4600;
 fn pixels(w: usize, h: usize, limits: &Limits, name: &'static str) -> Result<usize, Error> {
     let n = (w as u64).checked_mul(h as u64);
     match n {
+        // A JPEG of no rows makes the decoder take gigabytes.
+        Some(0) => Err(Error::Unreadable(name)),
         Some(n) if n <= limits.max_pixels && w < 30_000 && h < 30_000 => Ok(n as usize),
         _ => Err(Error::TooLarge(name)),
     }
@@ -64,8 +66,8 @@ impl Pdf {
         let pdf = Pdf::open(data, limits, "the original PDF")?;
         let fits = catch_unwind(AssertUnwindSafe(|| pictures::bounded(&pdf.pdf, limits)));
         match fits {
-            Ok(true) => Ok(pdf),
-            Ok(false) => Err(Error::TooLarge(pdf.name)),
+            Ok(Ok(())) => Ok(pdf),
+            Ok(Err(why)) => Err(why.error(pdf.name)),
             Err(_) => Err(Error::Unreadable(pdf.name)),
         }
     }
@@ -100,6 +102,17 @@ impl Pdf {
                 .map(|placed| (placed, f64::from(w.max(h)))))
         }))
         .unwrap_or(Err(Error::Unreadable(self.name)))
+    }
+
+    /// Whether the picture of a page came out of hayro at the size it says.
+    fn drawn_whole(&self, index: usize) -> bool {
+        catch_unwind(AssertUnwindSafe(|| {
+            self.pdf
+                .pages()
+                .get(index)
+                .is_some_and(pictures::drawn_whole)
+        }))
+        .unwrap_or(false)
     }
 
     /// Where the picture lies in the drawing of the page at `scale`: left, top,
@@ -222,7 +235,7 @@ impl<'a> Scan<'a> {
                     };
                     let scale = SCAN_SIDE / long;
                     let (mut drawn, whole) = pdf.render(index, limits, |_| scale)?;
-                    if !whole {
+                    if !whole || !pdf.drawn_whole(index) {
                         return Ok(None);
                     }
                     // Pixels of the picture for each pixel of the drawing.
@@ -255,16 +268,25 @@ fn png(data: &[u8], limits: &Limits) -> Result<Rgb, Error> {
         .ok_or(Error::TooLarge("the scan"))?;
     let mut buf = vec![0; size];
     let info = reader.next_frame(&mut buf).map_err(bad)?;
+    // An animated picture can start with a frame that covers part of it.
+    if (info.width as usize, info.height as usize) != (w, h) {
+        return Err(Error::Unreadable("the PNG picture"));
+    }
     let n = info.color_type.samples();
     let alpha = n == 2 || n == 4;
+    // What shows through is not paper that was seen.
+    if alpha
+        && buf[..info.buffer_size()]
+            .chunks_exact(n)
+            .any(|c| c[n - 1] < 255)
+    {
+        return Err(Error::Unreadable(
+            "a PNG picture with see-through parts (save it as JPEG)",
+        ));
+    }
     let px = buf[..info.buffer_size()]
         .chunks_exact(n)
-        .flat_map(|c| {
-            let rgb = if n < 3 { [c[0]; 3] } else { [c[0], c[1], c[2]] };
-            // A transparent pixel is paper.
-            let a = if alpha { c[n - 1] as u32 } else { 255 };
-            rgb.map(|v| ((v as u32 * a + 255 * (255 - a)) / 255) as u8)
-        })
+        .flat_map(|c| if n < 3 { [c[0]; 3] } else { [c[0], c[1], c[2]] })
         .collect();
     Ok(Rgb {
         w,
@@ -283,6 +305,8 @@ fn jpeg(data: &[u8], limits: &Limits) -> Result<Rgb, Error> {
     let bad = |_| Error::Unreadable("the JPEG picture");
     let options = DecoderOptions::default()
         .jpeg_set_out_colorspace(ColorSpace::RGB)
+        // A file that is cut short or broken is not filled in with grey.
+        .set_strict_mode(true)
         .set_max_width(30_000)
         .set_max_height(30_000);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);

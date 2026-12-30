@@ -228,7 +228,7 @@ fn inline_image(data: &[u8], at: &mut usize, limits: &Limits) -> Result<(), Why>
             loop {
                 match next_token(data, at).ok_or(Why::Broken)? {
                     b"]" => break,
-                    t if value(t) && !t.ends_with(b"DeviceN") => {}
+                    t if value(t) && Name::from_bytes(t).is_none_or(|n| &*n != b"DeviceN") => {}
                     _ => return Err(Why::Broken),
                 }
             }
@@ -374,6 +374,36 @@ struct Check {
     name: &'static str,
 }
 
+/// Whether an array, however deep, says it is a `DeviceN` colour space: hayro
+/// makes room for every one of its colours. Called when every object is read,
+/// so that a name behind a reference is found.
+fn device_n(objects: &Objects<'_>, value: &Object<'_>) -> bool {
+    let named = |o: &Object<'_>| matches!(o, Object::Name(n) if &**n == b"DeviceN");
+    let inside = |v: MaybeRef<Object<'_>>| match v {
+        MaybeRef::NotRef(o) => device_n(objects, &o),
+        MaybeRef::Ref(_) => false,
+    };
+    match value {
+        Object::Array(a) => {
+            let first = match a.raw_iter().next() {
+                Some(MaybeRef::NotRef(o)) => named(&o),
+                Some(MaybeRef::Ref(r)) => objects
+                    .bodies
+                    .get(&(r.obj_number, r.gen_number))
+                    .into_iter()
+                    .flatten()
+                    .any(|b| {
+                        b.first() == Some(&b'/') && Object::from_bytes(b).is_some_and(|o| named(&o))
+                    }),
+                None => false,
+            };
+            first || a.raw_iter().any(inside)
+        }
+        Object::Dict(d) => d.entries().any(|(_, v)| inside(v)),
+        _ => false,
+    }
+}
+
 /// The dictionary of a body and, for a stream, everything from its first byte.
 fn split(body: &[u8]) -> Option<(Dict<'_>, Option<&[u8]>)> {
     let mut reader = Reader::new(body);
@@ -465,7 +495,8 @@ pub fn jpeg_size(data: &[u8]) -> Option<(u64, u64)> {
             0xc0..=0xcf if ![0xc4, 0xc8, 0xcc].contains(&marker) => {
                 let d = data.get(at + 5..at + 9)?;
                 let pair = |i: usize| u64::from(u16::from_be_bytes([d[i], d[i + 1]]));
-                return Some((pair(2), pair(0)));
+                // A frame of no rows would make a decoder take gigabytes.
+                return Some((pair(2), pair(0))).filter(|&(w, h)| w > 0 && h > 0);
             }
             0x01 | 0xd0..=0xd8 => at += 2,
             0xd9 | 0xda => return None,
@@ -647,18 +678,6 @@ impl Check {
         let height = number(["Height", "H"], 0)?;
         if name(dict, "Subtype", "Subtype") == b"Image" {
             self.picture(width, height)?;
-            let many = dict
-                .get::<Array<'_>>("ColorSpace")
-                .and_then(|a| a.iter::<Name<'_>>().next())
-                .is_some_and(|n| &*n == b"DeviceN");
-            let referred = matches!(
-                dict.get_raw::<Object<'_>>("ColorSpace"),
-                Some(MaybeRef::Ref(r)) if objects.bodies.get(&(r.obj_number, r.gen_number))
-                    .into_iter().flatten().any(|b| b.windows(7).take(40).any(|w| w == b"DeviceN"))
-            );
-            if many || referred {
-                return Err(bad);
-            }
         }
         let value = dict.get_raw::<Object<'_>>("Filter");
         let filters: Vec<Vec<u8>> = match value {
@@ -893,9 +912,20 @@ pub fn check(data: &[u8], limits: &Limits, label: &'static str) -> Result<(), Er
     let (mut seen, mut open, mut roots) = (HashMap::new(), HashSet::new(), HashSet::new());
     let bodies = objects.bodies.values().flatten();
     for body in bodies {
+        if body.first() == Some(&b'[')
+            && Object::from_bytes(body).is_some_and(|a| device_n(&objects, &a))
+        {
+            return Err(check.unreadable());
+        }
         let Some(dict) = Dict::from_bytes(body) else {
             continue;
         };
+        if dict.entries().any(|(_, v)| match v {
+            MaybeRef::NotRef(o) => device_n(&objects, &o),
+            MaybeRef::Ref(_) => false,
+        }) {
+            return Err(check.unreadable());
+        }
         check.keys(&dict)?;
         if name(&dict, "Type", "Type") == b"Pages" {
             check.count(&objects, &dict, &mut seen, &mut open, 0)?;

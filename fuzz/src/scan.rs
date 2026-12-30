@@ -20,6 +20,7 @@ pub fn scan(data: &[u8]) {
             max_pixels: 16_000_000,
         },
         page: (first & 1 == 1).then_some(1),
+        only: None,
     };
     let _ = compare(PAGE, scan, &options);
 }

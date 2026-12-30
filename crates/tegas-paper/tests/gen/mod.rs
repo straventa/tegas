@@ -697,6 +697,7 @@ pub fn compare(pdf: &[u8], scan: &[u8]) -> ScanPage {
     let options = tegas_paper::Options {
         limits: Limits::default(),
         page: None,
+        only: None,
     };
     let mut report = tegas_paper::compare(pdf, scan, &options).expect("a readable scan");
     report.pages.remove(0)

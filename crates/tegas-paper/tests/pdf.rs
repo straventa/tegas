@@ -64,6 +64,8 @@ struct Scan {
     page: String,
     contents: String,
     xobjects: String,
+    /// More entries of the page's resources.
+    resources: String,
     content: Vec<u8>,
     picture: Vec<u8>,
     more: Vec<Vec<u8>>,
@@ -76,6 +78,7 @@ impl Default for Scan {
             page: String::new(),
             contents: "4 0 R".into(),
             xobjects: "/P 5 0 R".into(),
+            resources: String::new(),
             content: draw().into_bytes(),
             picture: jpeg_object(),
             more: Vec::new(),
@@ -102,8 +105,8 @@ impl Scan {
             format!(
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {W} {H}] /Contents {} /Resources \
                  << /XObject << {} >> /Font << /F 6 0 R >> /ExtGState << /Fine << /ca 1 /BM \
-                 /Normal >> /Gone << /ca 0 >> >> >> {} >>",
-                self.contents, self.xobjects, self.page
+                 /Normal >> /Gone << /ca 0 >> >> {} >> {} >>",
+                self.contents, self.xobjects, self.resources, self.page
             )
             .into_bytes(),
             gen::stream("", &self.content),
@@ -694,17 +697,300 @@ fn an_original_with_a_picture_that_cannot_be_decoded_is_an_error() {
         ),
         ..Scan::default()
     };
-    // A blank scan, so that no page code names another page count first.
-    let mut blank = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new(&mut blank)
-        .encode_image(&image::RgbImage::from_pixel(
-            1240,
-            1754,
-            image::Rgb([255; 3]),
-        ))
-        .expect("in memory");
     assert_eq!(
-        compare(&scan.pdf(), &blank).map(|_| ()),
+        compare(&scan.pdf(), &blank()).map(|_| ()),
         Err(Error::Unreadable("the original PDF"))
     );
+}
+
+/// A clean scan, resized to `w` by `h` pixels.
+fn resized(w: u32, h: u32) -> image::RgbImage {
+    let picture = image::load_from_memory(&sample().jpeg)
+        .expect("a JPEG")
+        .to_rgb8();
+    image::imageops::resize(&picture, w, h, image::imageops::FilterType::Triangle)
+}
+
+fn encoded(picture: &image::RgbImage, format: image::ImageFormat) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut out, format).expect("in memory");
+    out.into_inner()
+}
+
+fn gray_flate(w: u32, h: u32, rows: u32) -> Vec<u8> {
+    gen::stream(
+        &format!(
+            "/Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8 \
+             /Filter /FlateDecode"
+        ),
+        &flate(&vec![255; (w * rows) as usize]),
+    )
+}
+
+/// B1: rows that are not there would be drawn as blank paper, and count as
+/// seen.
+#[test]
+fn a_picture_without_all_its_rows_is_not_compared() {
+    let (w, h) = size();
+    let cases = [
+        (
+            "a fax that ends at row 2000",
+            gen::stream(
+                &format!(
+                    "/Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray \
+                     /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 \
+                     /Columns {w} /Rows {h} >>"
+                ),
+                &fax(2000),
+            ),
+        ),
+        ("2000 rows of Flate", gray_flate(w, h, 2000)),
+        ("a JPEG cut short", {
+            let mut cut = sample().jpeg[..sample().jpeg.len() / 2].to_vec();
+            cut.extend([0xff, 0xd9]);
+            gen::stream(
+                &format!(
+                    "/Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB \
+                     /BitsPerComponent 8 /Filter /DCTDecode"
+                ),
+                &cut,
+            )
+        }),
+    ];
+    for (what, picture) in cases {
+        let scan = Scan {
+            picture,
+            ..Scan::default()
+        };
+        assert_eq!(status(&scan.pdf()), Status::NotPictures, "{what}");
+        // Nor is it taken as an original.
+        assert_eq!(
+            compare(&scan.pdf(), &blank()).map(|_| ()),
+            Err(Error::Unreadable("the original PDF")),
+            "{what}"
+        );
+    }
+}
+
+/// B2: a colour space of very many colours, however it is written.
+#[test]
+fn a_device_n_colour_space_is_refused_wherever_it_hides() {
+    let device_n = "[/DeviceN [/a /b] /DeviceRGB 1 0 R]";
+    let long = format!("[{}/DeviceN [/a] /DeviceRGB 1 0 R]", " ".repeat(60));
+    for space in [
+        format!("[/Indexed {device_n} 1 <00>]"),
+        "[/Device#4e [/a] /DeviceRGB 1 0 R]".into(),
+        long,
+        "<< /CS [/Pattern [/DeviceN [/a] /DeviceRGB 1 0 R]] >>".into(),
+        "[8 0 R [/a] /DeviceRGB 1 0 R]".into(),
+    ] {
+        let scan = Scan {
+            more: vec![space.clone().into_bytes(), b"/DeviceN".to_vec()],
+            ..Scan::default()
+        };
+        assert!(
+            matches!(refused(&scan.pdf()), Error::Unreadable(_)),
+            "{space}"
+        );
+    }
+    // Behind a reference into an object stream.
+    let scan = Scan {
+        picture: gen::stream(
+            "/Subtype /Image /Width 9 /Height 9 /BitsPerComponent 8 /ColorSpace 7 0 R",
+            &[0; 81],
+        ),
+        more: vec![device_n.as_bytes().to_vec()],
+        ..Scan::default()
+    };
+    let mut document = lopdf::Document::load_mem(&scan.pdf()).expect("a PDF");
+    let mut packed = Vec::new();
+    document.save_modern(&mut packed).expect("in memory");
+    assert!(!packed.windows(7).any(|w| w == b"DeviceN"));
+    refused(&packed);
+    // In an inline picture.
+    let inline = Scan::after("BI /W 1 /H 1 /BPC 8 /CS [/I /Device#4e 1 <00>] ID x EI");
+    refused(&inline.pdf());
+}
+
+/// F1: content that no `Do` reaches, under a key that keeps the first check
+/// off it.
+#[test]
+fn patterns_letters_and_notes_of_an_original_are_bounded() {
+    let mut content = b"BI /W 10 /H 10 /BPC 8 /CS /G /F /Fl ID ".to_vec();
+    content.extend(flate(&vec![0; 20 << 20]));
+    content.extend(b" EI");
+    let bomb = gen::stream(
+        "/Length1 9 /PatternType 1 /BBox [0 0 9 9] /XStep 9 /YStep 9",
+        &content,
+    );
+    let pattern = Scan {
+        resources: "/Pattern << /T 7 0 R >>".into(),
+        more: vec![bomb.clone()],
+        ..Scan::default()
+    }
+    .pdf();
+    let font = Scan {
+        resources: "/Font << /G 8 0 R >>".into(),
+        more: vec![
+            bomb.clone(),
+            b"<< /Type /Font /Subtype /Type3 /CharProcs << /a 7 0 R >> >>".to_vec(),
+        ],
+        ..Scan::default()
+    }
+    .pdf();
+    let note = Scan {
+        page: "/Annots [<< /Subtype /Square /Rect [0 0 9 9] /AP << /N 7 0 R >> >>]".into(),
+        more: vec![bomb],
+        ..Scan::default()
+    }
+    .pdf();
+    for (what, file) in [("pattern", pattern), ("letter", font), ("note", note)] {
+        let started = std::time::Instant::now();
+        assert_eq!(
+            compare(&file, &blank()).map(|_| ()),
+            Err(Error::Unreadable(UNREAD_FILTER)),
+            "{what}"
+        );
+        assert!(started.elapsed().as_secs() < 30, "{what}");
+    }
+}
+
+/// F2: one picture drawn very many times.
+#[test]
+fn an_original_that_draws_a_picture_very_often_is_refused() {
+    let file = Scan {
+        content: "/P Do ".repeat(100_000).into_bytes(),
+        ..Scan::default()
+    };
+    let started = std::time::Instant::now();
+    assert_eq!(
+        compare(&file.pdf(), &blank()).map(|_| ()),
+        Err(Error::TooLarge("the original PDF"))
+    );
+    assert!(started.elapsed().as_secs() < 30);
+}
+
+/// F3: the fewer dots count.
+#[test]
+fn a_picture_coarse_one_way_is_not_a_fine_one() {
+    let fax = encoded(&resized(1728, 1146), image::ImageFormat::Png);
+    assert_eq!(status(&fax), Status::TooCoarse, "209 x 98 dpi");
+    let flat = encoded(&resized(2480, 1170), image::ImageFormat::Jpeg);
+    let page = &compare(&sample().pdf, &flat).expect("readable").pages[0];
+    assert_ne!(page.status, Status::Compared, "300 x 100: {:?}", page.dpi);
+    // The same picture inside a PDF.
+    let scan = Scan {
+        picture: gen::stream(
+            "/Subtype /Image /Width 2480 /Height 1170 /ColorSpace /DeviceRGB /BitsPerComponent 8 \
+             /Filter /DCTDecode",
+            &flat,
+        ),
+        ..Scan::default()
+    };
+    assert_ne!(status(&scan.pdf()), Status::Compared);
+}
+
+/// F4, F5, M1, M6: pictures that are given as they are.
+#[test]
+fn pictures_that_hide_or_lack_something_are_refused() {
+    let fail = |file: &[u8]| {
+        let started = std::time::Instant::now();
+        let error = compare(&sample().pdf, file)
+            .map(|_| ())
+            .expect_err("refused");
+        assert!(started.elapsed().as_secs() < 10);
+        error
+    };
+    let mut see_through = image::RgbaImage::from_pixel(600, 800, image::Rgba([255; 4]));
+    see_through.put_pixel(9, 9, image::Rgba([0, 0, 0, 254]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    see_through
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("in memory");
+    assert!(matches!(fail(&png.into_inner()), Error::Unreadable(_)));
+
+    // A JPEG that says it has no rows.
+    let mut none = sample().jpeg.clone();
+    let frame = none
+        .windows(2)
+        .position(|w| w == [0xff, 0xc0])
+        .expect("a frame");
+    none[frame + 5..frame + 9].copy_from_slice(&[0, 0, 0xff, 0xff]);
+    assert!(matches!(fail(&none), Error::Unreadable(_)));
+    let (w, _) = size();
+    let scan = Scan {
+        picture: gen::stream(
+            &format!(
+                "/Subtype /Image /Width {w} /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 \
+                 /Filter /DCTDecode"
+            ),
+            &none,
+        ),
+        ..Scan::default()
+    };
+    refused(&scan.pdf());
+
+    let cut = &sample().jpeg[..sample().jpeg.len() / 2];
+    assert!(matches!(fail(cut), Error::Unreadable(_)), "cut short");
+
+    // An animated PNG whose first frame covers a quarter of it.
+    let chunk = |kind: &[u8], data: &[u8]| {
+        let mut all = kind.to_vec();
+        all.extend(data);
+        let mut out = (data.len() as u32).to_be_bytes().to_vec();
+        out.extend(&all);
+        let mut crc = flate2::Crc::new();
+        crc.update(&all);
+        out.extend(crc.sum().to_be_bytes());
+        out
+    };
+    let number = |n: u32| n.to_be_bytes();
+    let mut animated = b"\x89PNG\r\n\x1a\n".to_vec();
+    animated.extend(chunk(
+        b"IHDR",
+        &[&number(600)[..], &number(800), &[8, 0, 0, 0, 0]].concat(),
+    ));
+    animated.extend(chunk(b"acTL", &[number(1), number(0)].concat()));
+    let frame = [0, 300, 400, 0, 0].map(number).concat();
+    animated.extend(chunk(b"fcTL", &[&frame[..], &[0, 1, 0, 1, 0, 0]].concat()));
+    animated.extend(chunk(b"IDAT", &flate(&vec![0; 301 * 400])));
+    animated.extend(chunk(b"IEND", b""));
+    assert!(matches!(fail(&animated), Error::Unreadable(_)), "animated");
+}
+
+/// M2: one page of a file, judged in the file itself.
+#[test]
+fn one_page_of_a_scan_is_compared_alone() {
+    let mut document = lopdf::Document::load_mem(&Scan::default().pdf()).expect("a PDF");
+    let first = *document.get_pages().get(&1).expect("a page");
+    let copy = document.get_dictionary(first).expect("a page").clone();
+    let second = document.add_object(copy);
+    let tree = document.get_dictionary_mut((2, 0)).expect("the tree");
+    tree.set("Kids", vec![lopdf::Object::Reference(first), second.into()]);
+    tree.set("Count", 2);
+    let mut scan = Vec::new();
+    document.save_to(&mut scan).expect("in memory");
+    let options = Options {
+        page: Some(1),
+        only: Some(1),
+        ..Options::default()
+    };
+    let report = tegas_paper::compare(&sample().pdf, &scan, &options).expect("readable");
+    // The second page of the file, taken for page 2, which it is not.
+    assert_eq!(report.pages.len(), 1);
+    assert_eq!(report.pages[0].code.as_ref().map(|c| c.page), Some(1));
+}
+
+/// M3: a number that wraps in one reader.
+#[test]
+fn a_number_of_very_many_digits_is_refused() {
+    let scan = Scan::drawing("q 18446744073709552211 0 0 842 0 0 cm /P Do Q");
+    assert_eq!(status(&scan.pdf()), Status::NotPictures);
+    let scan = Scan::drawing("q 595.000000000000000001 0 0 842 0 0 cm /P Do Q");
+    assert_eq!(status(&scan.pdf()), Status::NotPictures);
+}
+
+fn blank() -> Vec<u8> {
+    let white = image::RgbImage::from_pixel(1240, 1754, image::Rgb([255; 3]));
+    encoded(&white, image::ImageFormat::Jpeg)
 }

@@ -10,7 +10,8 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use tegas_compare::{Original, Refused, Verdict};
 use tegas_core::json::{parse, Json};
 use tegas_paper::{
-    check_pdf, compare, Error, Limits, Options, ScanPage, Status, ENCRYPTED_PDF, UNREAD_FILTER,
+    check_pdf, compare, scan_pages, Error, Limits, Options, ScanPage, Status, ENCRYPTED_PDF,
+    UNREAD_FILTER,
 };
 use tegas_seal::Container;
 
@@ -72,29 +73,14 @@ fn count(scan: &[u8]) -> Result<usize, String> {
     if !scan.starts_with(b"%PDF-") {
         return Ok(1);
     }
-    // Before `lopdf` reads it, here and in `one_page`.
     check_pdf(scan, &limits, "the scan").map_err(|e| unread(&e))?;
-    let pages = lopdf::Document::load_mem(scan)
-        .map(|d| d.get_pages().len())
-        .unwrap_or(1);
-    if pages > limits.max_pages {
-        return Err(unread(&Error::TooLarge("the number of pages of the scan")));
+    // Counted as the comparison counts, which is as the command does.
+    match scan_pages(scan, &limits) {
+        Ok(pages) => Ok(pages),
+        Err(e @ Error::TooLarge(_)) => Err(unread(&e)),
+        // Comparing its one page says why it cannot be read.
+        Err(_) => Ok(1),
     }
-    Ok(pages.max(1))
-}
-
-/// A PDF that holds only page `index`, from 0, of `scan`, which `count` has
-/// held to the bounds.
-fn one_page(scan: &[u8], index: usize) -> Option<Vec<u8>> {
-    let mut document = lopdf::Document::load_mem(scan).ok()?;
-    let others: Vec<u32> = (1..=document.get_pages().len() as u32)
-        .filter(|&n| n as usize != index + 1)
-        .collect();
-    document.delete_pages(&others);
-    document.prune_objects();
-    let mut out = Vec::new();
-    document.save_to(&mut out).ok()?;
-    Some(out)
 }
 
 /// A compared page: its entry in the report, and its marked picture.
@@ -143,26 +129,22 @@ impl Paper {
         asked: Option<u32>,
         taken: &str,
     ) -> Result<Compared, String> {
-        let single;
-        let bytes = if count(scan)? > 1 {
-            single = one_page(scan, index).ok_or_else(|| error(None, "the scan cannot be read"))?;
-            &single[..]
-        } else {
-            scan
-        };
+        count(scan)?;
+        // The number of the first page of this file.
         let number = tegas_compare::first_page(asked, &self.original, total)
-            .map(|n| n.saturating_add((before + index) as u32));
+            .map(|n| n.saturating_add(before as u32));
         let limits = Limits::default();
         let read = |page| -> Result<ScanPage, String> {
-            let mut pages = compare(&self.original.pdf, bytes, &Options { limits, page })
+            let options = Options {
+                limits,
+                page,
+                only: Some(index),
+            };
+            compare(&self.original.pdf, scan, &options)
                 .map_err(|e| unread(&e))?
-                .pages;
-            // More than one page here would be a PDF that could not be split:
-            // to take the first would pass over the others.
-            match pages.pop() {
-                Some(page) if pages.is_empty() => Ok(page),
-                _ => Err(error(None, "the scan cannot be read")),
-            }
+                .pages
+                .pop()
+                .ok_or_else(|| error(None, "the scan cannot be read"))
         };
         let mut page = read(None)?;
         if number.is_some() && page.status == Status::NoPage {
@@ -175,7 +157,9 @@ impl Paper {
             .filter(|_| page.marked.is_some())
             .map(|n| tegas_compare::picture_name(n, &taken));
         Ok(Compared {
-            entry: tegas_compare::entry(name, index, &page, picture.as_deref()).to_compact(),
+            entry: tegas_compare::printable(
+                tegas_compare::entry(name, index, &page, picture.as_deref()).to_compact(),
+            ),
             picture: page
                 .marked
                 .as_deref()
@@ -191,7 +175,8 @@ impl Paper {
             .map(|e| parse(e, 8).map_err(|e| error(None, e)))
             .collect::<Result<Vec<Json>, String>>()?;
         let outcome = tegas_compare::outcome(&self.original, &entries);
-        Ok(tegas_compare::report(&self.original, name, entries, &outcome).to_pretty() + "\n")
+        let report = tegas_compare::report(&self.original, name, entries, &outcome);
+        Ok(tegas_compare::printable(report.to_pretty()) + "\n")
     }
 }
 

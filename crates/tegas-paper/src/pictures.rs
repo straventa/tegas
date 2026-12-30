@@ -6,15 +6,26 @@
 //! not know is refused. Another PDF reader may still show a crafted file
 //! differently, which is why a report speaks of its own pictures only.
 //!
-//! The original is only held to bounds on what its forms make hayro decode.
+//! The original is held to bounds on what hayro decodes for it, and its
+//! pictures must be whole.
 
+use std::collections::HashSet;
+
+use hayro::hayro_interpret::{
+    font::Glyph, interpret_page, BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image,
+    ImageData, InterpreterCache, InterpreterSettings, Paint, PathDrawMode, SoftMask,
+};
 use hayro::hayro_syntax::content::ops::TypedInstruction as Op;
 use hayro::hayro_syntax::content::TypedIter;
+use hayro::hayro_syntax::object::stream::ImageDecodeParams;
+use hayro::hayro_syntax::object::ObjectIdentifier;
 use hayro::hayro_syntax::object::{Array, Dict, FromBytes, MaybeRef, Name, Number, Object, Stream};
 use hayro::hayro_syntax::page::{Page, Resources};
 use hayro::hayro_syntax::Pdf;
+use hayro::vello_cpu::kurbo::{Affine, BezPath, Rect};
 
-use crate::{guard, Limits};
+use crate::guard::{self, Why};
+use crate::Limits;
 
 /// Operators on one page of a scan, at most. Text recognition stays far below.
 const OPERATORS: usize = 200_000;
@@ -26,6 +37,8 @@ const SAVED: usize = 64;
 /// Forms inside forms, and operators of all pages of an original, at most.
 const DEPTH: usize = 12;
 const ALL_OPERATORS: usize = 5_000_000;
+/// Pictures drawn in all pages of an original, at most.
+const ALL_PICTURES: usize = 10_000;
 /// Render mode 3: text that is not drawn, as text recognition lays it under a
 /// scan.
 const INVISIBLE: f64 = 3.0;
@@ -203,8 +216,11 @@ impl<'a> Reader<'a> {
         let digits = digits.unwrap_or(word);
         let plain = digits.iter().all(|&b| b.is_ascii_digit() || b == b'.')
             && digits.iter().any(u8::is_ascii_digit);
+        // hayro gathers the digits in 64 bits, which wrap after 19; other
+        // readers do not.
+        let short = digits.iter().filter(|b| b.is_ascii_digit()).count() <= 19;
         let value: f64 = std::str::from_utf8(word).ok()?.parse().ok()?;
-        (plain && value.abs() < 1e7).then_some(value)
+        (plain && short && value.abs() < 1e7).then_some(value)
     }
 
     /// A string, literal or hexadecimal, that starts here.
@@ -505,41 +521,153 @@ fn read<'a>(data: &'a [u8], resources: &Dict<'_>) -> Option<(Name<'a>, M)> {
     picture.filter(|_| done)
 }
 
-/// Whether the picture can be decoded as it says, and the sides it has.
-fn sides(picture: &Stream<'_>) -> Option<(u32, u32)> {
+/// The names of the filters of a stream.
+fn filters<'a>(dict: &Dict<'a>) -> Option<Vec<Name<'a>>> {
+    if !dict.contains_key("Filter") {
+        return Some(Vec::new());
+    }
+    if let Some(name) = dict.get::<Name<'a>>("Filter") {
+        return Some(vec![name]);
+    }
+    let array = dict.get::<Array<'a>>("Filter")?;
+    let names: Vec<_> = array.iter::<Name<'a>>().take(4).collect();
+    (names.len() == array.raw_iter().count()).then_some(names)
+}
+
+/// The colours of one pixel in a colour space; `None` when it is not known.
+fn colours(space: &Object<'_>, resources: Option<&Dict<'_>>, depth: usize) -> Option<u64> {
+    let named = |name: &[u8]| match name {
+        b"DeviceGray" | b"G" | b"CalGray" => Some(1),
+        b"DeviceRGB" | b"RGB" => Some(3),
+        b"DeviceCMYK" | b"CMYK" => Some(4),
+        _ => None,
+    };
+    match space {
+        Object::Name(name) => named(name).or_else(|| {
+            let set = resources?.get::<Dict<'_>>("ColorSpace")?;
+            let other = set.get::<Object<'_>>(&**name)?;
+            colours(&other, resources, depth.checked_sub(1)?)
+        }),
+        Object::Array(array) => {
+            let mut items = array.flex_iter();
+            match &*items.next::<Name<'_>>()? {
+                b"CalRGB" | b"Lab" => Some(3),
+                b"Indexed" | b"Separation" => Some(1),
+                b"ICCBased" => items
+                    .next::<Stream<'_>>()?
+                    .dict()
+                    .get::<u32>("N")
+                    .map(u64::from),
+                name => named(name),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Whether a JPEG has its end mark and is read to it without a fault.
+fn whole_jpeg(data: &[u8]) -> bool {
+    use zune_jpeg::zune_core::{bytestream::ZCursor, options::DecoderOptions};
+    let last = data
+        .iter()
+        .rposition(|&b| !matches!(b, 0 | 9 | 10 | 12 | 13 | 32));
+    let ends = last.is_some_and(|i| data[..=i].ends_with(&[0xff, 0xd9]));
+    let options = DecoderOptions::default()
+        .set_strict_mode(true)
+        .set_max_width(30_000)
+        .set_max_height(30_000);
+    ends && zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options)
+        .decode()
+        .is_ok()
+}
+
+/// The sides of a picture whose data holds all of them. A reader draws the rows
+/// that are missing as blank paper, without a word.
+fn complete(
+    picture: &Stream<'_>,
+    resources: Option<&Dict<'_>>,
+    limits: &Limits,
+) -> Option<(u32, u32)> {
+    let dict = picture.dict();
+    let get = |long, short| dict.get::<u32>(long).or_else(|| dict.get::<u32>(short));
+    let (w, h) = (get("Width", "W")?, get("Height", "H")?);
+    let area = u64::from(w) * u64::from(h);
+    if area == 0 || area > limits.max_pixels {
+        return None;
+    }
+    let mask = ["ImageMask", "IM"]
+        .iter()
+        .any(|k| dict.get::<bool>(k) == Some(true));
+    let space = dict
+        .get::<Object<'_>>("ColorSpace")
+        .or_else(|| dict.get::<Object<'_>>("CS"));
+    let (parts, bits) = if mask {
+        (1, 1)
+    } else {
+        let parts = colours(&space?, resources, 2)?;
+        let bits = get("BitsPerComponent", "BPC")?;
+        (parts, u64::from(bits))
+    };
+    if !matches!(bits, 1 | 2 | 4 | 8 | 16) || !(1..=32).contains(&parts) {
+        return None;
+    }
+    let filters = filters(dict)?;
+    if filters
+        .iter()
+        .any(|f| matches!(&**f, b"DCTDecode" | b"DCT"))
+    {
+        // Readers take the size from the frame of a JPEG, not from the file.
+        let alone = filters.len() == 1;
+        let data = picture.raw_data();
+        let fits = alone
+            && guard::jpeg_size(&data) == Some((u64::from(w), u64::from(h)))
+            && whole_jpeg(&data);
+        return fits.then_some((w, h));
+    }
+    let decoded = picture
+        .decoded_image(&ImageDecodeParams {
+            is_indexed: parts == 1,
+            bpc: u8::try_from(bits).ok(),
+            num_components: u8::try_from(parts).ok(),
+            target_dimension: None,
+            width: w,
+            height: h,
+        })
+        .ok()?;
+    // A fax decoder says what it gives: bytes or bits.
+    let bits = decoded
+        .image_data
+        .as_ref()
+        .map_or(bits, |d| u64::from(d.bits_per_component));
+    let row = (u64::from(w) * parts * bits).div_ceil(8);
+    (decoded.data.len() as u64 >= row * u64::from(h)).then_some((w, h))
+}
+
+/// Whether the picture of a page of a scan can be shown only as it is, and the
+/// sides it has.
+fn sides(picture: &Stream<'_>, resources: &Dict<'_>, limits: &Limits) -> Option<(u32, u32)> {
     let dict = picture.dict();
     let other = ["SMask", "Mask", "SMaskInData", "OC", "Alternates", "OPI"];
     if other.iter().any(|k| dict.contains_key(k)) || &*dict.get::<Name<'_>>("Subtype")? != b"Image"
     {
         return None;
     }
-    let get = |long, short| dict.get::<u32>(long).or_else(|| dict.get::<u32>(short));
-    let (w, h) = (get("Width", "W")?, get("Height", "H")?);
     // A colour space that does not resolve would be taken for grey.
     let unresolved = ["ColorSpace", "CS"]
         .iter()
         .any(|k| dict.contains_key(k) && dict.get::<Object<'_>>(k).is_none());
-    let filter = match dict.get::<Name<'_>>("Filter") {
-        Some(name) => name,
-        None => {
-            let array = dict.get::<Array<'_>>("Filter")?;
-            let mut names = array.iter::<Name<'_>>();
-            let name = names.next()?;
-            if array.raw_iter().count() != 1 {
-                return None;
-            }
-            name
-        }
+    let filter = match filters(dict)?.as_slice() {
+        [one] => one.to_vec(),
+        _ => return None,
     };
     let parms = dict.get::<Dict<'_>>("DecodeParms").or_else(|| {
         dict.get::<Array<'_>>("DecodeParms")?
             .iter::<Dict<'_>>()
             .next()
     });
-    let fits = match &*filter {
-        b"FlateDecode" => true,
-        // Readers take the size from the frame of a JPEG, not from the file.
-        b"DCTDecode" => guard::jpeg_size(&picture.raw_data()) == Some((u64::from(w), u64::from(h))),
+    let (w, h) = complete(picture, Some(resources), limits)?;
+    let fits = match filter.as_slice() {
+        b"FlateDecode" | b"DCTDecode" => true,
         b"CCITTFaxDecode" => {
             let get = |key, absent| {
                 parms.as_ref().map_or(Some(absent), |p| {
@@ -554,7 +682,68 @@ fn sides(picture: &Stream<'_>) -> Option<(u32, u32)> {
         }
         _ => false,
     };
-    (fits && !unresolved && w > 0 && h > 0).then_some((w, h))
+    (fits && !unresolved).then_some((w, h))
+}
+
+/// What hayro gives for a picture, held against what the picture says.
+#[derive(Default)]
+struct Sizes {
+    pictures: usize,
+    whole: usize,
+}
+
+impl<'a> Device<'a> for Sizes {
+    fn set_soft_mask(&mut self, _: Option<SoftMask<'a>>) {}
+    fn set_blend_mode(&mut self, _: BlendMode) {}
+    fn draw_path(&mut self, _: &BezPath, _: Affine, _: &Paint<'a>, _: &PathDrawMode) {}
+    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
+    fn draw_glyph(
+        &mut self,
+        _: &Glyph<'a>,
+        _: Affine,
+        _: Affine,
+        _: &Paint<'a>,
+        _: &GlyphDrawMode,
+    ) {
+    }
+    fn draw_image(&mut self, image: Image<'a, '_>, _: Affine) {
+        self.pictures += 1;
+        let said = (image.width(), image.height());
+        let mut got = None;
+        match image {
+            Image::Stencil(s) => s.with_stencil(|d, _| got = Some((d.width, d.height)), None),
+            Image::Raster(r) => r.with_rgba(
+                |d, _| {
+                    got = Some(match d {
+                        ImageData::Rgb(d) => (d.width, d.height),
+                        ImageData::Luma(d) => (d.width, d.height),
+                    })
+                },
+                None,
+            ),
+        }
+        self.whole += usize::from(got == Some(said));
+    }
+    fn pop_clip_path(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+}
+
+/// Draws the page once more and looks only at its picture: whether it is one,
+/// and came out at the size that it says. So a way to lose rows that is not
+/// known here fails too.
+pub fn drawn_whole(page: &Page<'_>) -> bool {
+    let cache = InterpreterCache::new();
+    let mut context = Context::new(
+        Affine::IDENTITY,
+        Rect::new(-1e7, -1e7, 1e7, 1e7),
+        &cache,
+        page.xref(),
+        InterpreterSettings::default(),
+    );
+    let mut sizes = Sizes::default();
+    interpret_page(page, &mut context, &mut sizes);
+    sizes.pictures == 1 && sizes.whole == 1
 }
 
 /// The one picture of a page of a scan, or `None` when the page holds more, or
@@ -581,10 +770,7 @@ pub fn only(page: &Page<'_>, limits: &Limits) -> Option<Placed> {
     let picture = resources
         .get::<Dict<'_>>("XObject")?
         .get::<Stream<'_>>(&*name)?;
-    let (w, h) = sides(&picture)?;
-    if u64::from(w) * u64::from(h) > limits.max_pixels {
-        return None;
-    }
+    let (w, h) = sides(&picture, &resources, limits)?;
     // Upright, or turned by quarters; not slanted and not mirrored.
     let small = 1e-4 * (m[0].abs() + m[1].abs() + m[2].abs() + m[3].abs());
     let square = (m[1].abs() <= small && m[2].abs() <= small)
@@ -603,15 +789,20 @@ struct Budget<'a> {
     limits: &'a Limits,
     bytes: usize,
     operators: usize,
+    /// Pictures drawn, and their pixels.
+    pictures: usize,
+    pixels: u64,
+    /// Objects that have been looked at.
+    seen: HashSet<ObjectIdentifier>,
 }
 
 impl Budget<'_> {
-    fn draw(&mut self, data: &[u8], resources: &Resources<'_>, depth: usize) -> Option<()> {
-        self.bytes = self.bytes.checked_sub(data.len() + 64)?;
-        guard::content(data, self.limits).ok()?;
+    fn draw(&mut self, data: &[u8], resources: &Resources<'_>, depth: usize) -> Result<(), Why> {
+        self.bytes = self.bytes.checked_sub(data.len() + 64).ok_or(Why::Large)?;
+        guard::content(data, self.limits)?;
         let mut ops = TypedIter::new(data);
         while let Some(op) = ops.next() {
-            self.operators = self.operators.checked_sub(1)?;
+            self.operators = self.operators.checked_sub(1).ok_or(Why::Large)?;
             let Op::XObject(x) = op else {
                 continue;
             };
@@ -619,35 +810,209 @@ impl Budget<'_> {
                 continue;
             };
             let dict = object.dict();
-            if dict
-                .get::<Name<'_>>("Subtype")
-                .is_none_or(|n| &*n != b"Form")
-            {
+            match dict.get::<Name<'_>>("Subtype").as_deref() {
+                Some(b"Form") => {
+                    if depth == DEPTH {
+                        return Err(Why::Large);
+                    }
+                    let data = object.decoded().map_err(|_| Why::Broken)?;
+                    let own = dict.get::<Dict<'_>>("Resources").unwrap_or_default();
+                    let resources = Resources::from_parent(own.clone(), resources.clone());
+                    self.held(&own, &resources, depth + 1)?;
+                    self.draw(&data, &resources, depth + 1)?;
+                }
+                Some(b"Image") => {
+                    let side = |k| u64::from(dict.get::<u32>(k).unwrap_or(0));
+                    self.pictures = self.pictures.checked_sub(1).ok_or(Why::Large)?;
+                    let area = side("Width") * side("Height");
+                    self.pixels = self.pixels.checked_sub(area).ok_or(Why::Large)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether this is the first look at an object.
+    fn new_one(&mut self, dict: &Dict<'_>) -> bool {
+        dict.obj_id().is_none_or(|id| self.seen.insert(id))
+    }
+
+    /// A picture, with its masks, that holds all its rows.
+    fn picture(&mut self, picture: &Stream<'_>, resources: &Dict<'_>) -> Result<(), Why> {
+        let dict = picture.dict();
+        if !self.new_one(dict) {
+            return Ok(());
+        }
+        complete(picture, Some(resources), self.limits).ok_or(Why::Broken)?;
+        for key in ["SMask", "Mask"] {
+            if let Some(mask) = dict.get::<Stream<'_>>(key) {
+                self.picture(&mask, resources)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Content that is not drawn by `Do`: a form, a pattern, a letter of a font
+    /// or the looks of a note.
+    fn inner(
+        &mut self,
+        stream: &Stream<'_>,
+        fallback: &Resources<'_>,
+        depth: usize,
+    ) -> Result<(), Why> {
+        let dict = stream.dict();
+        if !self.new_one(dict) {
+            return Ok(());
+        }
+        if depth > DEPTH {
+            return Err(Why::Large);
+        }
+        let data = stream.decoded().map_err(|_| Why::Broken)?;
+        let own = dict.get::<Dict<'_>>("Resources").unwrap_or_default();
+        let resources = Resources::from_parent(own.clone(), fallback.clone());
+        self.held(&own, &resources, depth + 1)?;
+        self.draw(&data, &resources, depth + 1)
+    }
+
+    /// Everything that the resources `own` name, whether it is used or not.
+    fn held(&mut self, own: &Dict<'_>, all: &Resources<'_>, depth: usize) -> Result<(), Why> {
+        if depth > DEPTH {
+            return Err(Why::Large);
+        }
+        for object in named(own, "XObject") {
+            let Some(stream) = object.clone().into_stream() else {
+                continue;
+            };
+            match stream.dict().get::<Name<'_>>("Subtype").as_deref() {
+                Some(b"Image") => self.picture(&stream, own)?,
+                _ => self.inner(&stream, all, depth)?,
+            }
+        }
+        for object in named(own, "Pattern") {
+            if let Some(stream) = object.into_stream() {
+                self.inner(&stream, all, depth)?;
+            }
+        }
+        for object in named(own, "ExtGState") {
+            let mask = object
+                .into_dict()
+                .and_then(|set| set.get::<Dict<'_>>("SMask"))
+                .and_then(|mask| mask.get::<Stream<'_>>("G"));
+            if let Some(stream) = mask {
+                self.inner(&stream, all, depth)?;
+            }
+        }
+        for object in named(own, "Font") {
+            let Some(font) = object.into_dict() else {
+                continue;
+            };
+            if !font.contains_key("CharProcs") || !self.new_one(&font) {
                 continue;
             }
-            if depth == DEPTH {
-                return None;
+            let inside = font.get::<Dict<'_>>("Resources").unwrap_or_default();
+            let resources = Resources::from_parent(inside.clone(), all.clone());
+            self.held(&inside, &resources, depth + 1)?;
+            for object in named(&font, "CharProcs") {
+                if let Some(stream) = object.into_stream() {
+                    self.inner(&stream, &resources, depth + 1)?;
+                }
             }
-            let data = object.decoded().ok()?;
-            let own = dict.get::<Dict<'_>>("Resources").unwrap_or_default();
-            let resources = Resources::from_parent(own, resources.clone());
-            self.draw(&data, &resources, depth + 1)?;
         }
-        Some(())
+        Ok(())
+    }
+
+    /// The looks of the notes of a page, which hayro draws.
+    fn notes(&mut self, page: &Page<'_>) -> Result<(), Why> {
+        let Some(notes) = page.raw().get::<Array<'_>>("Annots") else {
+            return Ok(());
+        };
+        for note in notes.iter::<Dict<'_>>() {
+            let Some(looks) = note.get::<Dict<'_>>("AP") else {
+                continue;
+            };
+            for key in ["N", "R", "D"] {
+                if let Some(stream) = looks.get::<Stream<'_>>(key) {
+                    self.inner(&stream, page.resources(), 0)?;
+                } else {
+                    for object in named(&looks, key) {
+                        if let Some(stream) = object.into_stream() {
+                            self.inner(&stream, page.resources(), 0)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 
+/// The objects of a dictionary in a dictionary.
+fn named<'a>(dict: &Dict<'a>, key: &str) -> Vec<Object<'a>> {
+    let Some(set) = dict.get::<Dict<'a>>(key) else {
+        return Vec::new();
+    };
+    set.keys()
+        .filter_map(|k| set.get::<Object<'a>>(&*k))
+        .collect()
+}
+
 /// Whether drawing every page of an original once stays within the bounds: its
-/// content and its forms are decoded each time they are drawn.
-pub fn bounded(pdf: &Pdf, limits: &Limits) -> bool {
+/// content and its forms are decoded each time they are drawn. Also whether all
+/// that it could draw is within them, and every picture whole.
+pub fn bounded(pdf: &Pdf, limits: &Limits) -> Result<(), Why> {
     let mut budget = Budget {
         limits,
         bytes: limits.max_bytes.saturating_mul(4),
         operators: ALL_OPERATORS,
+        pictures: ALL_PICTURES,
+        pixels: limits.max_pixels.saturating_mul(40),
+        seen: HashSet::new(),
     };
-    pdf.pages().iter().all(|page| {
-        contents(page, budget.bytes)
-            .and_then(|data| budget.draw(&data, page.resources(), 0))
-            .is_some()
+    pdf.pages().iter().try_for_each(|page| {
+        let data = contents(page, budget.bytes).ok_or(Why::Broken)?;
+        // What the page names itself, or else what a node above it does.
+        if let Some(own) = resources(page) {
+            budget.held(&own, page.resources(), 0)?;
+        }
+        budget.notes(page)?;
+        budget.draw(&data, page.resources(), 0)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The safety net alone, on a picture that `complete` would refuse.
+    #[test]
+    fn a_picture_that_comes_out_short_is_seen() {
+        let pdf = |rows: usize| {
+            let data = [vec![255u8; 100 * rows]].concat();
+            let stored = {
+                let mut out = flate2::write::ZlibEncoder::new(Vec::new(), Default::default());
+                std::io::Write::write_all(&mut out, &data).expect("in memory");
+                out.finish().expect("in memory")
+            };
+            let mut file = b"%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+                2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+                3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R\
+                /Resources<</XObject<</P 5 0 R>>>>>>endobj\n\
+                4 0 obj<</Length 29>>stream\nq 100 0 0 100 0 0 cm /P Do Q\nendstream endobj\n"
+                .to_vec();
+            file.extend(
+                format!(
+                    "5 0 obj<</Subtype/Image/Width 100/Height 100/ColorSpace/DeviceGray\
+                     /BitsPerComponent 8/Filter/FlateDecode/Length {}>>stream\n",
+                    stored.len()
+                )
+                .bytes(),
+            );
+            file.extend(stored);
+            file.extend(b"\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+            Pdf::new(file).unwrap_or_else(|_| panic!("a PDF"))
+        };
+        assert!(drawn_whole(&pdf(100).pages()[0]));
+        assert!(!drawn_whole(&pdf(60).pages()[0]));
+    }
 }
