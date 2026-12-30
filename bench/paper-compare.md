@@ -7,75 +7,122 @@ test of the design (section e) is still to be done.
 
 ## How
 
-- The documents are the made-up samples in `conformance/samples`, each in five
-  themes, with the bottom margin raised to 32 mm and a page code added by the
-  test (`crates/tegas-paper/tests/gen`). The page code of the renderer itself
-  was not used.
+- **Report half**: 22 samples of `conformance/samples`, each in five themes (110
+  pairs, all export). It had been used once before, for the old numbers below.
+- **Fresh set**: 8 documents in `crates/tegas-paper/tests/fresh`, written for
+  this run and not looked at before the settings were final. 40 pairs.
+- The settings were chosen on the other half (the tuning half). Report half and
+  fresh set were then each run once.
+- The page code and QR are those of the renderer (`page-code: yes`). An edited
+  page carries the code of the original, as a forger who copies it would have it.
 - "Paper" is drawn by `pdftoppm` at 600 dpi (the program draws with `hayro`),
   then scanned: scale 94 to 100 %, turn up to 1.6 degrees and by quarter turns,
   toner gain, blur, shade, noise, JPEG. "Scan" is 300 dpi and quality 75 to 89.
   "Phone" is 262 dpi and quality 60 to 79, with slant, a slight bend and more
   shade.
-- Edits are made in the source and exported again, with the page code of the
-  original copied onto the page. Only edits that stay on their line count.
-  Up to six are put on one page.
-- The samples were split in two by document. Every setting was chosen on one
-  half. The table is the other half (22 samples), run once with those settings:
-  2376 pages, 47 minutes on 4 cores of a laptop that was busy with other work.
-- 30 of the 110 sample and theme pairs do not export and were left out, so the
-  counts are under the ones planned: 879 letter, digit and word edits (1000
-  wanted), 304 punctuation edits (500) and 400 clean pages (500), each under
-  both conditions.
+- A file that a sample names but does not hold is stood in for by a picture.
 
     cargo test --release -p tegas-paper --test large -- --ignored --nocapture
     # TEGAS_PAPER_HALF=report TEGAS_PAPER_SIZE=0.85
+    # TEGAS_PAPER_HALF=fresh TEGAS_PAPER_SIZE=0.35
 
 ## Results
 
-"Marked" means a Different or Covered box over the change.
+"Marked" means a Different or Covered box over the change. An edit on a page
+that was not compared, or was Unclear as a whole, counts as **not marked**.
+`≤` is the one-sided 95 % upper bound (Clopper-Pearson). Pages of one document
+are alike, so the true uncertainty is wider than these bounds say.
 
-| | 300 dpi scan | Bar | Phone | Bar |
+The bars are for text of 9 pt or more.
+
+### 300 dpi scan
+
+| | Report half | Fresh | Bar |
+|---|---|---|---|
+| Digit, letter, word edits not marked | 0 of 1043 (≤ 0.3 %) | 1 of 394, 0.3 % (≤ 1.2 %) | 0.5 % met |
+| Punctuation edits not marked | 0 of 406 (≤ 0.7 %) | 0 of 206 (≤ 1.4 %) | 2 % met |
+| Clean pages with a false Different | 2 of 550, 0.4 % (≤ 1.1 %) | 0 of 200 (≤ 1.5 %) | 5 % met |
+| Print under pen or stamp not reported | 0 of 165 (≤ 1.8 %) | 0 of 60 (≤ 4.9 %) | 100 % reported, met |
+| Signature on blank paper: a Different | 0 of 164 (≤ 1.8 %) | 0 of 60 (≤ 4.9 %) | 2 % met |
+
+### Phone, 262 dpi
+
+| | Report half | Fresh | Bar |
+|---|---|---|---|
+| Digit, letter, word edits not marked | 28 of 1043, 2.7 % (≤ 3.7 %) | 6 of 394, 1.5 % (≤ 3.0 %) | 2 % **missed** on the report half |
+| of these: page Unclear / not compared / compared and missed | 13 / 15 / 0 | 4 / 2 / 0 | |
+| Punctuation edits not marked | 9 of 406, 2.2 % (≤ 3.8 %) | 4 of 206, 1.9 % (≤ 4.4 %) | 10 % met |
+| Clean pages with a false Different | 2 of 550, 0.4 % (≤ 1.1 %) | 1 of 200, 0.5 % (≤ 2.3 %) | 20 % met |
+| Print under pen or stamp not reported | 6 of 164, 3.7 % (≤ 7.1 %) | 1 of 59, 1.7 % (≤ 7.8 %) | 100 % reported, **missed** |
+| Signature on blank paper: a Different | 0 of 161 (≤ 1.8 %) | 0 of 59 (≤ 5.0 %) | 5 % met |
+
+4 more pen pages of the report half and 2 of the fresh set were not compared.
+
+### Text under 9 pt, counted apart (no bar)
+
+Not marked, scan and phone: report half 0 of 164 and 2 of 164 (digit, letter,
+word), 0 of 25 and 0 of 25 (punctuation); fresh 0 of 65 and 0 of 65, 0 of 13 and
+0 of 13.
+
+### Other changes (no bar)
+
+| | Report: scan | Report: phone | Fresh: scan | Fresh: phone |
 |---|---|---|---|---|
-| Digit, letter, word edits not marked at all | 18 of 879 (2.0 %) | 0.5 % **missed** | 19 of 879 (2.2 %) | 2 % **missed** |
-| of these: digits | 5 of 245 | | 5 of 245 | |
-| letters | 13 of 320 (4.1 %) | | 14 of 320 (4.4 %) | |
-| words | 0 of 314 | | 0 of 314 | |
-| Punctuation edits not marked at all | 1 of 304 (0.3 %) | 2 % met | 4 of 304 (1.3 %) | 10 % met |
-| Punctuation edits marked only as Added, not Different | 37 of 304 (12 %) | | 35 of 304 (12 %) | |
-| Punctuation edits not called Different, both together | 38 of 304 (12.5 %) | 2 % **missed** if the label counts | 39 of 304 (12.8 %) | 10 % **missed** if the label counts |
-| Clean pages with a false Different | 12 of 400 (3.0 %) | 5 % met | 55 of 400 (13.8 %) | 20 % met |
-| Clean pages with a false Added | 0 of 400 | | 20 of 400 (5 %) | |
-| Clean pages with an Unclear box | 8 of 400 | | 22 of 400 | |
-| Print under pen or stamp: Covered or Different | 118 of 120 (98.3 %) | 100 % **missed** | 118 of 120 (98.3 %) | 100 % **missed** |
-| Signature on blank paper: a Different on the page | 3 of 119 (2.5 %) | 2 % **missed** | 17 of 119 (14 %) | 5 % **missed** |
-| Signature on blank paper: marked Added | 117 of 119 | | 117 of 119 | |
-| Another version of the document accepted by its code | 0 of 80 | 0 met | (not run) | |
+| Removed line: every changed place marked | 86 of 204 | 82 of 204 | 29 of 76 | 29 of 76 |
+| Removed line: some places marked | 16 | 18 | 5 | 5 |
+| Removed line: page Unclear as a whole | **102** | **102** | **42** | **40** |
+| Swapped names: every place marked | 141 of 155 | 140 of 155 | 61 of 70 | 61 of 70 |
+| Swapped names: some / page Unclear | 5 / 8 | 4 / 11 | 3 / 5 | 4 / 5 |
+| Added text in the margin not marked | 1 of 200 | 8 of 200 | 1 of 72 | 4 of 72 |
 
-Comparing a page took 1.8 s at the median and 7.3 s at the 95th percentile,
-on the busy laptop, four at a time.
+No removed line or swap was passed as unchanged; the few not counted above were
+not compared.
+
+### Also
+
+| | Report: scan | Report: phone | Fresh: scan | Fresh: phone |
+|---|---|---|---|---|
+| Clean pages with a false Added | 0 of 550 | 32 of 550 | 0 of 200 | 8 of 200 |
+| Clean pages with an Unclear box | 9 | 58 | 3 | 18 |
+| of these Unclear as a whole | 0 | 30 | 0 | 6 |
+| Clean pages not compared | 1 | 2 | 0 | 2 |
+
+Another version of the document was accepted by its code 0 times of 110 and of
+40 (300 dpi scan).
+
+Comparing a page took 2.1 s at the median and 6.6 s (report) or 5.1 s (fresh) at
+the 95th percentile, four at a time on a laptop that was busy with other work.
+
+## Before
+
+The earlier version on the same half: 30 of the 110 pairs did not export, the
+test drew its own QR, and an edit counted as not marked only when no box at all
+lay over it. So the counts are not the same pages.
+
+| | Scan, old | Scan, new | Phone, old | Phone, new |
+|---|---|---|---|---|
+| Digit, letter, word edits not marked | 2.0 % | 0.0 % | 2.2 % | 2.7 % |
+| Punctuation not called Different | 12.5 % | 0.0 % | 12.8 % | 2.2 % |
+| Clean pages with a false Different | 3.0 % | 0.4 % | 13.8 % | 0.4 % |
+| Print under pen or stamp not reported | 1.7 % | 0.0 % | 1.7 % | 3.7 % |
+| Pen on blank paper: a Different | 2.5 % | 0.0 % | 14 % | 0.0 % |
 
 ## What goes wrong
 
-- Single letters that look alike (`c` and `e`, `i` and `l`) are the most
-  missed edits.
-- A comma added after a word is often called Added, not Different.
-- On phone pictures, a clean page gets a false Different about one time in
-  seven, most often in `technical@1.0` (19 of the 55) and `large-print@1.0`
-  (10).
-- A page with little text is the worst case: there is little to fit it by, and
-  the whole text can be marked Different. A page number far from other print is
-  marked for the same reason.
-- A black stroke over white letters on a dark bar adds no visible ink.
+- A removed line moves the lines under it, and half of those pages then match
+  too poorly to be judged: Unclear as a whole, with no Different box. A reader
+  must not take Unclear for unchanged.
+- Some phone pictures are not fitted at all. Such a page is Unclear as a whole,
+  and its print shows as Added boxes; a stamp over it is then Added, not
+  Covered. This was seen in one of the pictures of a missed stamp; the others
+  were not looked at.
 
 ## Not covered
 
-- Removed lines, swapped names and added margin text are not in the large set.
-- Edits that move text to another line are not in it either (they are easier).
-- Text under 9 pt is not counted apart.
+- Edits that move text to another line, other than removed lines.
 - A scan inside a PDF is drawn at 3508 pixels on its longer side, so its dpi is
   read as about 300 whatever its pictures hold. The 150 dpi floor applies to PNG
   and JPEG; for a PDF only the blur test guards it.
-- Text moved more than 0.5 mm from its neighbours shows as Different; it has no
-  kind of its own.
-- No wasm build, no fuzz target yet, and `cargo deny` was not run (the licences
-  of the new crates, read from their manifests, are on the list in `deny.toml`).
+- Text moved from its neighbours shows as Different; it has no kind of its own.
+- No fuzz target yet, and `cargo deny` was not run. The crate builds for
+  wasm32, but was not run there.
