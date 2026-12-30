@@ -1,7 +1,7 @@
 /** The page that compares a scan of a printed paper with its original. */
 import { lists, refreshKeys } from "./lists.ts";
 import { compare, Stopped, type Page, type Progress, type Result } from "./paper-run.ts";
-import { kindWords, resultWords, verdict, type Verdict } from "./paper-words.ts";
+import { kindWords, resultWords, unreadWords, verdict, type Verdict } from "./paper-words.ts";
 import type { Key } from "./i18n.ts";
 import { alertBox, button, english, field, fileInput, frame, h, save, setTitle, t, why } from "./ui.ts";
 import { ENGINE_MB, core } from "./wasm.ts";
@@ -19,6 +19,9 @@ interface Entry {
   "page-in-file": number;
   page: number | null;
   result: string;
+  "identity-checked"?: boolean;
+  /** 0 or absent on a page that was not compared. */
+  "edge-mm"?: number;
   "boxes-mm": Box[];
 }
 
@@ -82,6 +85,8 @@ const OPEN_ERRORS: Record<string, Key> = {
   "not-from-source": "paperNotFromSource",
   codes: "paperCodes",
   unreadable: "paperUnreadable",
+  "original-encrypted": "paperOriginalEncrypted",
+  "original-filter": "paperOriginalFilter",
   "not-sealed": "paperNotSealed",
 };
 
@@ -237,16 +242,23 @@ function picture(address: string, name: string, boxes: Box[]): HTMLElement[] {
   let zoom = 1;
   const level = h("span", { class: "level" });
   const set = (next: number) => {
-    // What is in the middle stays in the middle.
+    // What is in the middle stays in the middle, or the chosen place if one is.
     const x = (view.scrollLeft + view.clientWidth / 2) / (view.scrollWidth || 1);
     const y = (view.scrollTop + view.clientHeight / 2) / (view.scrollHeight || 1);
     zoom = Math.min(4, Math.max(1, next));
     sheet.style.width = `${zoom * 100}%`;
-    view.scrollTo(x * view.scrollWidth - view.clientWidth / 2, y * view.scrollHeight - view.clientHeight / 2);
+    if (mark.hidden) {
+      view.scrollTo(x * view.scrollWidth - view.clientWidth / 2, y * view.scrollHeight - view.clientHeight / 2);
+    } else show();
     level.textContent = `${zoom * 100}%`;
     out.setAttribute("aria-disabled", String(zoom === 1));
     into.setAttribute("aria-disabled", String(zoom === 4));
   };
+  const show = () =>
+    view.scrollTo(
+      mark.offsetLeft + mark.offsetWidth / 2 - view.clientWidth / 2,
+      mark.offsetTop + mark.offsetHeight / 2 - view.clientHeight / 2,
+    );
   const out = button(t("paperZoomOut"), "secondary", () => set(zoom - 1));
   const into = button(t("paperZoomIn"), "secondary", () => set(zoom + 1));
   set(1);
@@ -266,10 +278,7 @@ function picture(address: string, name: string, boxes: Box[]): HTMLElement[] {
     chosen.setAttribute("aria-current", "true");
     view.focus({ preventScroll: true });
     view.scrollIntoView({ block: "nearest" });
-    view.scrollTo(
-      mark.offsetLeft + mark.offsetWidth / 2 - view.clientWidth / 2,
-      mark.offsetTop + mark.offsetHeight / 2 - view.clientHeight / 2,
-    );
+    show();
   };
   const list = h(
     "ul",
@@ -289,6 +298,8 @@ function picture(address: string, name: string, boxes: Box[]): HTMLElement[] {
 
 function pageSection({ entry, page, address }: Shown["pages"][number], pages: number, several: boolean): HTMLElement {
   const from = several ? t("paperFrom", { file: entry.file, page: entry["page-in-file"] }) : entry.file;
+  const help = page.error === null ? null : unreadWords(page.error);
+  const edge = entry["edge-mm"] ?? 0;
   const title = entry.page === null ? from : t("page", { page: entry.page, pages });
   return h(
     "section",
@@ -296,7 +307,10 @@ function pageSection({ entry, page, address }: Shown["pages"][number], pages: nu
     h("h2", {}, title),
     entry.page === null ? null : h("p", { class: "hint" }, from),
     h("p", { class: "result" }, t(resultWords(entry.result))),
+    help ? h("p", {}, t(help)) : null,
     page.error === null ? null : h("p", { class: "hint" }, `${t("detail")}: `, english(why(page.error))),
+    edge > 0 ? h("p", {}, t("paperEdge", { mm: edge })) : null,
+    edge > 0 && !entry["identity-checked"] ? h("p", {}, t("paperNoIdentity")) : null,
     ...(address && page.picture ? picture(address, title, entry["boxes-mm"]) : []),
     page.picture
       ? h("p", {}, button(t("paperSavePicture", { name: page.picture.name }), "secondary", () => save(page.picture!.name, page.picture!.bytes, "image/png")))
@@ -375,7 +389,11 @@ function draw(): void {
   scanInput.id = "scans";
   const number = h("input", { id: "first", type: "text", inputmode: "numeric", value: asked, autocomplete: "off" });
   number.addEventListener("input", () => (asked = number.value));
-  const chosen = (files: File[]) => (files.length ? h("p", { class: "hint" }, names(files)) : null);
+  /** The names of the chosen files stay with their field, not the next one. */
+  const chosen = (files: File[], control: HTMLDivElement) => {
+    if (files.length) control.append(h("p", { class: "hint" }, names(files)));
+    return control;
+  };
   const go = button(t("paperCompare"), "primary", () => void start(), { id: "compare" });
   if (running) go.setAttribute("aria-disabled", "true");
 
@@ -394,10 +412,8 @@ function draw(): void {
       h(
         "div",
         { class: "card" },
-        field(t("paperOriginal"), originalInput),
-        chosen(original ? [original] : []),
-        field(t("paperScans"), scanInput, t("paperScansHint")),
-        chosen(scans),
+        chosen(original ? [original] : [], field(t("paperOriginal"), originalInput)),
+        chosen(scans, field(t("paperScans"), scanInput, t("paperScansHint"))),
         field(t("paperFirst"), number, t("paperFirstHint")),
         h("div", { class: "row" }, go, running ? button(t("paperStop"), "secondary", stop) : null),
         status,

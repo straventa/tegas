@@ -182,8 +182,8 @@ const CSP = "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'sel
 const DEMO_CSP = CSP + "; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
 
 const words = {
-  en: { skip: "Skip to content", main: "Main", docs: "Docs", types: "Document types", status: "Status", styles: "Styles", editor: "Editor", sign: "Open a sealed file", paper: "Check a paper", other: "Bahasa Indonesia", footer: "Tegas is open source under Apache 2.0.", security: "Security", spec: "Format", notProven: "Not proven yet", edit: "Edit this page" },
-  id: { skip: "Langsung ke isi", main: "Utama", docs: "Dokumentasi", types: "Jenis dokumen", status: "Status", styles: "Gaya", editor: "Editor", sign: "Buka berkas tersegel", paper: "Periksa kertas", other: "English", footer: "Tegas adalah perangkat lunak sumber terbuka berlisensi Apache 2.0.", security: "Keamanan", spec: "Format", notProven: "Belum terbukti", edit: "Ubah halaman ini" },
+  en: { skip: "Skip to content", main: "Main", docs: "Docs", types: "Document types", status: "Status", styles: "Styles", editor: "Editor", sign: "Open a sealed file", paper: "Check a paper", other: "Bahasa Indonesia", footer: "Tegas is open source under Apache 2.0.", security: "Security", spec: "Format", notProven: "Not proven yet", edit: "Edit this page", notices: "Third-party notices", by: "An open source project by" },
+  id: { skip: "Langsung ke isi", main: "Utama", docs: "Dokumentasi", types: "Jenis dokumen", status: "Status", styles: "Gaya", editor: "Editor", sign: "Buka berkas tersegel", paper: "Periksa kertas", other: "English", footer: "Tegas adalah perangkat lunak sumber terbuka berlisensi Apache 2.0.", security: "Keamanan", spec: "Format", notProven: "Belum terbukti", edit: "Ubah halaman ini", notices: "Pemberitahuan pihak ketiga", by: "Proyek sumber terbuka oleh" },
 };
 
 const ROLES = { table: "table", thead: "rowgroup", tbody: "rowgroup", tr: "row", th: "columnheader", td: "cell" };
@@ -197,7 +197,7 @@ function logo(prefix, name, alt, width, height) {
 
 /** The Straventa line: real text, and the Straventa logo of `brand/`. It is
  * English in every language. */
-const by = (prefix) => `<a class="by" href="https://straventa.com" lang="en">An open source project by ${logo(prefix, "straventa", "Straventa", 115, 24)}</a>`;
+const by = (prefix, words) => `<a class="by" href="https://straventa.com">${words} ${logo(prefix, "straventa", "Straventa", 115, 24)}</a>`;
 
 /** One whole page. `url` is its place under the site. */
 function page({ url, twin, file = `${url}index.html`, lang = "en", title, description, content, prefix, source, csp = CSP, kind = "", start = "main" }) {
@@ -257,8 +257,8 @@ ${content}
 </main>
 <footer>
 <p>${w.footer}</p>
-<p><a href="${REPO}">GitHub</a> <a href="${prefix}docs/format/">${w.spec}</a> <a href="${REPO}/blob/main/SECURITY.md">${w.security}</a> <a href="${prefix}status/">${w.notProven}</a> <a href="${prefix}app/THIRD-PARTY-NOTICES.txt" lang="en">Third-party notices</a>${source ? ` <a href="${REPO}/edit/main/${source}">${w.edit}</a>` : ""}</p>
-<p>${by(prefix)}</p>
+<p><a href="${REPO}">GitHub</a> <a href="${prefix}docs/format/">${w.spec}</a> <a href="${REPO}/blob/main/SECURITY.md">${w.security}</a> <a href="${prefix}status/">${w.notProven}</a> <a href="${prefix}app/THIRD-PARTY-NOTICES.txt" hreflang="en">${w.notices}</a>${source ? ` <a href="${REPO}/edit/main/${source}">${w.edit}</a>` : ""}</p>
+<p>${by(prefix, w.by)}</p>
 </footer>
 </body>
 </html>

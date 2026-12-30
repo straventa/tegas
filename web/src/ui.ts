@@ -247,17 +247,20 @@ export function frame(page: "sign" | "editor" | "paper", draw: (main: HTMLElemen
   const header = document.querySelector<HTMLElement>("header.top")!;
   const main = document.getElementById("main")!;
   applyTheme(stored("tegas.theme") ?? "");
-  // The line is English in both languages.
   const by = logo(byLight, byDark, "Straventa", 115, 24);
   // The app can be hosted alone, so the address of the project site is whole.
   const site = h("a", { class: "site" });
-  const notices = h("a", { href: "THIRD-PARTY-NOTICES.txt", lang: "en" }, "Third-party notices");
-  main.after(h("footer", {}, h("p", {}, site, " ", notices), h("a", { class: "by", href: "https://straventa.com", lang: "en" }, "An open source project by ", ...by)));
+  // The file itself is English.
+  const notices = h("a", { href: "THIRD-PARTY-NOTICES.txt", hreflang: "en" });
+  const made = h("span", {});
+  main.after(h("footer", {}, h("p", {}, site, " ", notices), h("a", { class: "by", href: "https://straventa.com" }, made, " ", ...by)));
 
   const paint = () => {
     document.documentElement.lang = lang;
     document.querySelector(".skip")!.textContent = t("skip");
     site.textContent = t("website");
+    notices.textContent = t("notices");
+    made.textContent = t("madeBy");
     site.href = `https://straventa.github.io/tegas/${lang === "id" ? "id/" : ""}`;
     const choose = (
       label: Key,

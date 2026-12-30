@@ -109,6 +109,8 @@ test("clean scans: nothing found, the same report as the command, and files to s
   await verdict(page, "Nothing found in what was compared");
   await expect(page.locator(".verdict")).toContainText(NOTE);
   await expect(page.locator(".tag")).toHaveText("preview");
+  await expect(page.getByText("The outer 5 mm of the sheet was not checked.")).toHaveCount(2);
+  await expect(page.getByText("The identity of this page was not checked")).toHaveCount(2);
   await expect(page.getByRole("status")).toContainText("Done.");
   const report = await sameAsCommand(page, info, [ONE, TWO]);
   expect(report["exit-code"]).toBe(0);
@@ -146,6 +148,13 @@ test("a changed digit: print differs, and its box can be gone to by keyboard", a
   const [after, mark] = [await view.boundingBox(), await view.locator(".mark").boundingBox()];
   expect(mark!.y).toBeGreaterThanOrEqual(after!.y);
   expect(mark!.y + mark!.height).toBeLessThanOrEqual(after!.y + after!.height);
+  // And all the way out.
+  await page.getByRole("button", { name: "Zoom out" }).first().press("Enter");
+  await expect(view.locator("..").locator(".level")).toContainText("100%");
+  await expect(view.locator(".mark")).toBeInViewport();
+  const [whole, small] = [await view.boundingBox(), await view.locator(".mark").boundingBox()];
+  expect(small!.y).toBeGreaterThanOrEqual(whole!.y);
+  expect(small!.y + small!.height).toBeLessThanOrEqual(whole!.y + whole!.height);
   await fits(page);
   await shot(page, info, "paper-differs");
   expect((await sameAsCommand(page, info, [scan, TWO]))["exit-code"]).toBe(1);
@@ -188,6 +197,117 @@ test("a broken scan is said, and the other pages are compared", async ({ page })
   await verdict(page, "A person must look");
   await expect(page.locator(".paper-page").filter({ hasText: "broken.png" })).toContainText("This scan could not be read.");
   await expect(page.locator(".paper-page img")).toHaveCount(2);
+});
+
+/** A PDF of nothing but `body`, enough for what is checked before it is read. */
+const pdf = (name: string, body: string) => ({
+  name,
+  mimeType: "application/pdf",
+  buffer: Buffer.from(`%PDF-1.7\n${body}\n%%EOF\n`),
+});
+
+/** An A4 page that draws `picture` and `more`, as a scanner or an editor would
+ * write it. */
+async function scanPdf(page: Page, name: string, more: string) {
+  await page.goto("/paper.html");
+  const jpeg = await page.evaluate(async (source) => {
+    const image = new Image();
+    image.src = source;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    canvas.getContext("2d")!.drawImage(image, 0, 0);
+    return { data: canvas.toDataURL("image/jpeg", 0.9).split(",")[1]!, width: image.width, height: image.height };
+  }, `data:image/png;base64,${readFileSync(ONE).toString("base64")}`);
+  const bytes = Buffer.from(jpeg.data, "base64");
+  const content = `q 595.28 0 0 841.89 0 0 cm /P Do Q ${more}`;
+  const buffer = Buffer.concat([
+    Buffer.from(
+      "%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n" +
+        "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Contents 4 0 R/Resources<</XObject<</P 5 0 R>>>>>>endobj\n" +
+        `4 0 obj<</Length ${content.length}>>stream\n${content}\nendstream endobj\n` +
+        `5 0 obj<</Type/XObject/Subtype/Image/Width ${jpeg.width}/Height ${jpeg.height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${bytes.length}>>stream\n`,
+    ),
+    bytes,
+    Buffer.from("\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"),
+  ]);
+  return { name, mimeType: "application/pdf", buffer };
+}
+
+test("a PDF page with more than pictures is not compared", async ({ page }, info) => {
+  const scans = [await scanPdf(page, "typed.pdf", "BT /F 12 Tf 100 500 Td (90.000.000) Tj ET"), TWO];
+  await check(page, scans);
+  await verdict(page, "A person must look");
+  await expect(page.locator(".paper-page").filter({ hasText: "typed.pdf" })).toContainText("holds more than pictures");
+  await sameAsCommand(page, info, scans);
+});
+
+/** Page 1 with another code beside its own, or with its print moved up. */
+async function spoiled(page: Page, name: string, how: "code" | "moved"): Promise<ReturnType<typeof file>> {
+  await page.goto("/paper.html");
+  const made = await page.evaluate(
+    async ([source, other, how]) => {
+      const picture = async (address: string) => {
+        const image = new Image();
+        image.src = address;
+        await image.decode();
+        return image;
+      };
+      const image = await picture(source!);
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const mm = image.width / 210;
+      if (how === "moved") {
+        // As after a removed line: what is under it stands 6 mm higher.
+        const [from, to, line] = [150 * mm, image.height - 40 * mm, 6 * mm].map(Math.round) as [number, number, number];
+        context.drawImage(image, 0, from + line, image.width, to - from - line, 0, from, image.width, to - from - line);
+      } else {
+        // The QR code of another document, with its white margin.
+        context.drawImage(await picture(other!), 2000, 3150, 250, 250, 1050, 3100, 250, 250);
+      }
+      return canvas.toDataURL("image/png");
+    },
+    [...[ONE, fixture("other-1.png")].map((path) => `data:image/png;base64,${readFileSync(path).toString("base64")}`), how],
+  );
+  return file(name, Buffer.from(made.split(",")[1]!, "base64"));
+}
+
+test("print that does not match the original is said as a difference", async ({ page }, info) => {
+  const scans = [await spoiled(page, "moved.png", "moved"), TWO];
+  await check(page, scans);
+  await verdict(page, "Print differs");
+  await expect(page.getByText("The print does not match the original. Check the whole page.")).toBeVisible();
+  expect((await sameAsCommand(page, info, scans))["exit-code"]).toBe(1);
+});
+
+test("a page with two codes that differ is not compared", async ({ page }, info) => {
+  const scans = [await spoiled(page, "two-codes.png", "code"), TWO];
+  await check(page, scans);
+  await verdict(page, "A person must look");
+  await expect(page.locator(".paper-page").filter({ hasText: "two-codes.png" })).toContainText("a page code that is not valid");
+  await sameAsCommand(page, info, scans);
+});
+
+test("an encrypted or unread PDF says what to do", async ({ page }) => {
+  await check(page, [pdf("locked.pdf", "trailer<</Encrypt 1 0 R>>"), pdf("fax.pdf", "1 0 obj<</Length 1/Filter/JBIG2Decode>>stream\nx\nendstream endobj"), TWO]);
+  await verdict(page, "A person must look");
+  await expect(page.locator(".paper-page").filter({ hasText: "locked.pdf" })).toContainText("encrypted PDF. Save the scan as PNG or JPEG");
+  await expect(page.locator(".paper-page").filter({ hasText: "fax.pdf" })).toContainText("such as JBIG2 or LZW. Save the scan as PNG or JPEG");
+  await page.getByLabel("Original: the sealed file (.tegasx) or the PDF").setInputFiles(pdf("locked.pdf", "trailer<</Encrypt 1 0 R>>"));
+  await page.getByRole("button", { name: "Compare" }).click();
+  await expect(page.getByRole("alert")).toContainText("The original PDF is encrypted.");
+});
+
+test("the footer is Indonesian in Indonesian", async ({ page }) => {
+  await page.goto("/paper.html");
+  await page.getByLabel("Language").selectOption("id");
+  const footer = page.getByRole("contentinfo");
+  await expect(footer.getByRole("link", { name: "Pemberitahuan pihak ketiga" })).toBeVisible();
+  await expect(footer.getByRole("link", { name: "Proyek sumber terbuka oleh Straventa" })).toBeVisible();
 });
 
 test("a broken original: nothing is compared", async ({ page }) => {

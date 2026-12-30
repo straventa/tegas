@@ -11,6 +11,9 @@ const RESULTS: Record<string, { key: Key; compared?: boolean }> = {
   "another-document": { key: "paperForeign" },
   "no-page-code": { key: "paperNoPage" },
   "not-matched": { key: "paperNotMatched" },
+  "not-pictures": { key: "paperNotPictures" },
+  "bad-code": { key: "paperBadCode" },
+  "does-not-match": { key: "paperDoesNotMatch" },
   "not-read": { key: "paperNotRead" },
 };
 
@@ -27,6 +30,20 @@ const KINDS: Record<string, Key> = {
 
 export function kindWords(kind: string): Key {
   return Object.hasOwn(KINDS, kind) ? KINDS[kind]! : "paperUnknown";
+}
+
+/** Why a scan could not be read, where the module names it and there is
+ * something to do. */
+const UNREAD: Record<string, Key> = { encrypted: "paperEncrypted", filter: "paperFilter" };
+
+export function unreadWords(error: string): Key | null {
+  let code = "";
+  try {
+    code = String((JSON.parse(error) as { code?: unknown }).code);
+  } catch {
+    // Not JSON.
+  }
+  return Object.hasOwn(UNREAD, code) ? UNREAD[code]! : null;
 }
 
 export type Verdict = "differs" | "look" | "nothing";
