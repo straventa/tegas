@@ -213,7 +213,8 @@ fn a_hostile_pdf_is_refused_before_it_is_read() {
     // An A0 page as the original: the message names it, not the scan.
     let large = gen::pdf_of(&[
         catalog.clone(),
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 2384 3370] >>".to_vec(),
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 2384 3370] >>".to_vec(),
     ]);
     let jpeg = gen::capture(&gen::print(&pdf, 0, 150), 150, Capture::Scan, 0, &mut Rng::new(73));
