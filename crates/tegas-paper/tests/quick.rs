@@ -115,17 +115,121 @@ fn another_document_is_foreign_and_pages_are_listed() {
     );
     let code = report.pages[0].code.as_ref().expect("its code was read");
     assert_eq!((code.page, code.hash.len()), (1, 52));
-    // The original itself, as a scan in a PDF: every page is there once.
-    let report = tegas_paper::compare(&pdf, &pdf, &Options::default()).expect("readable");
-    assert!(report.missing.is_empty() && report.repeated.is_empty() && report.foreign.is_empty());
-    assert!(
-        report
-            .pages
-            .iter()
-            .all(|p| p.status == Status::Compared && p.regions.is_empty()),
-        "{:?}",
-        report.pages.iter().map(|p| &p.regions).collect::<Vec<_>>()
+    // Each page of the original, scanned into a PDF: every page is there once.
+    let count = gen::page_count(&pdf);
+    for p in 0..count {
+        let jpeg = gen::capture(
+            &gen::print(&pdf, p, 600),
+            600,
+            Capture::Scan,
+            0,
+            &mut Rng::new(70 + p as u64),
+        );
+        let report = tegas_paper::compare(
+            &pdf,
+            &gen::scan_pdf(&jpeg, 595.0, "", ""),
+            &Options::default(),
+        )
+        .expect("readable");
+        let page = &report.pages[0];
+        assert_eq!(page.status, Status::Compared, "{:?}", page.dpi);
+        assert_eq!(page.page, Some(p as u32 + 1));
+        assert!(page.regions.is_empty(), "{:?}", page.regions);
+    }
+}
+
+#[test]
+fn a_scan_pdf_holds_pictures_and_invisible_text_only() {
+    let (_, gen::Doc { pdf, .. }) = document();
+    let sheet = gen::print(&pdf, 0, 600);
+    let jpeg = gen::capture(&sheet, 600, Capture::Scan, 0, &mut Rng::new(71));
+    let status = |scan: Vec<u8>| {
+        let report = tegas_paper::compare(&pdf, &scan, &Options::default()).expect("readable");
+        report.pages[0].status
+    };
+    let text = "BT /F 12 Tf 100 500 Td (90.000.000) Tj ET";
+    assert_eq!(status(gen::scan_pdf(&jpeg, 595.0, text, "")), Status::NotPictures);
+    let hidden = format!("BT 3 Tr /F 12 Tf 100 500 Td (90.000.000) Tj ET");
+    assert_eq!(status(gen::scan_pdf(&jpeg, 595.0, &hidden, "")), Status::Compared);
+    let white = "1 g 100 500 80 20 re f";
+    assert_eq!(status(gen::scan_pdf(&jpeg, 595.0, white, "")), Status::NotPictures);
+    let note = "/Annots [<< /Type /Annot /Subtype /Square /Rect [100 500 180 520] /IC [1 1 1] >>]";
+    assert_eq!(status(gen::scan_pdf(&jpeg, 595.0, "", note)), Status::NotPictures);
+    // A page sized in the pixels of the picture, as some tools write it.
+    assert_eq!(status(gen::scan_pdf(&jpeg, 2480.0, "", "")), Status::Compared);
+    // The resolution is that of the picture, not of the drawing.
+    let coarse = gen::capture(&sheet, 600, Capture::Scan120, 0, &mut Rng::new(72));
+    let options = Options {
+        page: Some(1),
+        ..Options::default()
+    };
+    let report = tegas_paper::compare(&pdf, &gen::scan_pdf(&coarse, 595.0, "", ""), &options)
+        .expect("readable");
+    assert_eq!(report.pages[0].status, Status::TooCoarse, "{:?}", report.pages[0].dpi);
+}
+
+#[test]
+fn a_hostile_pdf_is_refused_before_it_is_read() {
+    let (_, gen::Doc { pdf, .. }) = document();
+    let refused = |scan: Vec<u8>| {
+        let started = std::time::Instant::now();
+        let error = tegas_paper::compare(&pdf, &scan, &Options::default())
+            .map(|_| ())
+            .expect_err("refused");
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+        error
+    };
+    let catalog = b"<< /Type /Catalog /Pages 2 0 R >>".to_vec();
+    let one_page = |extra: Vec<u8>| {
+        gen::pdf_of(&[
+            catalog.clone(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R >>".to_vec(),
+            extra,
+        ])
+    };
+    let huge = gen::stream(
+        "/Type /XObject /Subtype /Image /Width 100000 /Height 100000 /BitsPerComponent 1 \
+         /ColorSpace /DeviceGray",
+        b"",
     );
+    assert!(matches!(refused(one_page(huge)), Error::TooLarge(_)));
+    // 40 levels, each naming the next twice.
+    let mut tree = vec![catalog.clone()];
+    for i in 2..42 {
+        let next = i + 1;
+        tree.push(format!("<< /Type /Pages /Kids [{next} 0 R {next} 0 R] >>").into_bytes());
+    }
+    tree.push(b"<< /Type /Page >>".to_vec());
+    refused(gen::pdf_of(&tree));
+    // The same through two nodes each, so that no array names one twice.
+    let mut tree = vec![catalog.clone()];
+    for i in 0..40 {
+        let (a, b) = (4 + 2 * i, 5 + 2 * i);
+        let node = format!("<< /Type /Pages /Kids [{a} 0 R {b} 0 R] >>").into_bytes();
+        tree.extend(if i == 0 { vec![node] } else { vec![node.clone(), node] });
+    }
+    refused(gen::pdf_of(&tree));
+    // An A0 page as the original: the message names it, not the scan.
+    let large = gen::pdf_of(&[
+        catalog.clone(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 2384 3370] >>".to_vec(),
+    ]);
+    let jpeg = gen::capture(&gen::print(&pdf, 0, 150), 150, Capture::Scan, 0, &mut Rng::new(73));
+    let options = Options {
+        page: Some(1),
+        ..Options::default()
+    };
+    assert_eq!(
+        tegas_paper::compare(&large, &jpeg, &options).map(|_| ()),
+        Err(Error::TooLarge("the original PDF"))
+    );
+    // 300 MB of zeros in 300 KB.
+    let mut bomb = lopdf::Stream::new(lopdf::Dictionary::new(), vec![0; 300 << 20]);
+    bomb.compress().expect("compressed");
+    let bomb = gen::stream("/Filter /FlateDecode", &bomb.content);
+    assert!(matches!(refused(one_page(bomb)), Error::TooLarge(_)));
 }
 
 #[test]

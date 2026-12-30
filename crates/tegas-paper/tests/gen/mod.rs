@@ -1004,3 +1004,60 @@ pub fn crop_left(scan: &[u8], mm: f64) -> Vec<u8> {
         .expect("written to memory");
     out
 }
+
+/// A PDF of the objects, numbered from 1; the first is the catalog.
+pub fn pdf_of(objects: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut at = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        at.push(out.len());
+        out.extend(format!("{} 0 obj\n", i + 1).bytes());
+        out.extend(body);
+        out.extend(b"\nendobj\n");
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+    for a in at {
+        out.extend(format!("{a:010} 00000 n \n").bytes());
+    }
+    let size = objects.len() + 1;
+    out.extend(
+        format!("trailer\n<< /Root 1 0 R /Size {size} >>\nstartxref\n{xref}\n%%EOF\n").bytes(),
+    );
+    out
+}
+
+/// A stream object.
+pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
+    let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+    out.extend(data);
+    out.extend(b"\nendstream");
+    out
+}
+
+/// One JPEG on a page of `width` points, as a scanner stores it; `content` is
+/// drawn after it, and `page` is added to the page dictionary.
+pub fn scan_pdf(jpeg: &[u8], width: f64, content: &str, page: &str) -> Vec<u8> {
+    let (w, h) = image::load_from_memory(jpeg)
+        .expect("a JPEG")
+        .to_rgb8()
+        .dimensions();
+    let height = width * h as f64 / w as f64;
+    let draw = format!("q {width} 0 0 {height} 0 0 cm /P Do Q\n{content}");
+    let picture = format!(
+        "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB \
+         /BitsPerComponent 8 /Filter /DCTDecode"
+    );
+    pdf_of(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Contents 4 0 R \
+             /Resources << /XObject << /P 5 0 R >> /Font << /F 6 0 R >> >> {page} >>"
+        )
+        .into_bytes(),
+        stream("", draw.as_bytes()),
+        stream(&picture, jpeg),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    ])
+}

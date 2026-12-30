@@ -3575,6 +3575,7 @@ dependencies = [
 name = "tegas-paper"
 version = "0.4.0"
 dependencies = [
+ "flate2",
  "hayro",
  "image",
  "lopdf",

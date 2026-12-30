@@ -14,6 +14,8 @@ hayro = { version = "=0.7.1", default-features = false }
 rqrr = { version = "0.11", default-features = false }
 png = "0.18"
 zune-jpeg = "0.5"
+# Bounds what a stream of a PDF may inflate to; hayro inflates with the same.
+flate2 = "1"
 
 [dev-dependencies]
 tegas-core = { path = "../tegas-core" }

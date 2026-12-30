@@ -7,12 +7,14 @@
 
 mod fit;
 mod glyph;
+mod guard;
 mod image;
 mod ink;
 mod input;
 mod level;
 mod local;
 mod page;
+mod pictures;
 mod regions;
 
 use std::fmt;
@@ -115,6 +117,11 @@ pub enum Status {
     NoPage,
     /// The page could not be laid over the original.
     NotMatched,
+    /// The page of a scan PDF holds more than pictures, such as visible text, a
+    /// drawing, a note or a layer: a reader could show what would not be
+    /// compared, so nothing was. Invisible text, as text recognition leaves it,
+    /// is allowed.
+    NotPictures,
 }
 
 #[derive(Clone, Debug)]
@@ -162,13 +169,28 @@ struct Original {
 pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Report, Error> {
     let limits = &options.limits;
     let original = input::Pdf::open(reference, limits, "the original PDF")?;
+    // An XFA form shows other pages in some readers than the ones in the file.
+    let form = scan.starts_with(b"%PDF-") && scan.windows(4).any(|w| w == b"/XFA");
     let scan = input::Scan::open(scan, limits)?;
     let count = original.pages() as u32;
     let mut pages = Vec::new();
     // The last reference page that was drawn: clean runs ask for it again.
     let mut drawn: Option<(u32, Original)> = None;
     for index in 0..scan.pages() {
-        let picture = scan.page(index, limits)?;
+        let picture = scan.page(index, limits)?.filter(|_| !form);
+        let Some(picture) = picture else {
+            pages.push(ScanPage {
+                page: None,
+                code: None,
+                status: Status::NotPictures,
+                dpi: None,
+                identity_checked: false,
+                edge_mm: 0.0,
+                regions: Vec::new(),
+                marked: None,
+            });
+            continue;
+        };
         let found = page::find(&picture.gray());
         let code = found.as_ref().and_then(|(_, text)| Code::parse(text));
         let given = options.page.map(|p| p.saturating_add(index as u32));
