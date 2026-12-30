@@ -128,5 +128,6 @@ The limits:
 - All numbers come from **simulated** paper, not from real printers, scanners or phones ([what was measured](../../bench/paper-compare.md)). On real paper it may do worse.
 - Phone photos miss more changes than a scanner, and more of their pages are not checked.
 - Small marks, such as a comma, can be missed, more so under 250 dpi or in small text.
+- A PDF built to do harm can still use up the memory and stop the program. Then there is no answer. Take files from people you do not know as PNG or JPEG.
 - A pen signature is not judged: not whose it is, and not whether it was copied.
 - Finding nothing does not show that the paper is genuine. A person looks and decides.
