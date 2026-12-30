@@ -259,9 +259,7 @@ fn unseen(ink: &Ink) -> Vec<Area> {
     };
     groups(wide, w, h, CELL / 4)
         .into_iter()
-        .map(|cells| {
-            bounds(&cells, CELL / 4, w, h)
-        })
+        .map(|cells| bounds(&cells, CELL / 4, w, h))
         .collect()
 }
 
@@ -367,9 +365,7 @@ pub fn find(ink: &Ink, glyphs: &Glyphs) -> Vec<Region> {
     let pale = Sums::new(&faint, w, h);
     let print = Sums::new(&reference, w, h);
     for cells in groups(|i| added[i], w, h, 6) {
-        if score(&sums, &cells, 6, w, h) < THRESHOLD
-            && score(&pale, &cells, 6, w, h) < FAINT_AREA
-        {
+        if score(&sums, &cells, 6, w, h) < THRESHOLD && score(&pale, &cells, 6, w, h) < FAINT_AREA {
             continue;
         }
         let area = bounds(&cells, 6, w, h);

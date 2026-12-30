@@ -60,14 +60,17 @@ pub fn samples() -> Vec<String> {
 /// The made-up documents of `tests/fresh` or `tests/fresh2`, which no setting
 /// was tuned on.
 pub fn fresh(folder: &str) -> Vec<String> {
-    let mut out: Vec<String> =
-        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(folder))
-            .expect("the fresh documents")
-            .filter_map(|e| {
-                let p = e.ok()?.path();
-                (p.extension()? == "tegas").then(|| p.file_stem()?.to_str().map(str::to_string))?
-            })
-            .collect();
+    let mut out: Vec<String> = std::fs::read_dir(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(folder),
+    )
+    .expect("the fresh documents")
+    .filter_map(|e| {
+        let p = e.ok()?.path();
+        (p.extension()? == "tegas").then(|| p.file_stem()?.to_str().map(str::to_string))?
+    })
+    .collect();
     out.sort();
     out
 }
@@ -962,9 +965,11 @@ pub fn white_on_dark(sheet: &mut Sheet, dpi: u32, rng: &mut Rng) -> Option<[f64;
         let first = at(s, px(x0), px(y0));
         let grey = (first[0] as u32 * 3 + first[1] as u32 * 6 + first[2] as u32) / 10;
         grey < 150
-            && (px(y0)..px(y0 + H))
-                .step_by(4)
-                .all(|y| (px(x0)..px(x0 + W)).step_by(4).all(|x| at(s, x, y) == first))
+            && (px(y0)..px(y0 + H)).step_by(4).all(|y| {
+                (px(x0)..px(x0 + W))
+                    .step_by(4)
+                    .all(|x| at(s, x, y) == first)
+            })
     };
     let (dx, dy) = (0..40_000).find_map(|_| {
         let x = rng.range(8.0, page_w - 8.0 - W);
@@ -1070,10 +1075,20 @@ pub fn scan_pdf(jpeg: &[u8], width: f64, content: &str, page: &str) -> Vec<u8> {
 
 /// Draws a QR code with `text` at a place in mm, in modules of 0.6 mm, on white.
 pub fn qr(sheet: &mut Sheet, dpi: u32, x: f64, y: f64, text: &str) {
-    let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Quartile)
-        .expect("a short text");
+    let code =
+        qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Quartile).expect("a short text");
     let (size, m) = (code.size(), 0.6);
-    fill(sheet, dpi, [x - 2.4, y - 2.4, x + size as f64 * m + 2.4, y + size as f64 * m + 2.4], 255);
+    fill(
+        sheet,
+        dpi,
+        [
+            x - 2.4,
+            y - 2.4,
+            x + size as f64 * m + 2.4,
+            y + size as f64 * m + 2.4,
+        ],
+        255,
+    );
     for j in 0..size {
         for i in 0..size {
             if code.get_module(i, j) {
@@ -1086,7 +1101,10 @@ pub fn qr(sheet: &mut Sheet, dpi: u32, x: f64, y: f64, text: &str) {
 
 /// A page full of the finder squares of QR codes.
 pub fn squares(sheet: &mut Sheet, dpi: u32) {
-    let (w, h) = (sheet.w as f64 * 25.4 / dpi as f64, sheet.h as f64 * 25.4 / dpi as f64);
+    let (w, h) = (
+        sheet.w as f64 * 25.4 / dpi as f64,
+        sheet.h as f64 * 25.4 / dpi as f64,
+    );
     fill(sheet, dpi, [0.0, 0.0, w, h], 255);
     let mut y = 5.0;
     while y + 9.0 < h {
@@ -1103,7 +1121,8 @@ pub fn squares(sheet: &mut Sheet, dpi: u32) {
 
 /// Makes what `sheet` has that `before` had not as pale as `grey`.
 pub fn fade(sheet: &mut Sheet, before: &Sheet, grey: u8) {
-    for (p, o) in sheet.px.chunks_exact_mut(3).zip(before.px.chunks_exact(3)) {
+    let pairs = sheet.px.as_chunks_mut::<3>().0.iter_mut();
+    for (p, o) in pairs.zip(before.px.as_chunks::<3>().0) {
         if p != o {
             p.fill(grey);
         }
@@ -1119,7 +1138,10 @@ pub fn letters(a: &Sheet, b: &Sheet, dpi: u32, band: [f64; 4]) -> ([f64; 4], boo
     let inked = |y: usize| (0..a.w).any(|x| dark(a, x, y) != dark(b, x, y));
     // The rows of the line: out from what differs while a column near it has
     // ink, at most 3 mm.
-    let (x0, x1) = (((band[0] - 1.0).max(0.0) * k) as usize, ((band[2] + 1.0) * k) as usize);
+    let (x0, x1) = (
+        ((band[0] - 1.0).max(0.0) * k) as usize,
+        ((band[2] + 1.0) * k) as usize,
+    );
     let ink = |y: usize| (x0..x1.min(a.w)).any(|x| dark(a, x, y) || dark(b, x, y));
     let (mut top, mut low) = ((band[1] * k) as usize, (band[3] * k) as usize);
     while !inked(top) && top < low {
@@ -1195,8 +1217,5 @@ pub fn letters(a: &Sheet, b: &Sheet, dpi: u32, band: [f64; 4]) -> ([f64; 4], boo
     ) else {
         return (band, false);
     };
-    (
-        [left as f64 / k, band[1], right as f64 / k, band[3]],
-        still,
-    )
+    ([left as f64 / k, band[1], right as f64 / k, band[3]], still)
 }

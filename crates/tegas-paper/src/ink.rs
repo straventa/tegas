@@ -56,7 +56,8 @@ pub fn compare(
         fit::apply(&map, 0.0, reference.h as f64 / 2.0),
         fit::apply(&map, reference.w as f64, reference.h as f64 / 2.0),
     );
-    let dpi = 300.0 * (b.0 - a.0).hypot(b.1 - a.1) / reference.w as f64 * picture.shrunk as f64
+    let dpi = 300.0 * (b.0 - a.0).hypot(b.1 - a.1) / reference.w as f64
+        * picture.shrunk as f64
         * picture.fine;
     if !dpi.is_finite() || !(20.0..=5000.0).contains(&dpi) {
         result.status = Status::NotMatched;

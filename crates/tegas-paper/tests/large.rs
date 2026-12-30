@@ -455,7 +455,8 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
             let scan = gen::capture(&sheets[p], PRINT, how, 0, &mut rng);
             let page = run.page(&pdf, &gen::crop_left(&scan, 15.0));
             run.count(label, "cropped side: total");
-            if !checked(&page) || gen::over(&page.regions, [5.0, 20.0, 9.0, 277.0], &[Kind::Unclear])
+            if !checked(&page)
+                || gen::over(&page.regions, [5.0, 20.0, 9.0, 277.0], &[Kind::Unclear])
             {
                 run.count(label, "cropped side: reported");
             }
