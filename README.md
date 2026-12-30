@@ -40,7 +40,7 @@ On macOS and Linux:
 curl -fsSL https://raw.githubusercontent.com/straventa/tegas/main/install.sh | sh
 ```
 
-The [script](install.sh) downloads the latest release, checks its SHA-256 sum and puts `tegas` in `~/.local/bin`, without `sudo`. `TEGAS_VERSION=v0.3.0` before `sh` picks a release, and `TEGAS_BIN=DIR` another folder.
+The [script](install.sh) downloads the latest release, checks its SHA-256 sum and puts `tegas` in `~/.local/bin`, without `sudo`. `TEGAS_VERSION=v0.4.0` before `sh` picks a release, and `TEGAS_BIN=DIR` another folder.
 
 Or with [Homebrew](https://brew.sh):
 
@@ -74,7 +74,7 @@ In GitHub Actions, this checks every `.tegas` file of a repository and marks the
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: straventa/tegas@v0.3.0
+- uses: straventa/tegas@v0.4.0
   with:
     files: "**/*.tegas" # the default
 ```
@@ -257,6 +257,7 @@ Tegas itself uses the network only in `seal`, `sign`, `reject`, `trust add` and 
 - A profile of your own can give words for its values and titles, with `profile-format: 2`.
 - The PDF export takes up to 220 million pixels of pictures, up from 80 million.
 - Import reads contents lists, notes and picture captions from Word, and quotes in Markdown become notes. Import keeps the profile and the embedded source of your own profiles.
+- The web editor takes your own profile: attach or drop its file `name@version.json`.
 - The name `acceptance-record` is now a released name. A file that engine 0.2.0 or older sealed with your own profile of this name stays `custom`. Give new ones another name. The same holds for your own `uat@1.1` or `handover@1.1`: give it another name.
 - The engine is now 0.3.0. It prints every document that 0.2.0 could print with the same bytes, so this version still checks, signs and finalizes files that 0.2.0 sealed.
 - An installed Tegas 0.3.0 does not know the new things. Update it first:
