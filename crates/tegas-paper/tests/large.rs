@@ -2,7 +2,7 @@
 //!
 //! cargo test --release -p tegas-paper --test large -- --ignored --nocapture
 //!
-//! TEGAS_PAPER_HALF=tune|report|fresh (the documents of tests/fresh), TEGAS_PAPER_SIZE=1 (a part of the full set),
+//! TEGAS_PAPER_HALF=tune|report|fresh|fresh2 (documents of tests/fresh and fresh2), TEGAS_PAPER_SIZE=1 (a part of the full set),
 //! TEGAS_PAPER_THREADS=4, TEGAS_PAPER_EVERY=1, TEGAS_PAPER_KEEP=DIR (marked pictures of failures).
 
 mod gen;
@@ -83,7 +83,10 @@ impl Run {
 }
 
 fn checked(page: &ScanPage) -> bool {
-    matches!(page.status, Status::Compared | Status::ComparedCoarse)
+    matches!(
+        page.status,
+        Status::Compared | Status::ComparedCoarse | Status::DoesNotMatch
+    )
 }
 
 /// Whether the page was not judged as a whole.
@@ -133,6 +136,10 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
             if whole(&page) {
                 run.count(label, "clean: Unclear as a whole");
             }
+            if page.status == Status::DoesNotMatch {
+                run.count(label, "clean: DoesNotMatch");
+                run.keep("clean-does-not-match", &page);
+            }
             for (kind, what) in [
                 (Kind::Different, "clean: with a false Different"),
                 (Kind::Added, "clean: with a false Added"),
@@ -156,7 +163,10 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
         (Edit::Word, quota.words.div_ceil(3)),
         (Edit::Punctuation, quota.punctuation),
     ];
-    let mut single: Vec<(Edit, Change, usize, [f64; 4])> = Vec::new();
+    // Kind, change, page, box of all differing pixels, box of the changed
+    // letters, and whether nothing after them moved.
+    type Single = (Edit, Change, usize, [f64; 4], [f64; 4], bool);
+    let mut single: Vec<Single> = Vec::new();
     for (kind, wanted) in kinds {
         let mut got = 0;
         for change in gen::edits(&source, kind, &mut rng)
@@ -174,25 +184,29 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
                 continue;
             }
             let mut places = Vec::new();
-            for (p, original) in small.iter().enumerate() {
-                let sheet = gen::print(&other, p, 100);
-                if let Some(b) = gen::changed(original, &sheet, 100) {
-                    places.push((p, b));
+            // At the resolution of the print: a full stop is 1 pixel at 100 dpi.
+            for (p, original) in sheets.iter().enumerate() {
+                let sheet = gen::print(&other, p, PRINT);
+                if let Some(b) = gen::changed(original, &sheet, PRINT) {
+                    places.push((p, b, sheet));
                 }
             }
-            // An edit that stays on its line; one that moves lines is easy.
-            if let [(p, b)] = places[..] {
-                if b[3] - b[1] <= 7.0 {
-                    single.push((kind, change, p, b));
+            match &places[..] {
+                [] => run.count("any", "edits dropped: no visible change"),
+                // An edit that stays on its line; one that moves lines is easy.
+                [(p, b, sheet)] if b[3] - b[1] <= 7.0 => {
+                    let (letters, still) = gen::letters(&sheets[*p], sheet, PRINT, *b);
+                    single.push((kind, change, *p, *b, letters, still));
                     got += 1;
                 }
+                _ => run.count("any", "edits dropped: more than one line"),
             }
         }
     }
     let mut left = single;
     while !left.is_empty() {
         let p = left[0].2;
-        let mut now: Vec<(Edit, Change, usize, [f64; 4])> = Vec::new();
+        let mut now: Vec<Single> = Vec::new();
         left.retain(|e| {
             let fits = e.2 == p
                 && now.len() < 6
@@ -218,7 +232,7 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
         for (label, how) in CONDITIONS {
             let scan = gen::capture(&forged, PRINT, how, rng.below(4), &mut rng);
             let page = run.page(&pdf, &scan);
-            for (kind, _, _, b) in &now {
+            for (kind, _, _, _, b, still) in &now {
                 let size = gen::size_at(&runs[p], *b);
                 let class = if *kind == Edit::Punctuation {
                     "punctuation"
@@ -235,12 +249,14 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
                 if *kind != Edit::Punctuation && size >= 8.95 {
                     all.push(format!("of them {kind:?}"));
                 }
-                // The change in place, with nothing after it moved along.
-                if b[2] - b[0] <= 6.0 {
-                    all.push(format!("{class}, under 6 mm changed"));
+                // Nothing after the change moved along.
+                if *still {
+                    all.push(format!("{class}, same line length"));
                 }
                 let outcome = if !checked(&page) {
                     "not compared"
+                } else if page.status == Status::DoesNotMatch {
+                    "page does not match"
                 } else if whole(&page) {
                     "page unclear"
                 } else if gen::over(&page.regions, *b, &[Kind::Different, Kind::Covered]) {
@@ -349,6 +365,8 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
                     .count();
                 let outcome = if !checked(&page) {
                     "not compared"
+                } else if page.status == Status::DoesNotMatch {
+                    "page does not match"
                 } else if whole(&page) {
                     "page unclear"
                 } else if marked == bands.len() {
@@ -396,7 +414,89 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
         }
     }
 
-    // Another version of the document must not pass.
+    // Light and lighter additions, a side that is cut off, and a change on a
+    // page that also has a long pen stroke.
+    for i in 0..quota.other {
+        let p = (seed as usize + i) % count;
+        for what in ["grey #A8", "grey #C0", "white on dark", "pale pen"] {
+            let mut sheet = sheets[p].clone();
+            let place = match what {
+                "grey #A8" => gen::grey_text(&mut sheet, PRINT, 0xa8, &mut rng),
+                "grey #C0" => gen::grey_text(&mut sheet, PRINT, 0xc0, &mut rng),
+                "white on dark" => gen::white_on_dark(&mut sheet, PRINT, &mut rng),
+                _ => {
+                    let place = gen::pen(&mut sheet, PRINT, Pen::Blank, false, &mut rng);
+                    gen::fade(&mut sheet, &sheets[p], 0xb0);
+                    place
+                }
+            };
+            let Some(place) = place else {
+                continue;
+            };
+            for (label, how) in CONDITIONS {
+                let scan = gen::capture(&sheet, PRINT, how, rng.below(4), &mut rng);
+                let page = run.page(&pdf, &scan);
+                run.count(label, &format!("added {what}: total"));
+                if checked(&page)
+                    && !whole(&page)
+                    && gen::over(
+                        &page.regions,
+                        place,
+                        &[Kind::Added, Kind::Different, Kind::Covered],
+                    )
+                {
+                    run.count(label, &format!("added {what}: marked"));
+                } else {
+                    run.keep("added-missed", &page);
+                }
+            }
+        }
+        for (label, how) in CONDITIONS {
+            let scan = gen::capture(&sheets[p], PRINT, how, 0, &mut rng);
+            let page = run.page(&pdf, &gen::crop_left(&scan, 15.0));
+            run.count(label, "cropped side: total");
+            if !checked(&page) || gen::over(&page.regions, [5.0, 20.0, 9.0, 277.0], &[Kind::Unclear])
+            {
+                run.count(label, "cropped side: reported");
+            }
+        }
+    }
+    for change in gen::edits(&source, Edit::Digit, &mut rng)
+        .into_iter()
+        .take(quota.other * 2)
+    {
+        let Some(other) = gen::forge(&gen::apply(&source, &[change]), theme, &doc) else {
+            continue;
+        };
+        if gen::page_count(&other) != count {
+            continue;
+        }
+        let found = (0..count).find_map(|p| {
+            let sheet = gen::print(&other, p, PRINT);
+            let band = gen::changed(&sheets[p], &sheet, PRINT)?;
+            Some((p, band, sheet))
+        });
+        let Some((p, band, mut sheet)) = found else {
+            continue;
+        };
+        let place = gen::letters(&sheets[p], &sheet, PRINT, band).0;
+        if place[0] < 35.0 || place[3] > 260.0 || band[3] - band[1] > 7.0 {
+            continue;
+        }
+        gen::margin_stroke(&mut sheet, PRINT);
+        for (label, how) in CONDITIONS {
+            let scan = gen::capture(&sheet, PRINT, how, rng.below(4), &mut rng);
+            let page = run.page(&pdf, &scan);
+            run.count(label, "edit far from a pen stroke: total");
+            if page.status == Status::DoesNotMatch
+                || gen::over(&page.regions, place, &[Kind::Different])
+            {
+                run.count(label, "edit far from a pen stroke: Different");
+            }
+        }
+    }
+
+    // Another version of the document must not pass, and by its code.
     if let Some(other) = gen::export(&format!("{source}\nOne more line.\n"), theme) {
         let other = other.pdf;
         let scan = gen::capture(
@@ -408,8 +508,10 @@ fn group(run: &Run, name: &str, theme: &str, quota: &Quota, seed: u64) {
         );
         let page = run.page(&pdf, &scan);
         run.count("any", "other version: tried");
-        if checked(&page) {
-            run.count("any", "other version: ACCEPTED");
+        match page.status {
+            Status::Foreign => run.count("any", "other version: rejected by its code"),
+            _ if checked(&page) => run.count("any", "other version: ACCEPTED"),
+            _ => run.count("any", "other version: not compared"),
         }
     }
 }
@@ -420,7 +522,7 @@ fn measure() {
     assert!(gen::has_pdftoppm(), "pdftoppm is needed to measure");
     let var = |name: &str| std::env::var(name).ok();
     let half = var("TEGAS_PAPER_HALF").unwrap_or_else(|| "report".into());
-    assert!(["tune", "report", "fresh"].contains(&half.as_str()));
+    assert!(["tune", "report", "fresh", "fresh2"].contains(&half.as_str()));
     let tune = half == "tune";
     let size: f64 = var("TEGAS_PAPER_SIZE")
         .and_then(|s| s.parse().ok())
@@ -442,8 +544,8 @@ fn measure() {
             .to_string();
         stems.entry(stem).or_default().push(name);
     }
-    let names: Vec<String> = if half == "fresh" {
-        gen::fresh()
+    let names: Vec<String> = if half.starts_with("fresh") {
+        gen::fresh(&half)
     } else {
         stems
             .into_values()

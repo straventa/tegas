@@ -1,0 +1,60 @@
+---
+format: 1
+profile: contract@1.0
+title: Perjanjian sewa ruang simpan
+lang: id
+number: 114/SRS/GK/V/2027
+date: 2027-05-11
+effective-date: 2027-06-01
+end-date: 2028-05-31
+value: IDR 52800000
+governing-law: ID
+---
+
+## Para pihak {#parties}
+
+| Nama {text #name} | Sebagai {#role} | Alamat {#address}              | Diwakili oleh {#representative} | NPWP {npwp}      |
+|-------------------|-----------------|--------------------------------|---------------------------------|------------------|
+| PT Gudang Angan   | Pemilik         | Jalan Angan 23, Semarang       | Ratih Angan, Direktur           | 0031234567891000 |
+| CV Niaga Umpama   | Penyewa         | Jalan Umpama 8, Ungaran        | Bayu Umpama, Manajer            | 0094567812345000 |
+
+## Pengertian {#definitions}
+
+- [Ruang]{term} berarti bagian gudang seluas 48 meter persegi di lantai dasar.
+- [Barang]{term} berarti semua peti dan rak milik penyewa.
+
+## Lingkup sewa {#scope}
+
+1. Penyewa memakai ruang untuk menyimpan barang kering yang tidak mudah terbakar.
+2. Pemilik menjaga ruang dari pukul 07.00 sampai 19.00 setiap hari kerja.
+3. Kerusakan atap diperbaiki dalam waktu 6 hari setelah diberitahukan.
+4. Penyewa tidak boleh menyewakan ruang kepada pihak lain.
+
+## Pembayaran {#payment}
+
+| Tahap {#milestone} | Bagian {percent sum} | Nilai {money sum #amount} | Jatuh tempo              |
+|--------------------|----------------------|---------------------------|--------------------------|
+| Semester pertama   | 50%                  | IDR 26400000              | 10 hari setelah tagihan  |
+| Semester kedua     | 50%                  | IDR 26400000              | 15 hari setelah tagihan  |
+| [Jumlah]{total}    | 100%                 | IDR 52800000              |                          |
+
+Uang jaminan sebesar satu bulan sewa dikembalikan setelah ruang diperiksa.
+
+## Jangka waktu {#term}
+
+Perjanjian berlaku dari [2027-06-01]{date} sampai [2028-05-31]{date} dan dapat diperpanjang dengan persetujuan tertulis.
+
+## Pengakhiran {#termination}
+
+Salah satu pihak boleh mengakhiri sewa dengan pemberitahuan tertulis 60 hari sebelumnya.
+
+## Penyelesaian perselisihan {#disputes}
+
+Para pihak bermusyawarah lebih dulu. Bila tidak selesai dalam 45 hari, perkara dibawa ke pengadilan negeri di Semarang.
+
+## Penandatangan {#signers}
+
+| Nama {text #name} | Organisasi {text #organisation} | Surel {email #email}    |
+|-------------------|---------------------------------|-------------------------|
+| Ratih Angan       | PT Gudang Angan                 | ratih@angan.example     |
+| Bayu Umpama       | CV Niaga Umpama                 | bayu@umpama.example     |

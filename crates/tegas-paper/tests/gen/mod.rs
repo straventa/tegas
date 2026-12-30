@@ -57,10 +57,11 @@ pub fn samples() -> Vec<String> {
     out
 }
 
-/// The made-up documents of `tests/fresh`, which no setting was tuned on.
-pub fn fresh() -> Vec<String> {
+/// The made-up documents of `tests/fresh` or `tests/fresh2`, which no setting
+/// was tuned on.
+pub fn fresh(folder: &str) -> Vec<String> {
     let mut out: Vec<String> =
-        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fresh"))
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(folder))
             .expect("the fresh documents")
             .filter_map(|e| {
                 let p = e.ok()?.path();
@@ -74,6 +75,11 @@ pub fn fresh() -> Vec<String> {
 pub fn source(name: &str) -> String {
     let fresh = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fresh/{name}.tegas"));
     std::fs::read_to_string(fresh)
+        .or_else(|_| {
+            std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fresh2/{name}.tegas")),
+            )
+        })
         .or_else(|_| {
             std::fs::read_to_string(root().join(format!("conformance/samples/{name}.tegas")))
         })
@@ -1093,4 +1099,104 @@ pub fn squares(sheet: &mut Sheet, dpi: u32) {
         }
         y += 9.0;
     }
+}
+
+/// Makes what `sheet` has that `before` had not as pale as `grey`.
+pub fn fade(sheet: &mut Sheet, before: &Sheet, grey: u8) {
+    for (p, o) in sheet.px.chunks_exact_mut(3).zip(before.px.chunks_exact(3)) {
+        if p != o {
+            p.fill(grey);
+        }
+    }
+}
+
+/// The box of the changed letters themselves, not of the text that a change
+/// pushed along, and whether nothing after them moved. `band` is the box of all
+/// differing pixels of one line; `a` is the original print and `b` the changed.
+pub fn letters(a: &Sheet, b: &Sheet, dpi: u32, band: [f64; 4]) -> ([f64; 4], bool) {
+    let k = dpi as f64 / 25.4;
+    let dark = |s: &Sheet, x: usize, y: usize| s.px[(y * s.w + x) * 3] < 128;
+    let inked = |y: usize| (0..a.w).any(|x| dark(a, x, y) != dark(b, x, y));
+    // The rows of the line: out from what differs while a column near it has
+    // ink, at most 3 mm.
+    let (x0, x1) = (((band[0] - 1.0).max(0.0) * k) as usize, ((band[2] + 1.0) * k) as usize);
+    let ink = |y: usize| (x0..x1.min(a.w)).any(|x| dark(a, x, y) || dark(b, x, y));
+    let (mut top, mut low) = ((band[1] * k) as usize, (band[3] * k) as usize);
+    while !inked(top) && top < low {
+        top += 1;
+    }
+    let most = (3.0 * k) as usize;
+    let (from, to) = (top.saturating_sub(most), (low + most).min(a.h - 1));
+    while top > from && ink(top - 1) {
+        top -= 1;
+    }
+    while low < to && ink(low + 1) {
+        low += 1;
+    }
+    // Letters: runs of columns with ink.
+    let blobs = |s: &Sheet| {
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for x in 0..s.w {
+            if (top..=low).any(|y| dark(s, x, y)) {
+                match out.last_mut() {
+                    Some(o) if o.1 == x => o.1 = x + 1,
+                    _ => out.push((x, x + 1)),
+                }
+            }
+        }
+        out
+    };
+    // The same letter: as wide, and no dark pixel of one further than a pixel
+    // from the other, but for a few.
+    let same = |p: (usize, usize), q: (usize, usize)| {
+        if (p.1 - p.0).abs_diff(q.1 - q.0) > 2 {
+            return false;
+        }
+        let alone = |s: &Sheet, p: (usize, usize), t: &Sheet, q: (usize, usize)| {
+            let (mut n, mut all) = (0u32, 0u32);
+            for y in top..=low {
+                for x in p.0..p.1 {
+                    if !dark(s, x, y) {
+                        continue;
+                    }
+                    all += 1;
+                    let u = q.0 + (x - p.0);
+                    let near = (y.saturating_sub(1)..=y + 1)
+                        .any(|v| (u.saturating_sub(1)..=u + 1).any(|u| dark(t, u.min(t.w - 1), v)));
+                    n += !near as u32;
+                }
+            }
+            (n, all)
+        };
+        let (n, all) = alone(a, p, b, q);
+        let (m, other) = alone(b, q, a, p);
+        (n + m) * 50 <= all + other
+    };
+    let (p, q) = (blobs(a), blobs(b));
+    let head = p.iter().zip(&q).take_while(|(p, q)| same(**p, **q)).count();
+    let tail = p[head..]
+        .iter()
+        .rev()
+        .zip(q[head..].iter().rev())
+        .take_while(|(p, q)| same(**p, **q))
+        .count();
+    let still = p[p.len() - tail..]
+        .iter()
+        .zip(&q[q.len() - tail..])
+        .all(|(p, q)| p.0.abs_diff(q.0) <= 2);
+    let changed: Vec<(usize, usize)> = p[head..p.len() - tail]
+        .iter()
+        .chain(&q[head..q.len() - tail])
+        .copied()
+        .collect();
+    let (Some(left), Some(right)) = (
+        changed.iter().map(|c| c.0).min(),
+        changed.iter().map(|c| c.1).max(),
+    ) else {
+        return (band, false);
+    };
+    (
+        [left as f64 / k, band[1], right as f64 / k, band[3]],
+        still,
+    )
 }

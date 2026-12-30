@@ -1,0 +1,60 @@
+---
+format: 1
+profile: contract@1.0
+title: Window cleaning agreement
+lang: en
+number: WC/2027/0744
+date: 2027-07-27
+effective-date: 2027-08-01
+end-date: 2028-01-31
+value: USD 9480
+governing-law: ID
+---
+
+## Parties {#parties}
+
+| Name {text #name}    | Role {#role} | Address {#address}            | Representative {#representative} | Email {email #email}  |
+|----------------------|--------------|-------------------------------|----------------------------------|-----------------------|
+| Imagined Tower Office | Client      | 58 Invented Road, Surabaya    | Kirana Imagined, Manager         | kirana@tower.example  |
+| Pretend Glass Care   | Cleaner      | 6 Pretend Street, Gresik      | Bagas Pretend, Owner             | bagas@glass.example   |
+
+## Definitions {#definitions}
+
+- [Visit]{term} means one attendance of the crew on an agreed day.
+- [Facade]{term} means the outer glass from the second to the eighth floor.
+
+## Scope {#scope}
+
+1. The cleaner washes the facade once a month and the lobby glass every week.
+2. Each visit starts before 8 in the morning and ends by 3 in the afternoon.
+3. Broken or loose panes are reported to the client within 4 hours.
+4. The client provides water, power and access to the roof anchors.
+
+## Payment {#payment}
+
+| Milestone {#milestone} | Share {percent sum} | Amount {money sum #amount} | Due                     |
+|------------------------|---------------------|----------------------------|-------------------------|
+| First quarter          | 50%                 | USD 4740                   | 12 days after invoice   |
+| Second quarter         | 50%                 | USD 4740                   | 18 days after invoice   |
+| [Total]{total}         | 100%                | USD 9480                   |                         |
+
+A visit missed because of rain is moved to the next dry working day at no charge.
+
+## Term {#term}
+
+This agreement runs from [2027-08-01]{date} to [2028-01-31]{date} and does not renew by itself.
+
+## Termination {#termination}
+
+Either party may end the agreement with 30 days written notice. Visits already made are paid.
+
+## Disputes {#disputes}
+
+The parties first talk in good faith. If that fails within 45 days, the dispute goes to the district court in Surabaya.
+
+## Signatures {#signers}
+
+| Name {text #name} | Organisation {text #organisation} | Email {email #email}  |
+|-------------------|-----------------------------------|-----------------------|
+| Kirana Imagined   | Imagined Tower Office             | kirana@tower.example  |
+| Bagas Pretend     | Pretend Glass Care                | bagas@glass.example   |

@@ -2,7 +2,7 @@
 
 mod gen;
 
-use gen::{Capture, Edit, Pen, Rng};
+use gen::{Capture, Pen, Rng};
 use tegas_paper::{Code, Error, Kind, Options, Status};
 
 fn document() -> (String, gen::Doc) {
@@ -75,6 +75,7 @@ fn pen_and_stamp() {
         let page = gen::compare(&pdf, &gen::capture(&sheet, 600, Capture::Scan, 0, &mut rng));
         let wanted: &[Kind] = match kind {
             Pen::Blank => &[Kind::Added],
+            Pen::Stamp => &[Kind::Covered],
             _ => &[Kind::Covered, Kind::Different],
         };
         assert!(
@@ -367,12 +368,11 @@ fn the_payload_is_parsed_strictly() {
     ] {
         assert!(Code::parse(&bad).is_none(), "{bad}");
     }
-    let _ = Edit::Digit;
 }
 
 #[test]
 fn the_fresh_documents_export() {
-    let names = gen::fresh();
+    let names = ["fresh", "fresh2"].map(gen::fresh).concat();
     assert!(names.len() >= 8);
     for name in names {
         assert!(

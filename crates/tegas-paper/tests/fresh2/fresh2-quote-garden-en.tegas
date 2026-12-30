@@ -1,0 +1,41 @@
+---
+format: 1
+profile: quotation@1.0
+title: Quotation for courtyard planting
+lang: en
+number: QT-2027-0912
+date: 2027-09-02
+valid-until: 2027-10-02
+seller: Invented Leaf Works
+seller-address: 27 Pretend Avenue, Malang
+seller-country: ID
+buyer: Nowhere Dental Rooms
+payment-terms: Thirty percent on order, the rest on handover
+total: USD 5328
+---
+
+## Items {#items}
+
+| Kind {enum:line-kind #kind} | ID {id optional #id} | Description {text #item} | Qty {count optional #qty} | Unit price {money optional #unit-price} | Amount {money sum #amount} |
+|-----------------------------|----------------------|--------------------------|---------------------------|-----------------------------------------|----------------------------|
+| item                        | P1                   | Raised bed, hardwood     | 6                         | USD 310                                 | USD 1860                   |
+| item                        | P2                   | Shade tree in a tub      | 4                         | USD 275                                 | USD 1100                   |
+| item                        | P3                   | Drip line, per run       | 9                         | USD 70                                  | USD 630                    |
+| item                        | P4                   | Soil and mulch           | 1                         | USD 480                                 | USD 480                    |
+| item                        | P5                   | Design and drawings      | 1                         | USD 730                                 | USD 730                    |
+| [Subtotal]{subtotal}        |                      |                          |                           |                                         | USD 4800                   |
+| tax                         |                      | VAT 11%                  |                           |                                         | USD 528                    |
+| [Total]{total}              |                      |                          |                           |                                         | USD 5328                   |
+
+## Terms {#terms}
+
+- Planting starts within 18 days of the order.
+- Plants that die within 90 days are replaced at no charge.
+- Water and power on site are provided by the buyer.
+
+## Signatures {#signers}
+
+| Name {text #name} | Organisation {text #organisation} | Email {email #email}   | Role {enum:signer-role #role} |
+|-------------------|-----------------------------------|------------------------|-------------------------------|
+| Sekar Invented    | Invented Leaf Works               | sekar@leaf.example     | prepared-by                   |
+| Damar Nowhere     | Nowhere Dental Rooms              | damar@dental.example   | accepted-by                   |
