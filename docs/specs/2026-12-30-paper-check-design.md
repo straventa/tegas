@@ -43,8 +43,8 @@ The retries are: the bottom right corner (60, 45 and 75 mm square), enlarged 1 t
 | Exit | Meaning |
 |---|---|
 | 0 | every page compared, no difference found |
-| 1 | print differs, or the page names another document |
-| 3 | a person must look: added ink, covered text, unclear area, missing page |
+| 1 | print differs or does not match, or the page names another document |
+| 3 | a person must look: added ink, covered text, unclear area, missing page, a page code that is false or not the only one, a scan PDF page that is not only pictures |
 | 2 | could not run |
 
 A normal signed paper gives 3. Fixed closing sentence: "This compares pictures. It does not say that the paper or the signatures are genuine. A person decides."
@@ -68,7 +68,7 @@ HEIC is refused with a clear message.
 1. **Reference.** For a `.tegasx`, run `verify` first and show its result above everything. Broken contents stop the run. With an older engine (S3007), use the stored PDF and say it was not checked against its source. For a plain PDF, say that nothing vouches for it.
 2. **Draw** the reference at 300 dpi with `hayro`.
 3. **Read the scan.** Take dpi from the fitted page, not from file metadata. Under 150: not checked. 150 to 250: compared, with "small marks can be missed". 250 and up: full check.
-4. **Find the page by QR** in any rotation. Full hash differs: "this page names another document or version", no comparison. No QR: `--page N` is needed, and only flat scans work.
+4. **Find the page by QR** in any rotation. Full hash differs: "this page names another document or version", no comparison. No QR: `--page N` is needed, and only flat scans work. All QR codes of the page are gathered: two that differ, or a `TEGAS` code that is not valid, stop the comparison. If the scan or the original has no readable code, the result says that the identity was not checked. A readable code of another document is refused even when the page number is given.
 5. **Coarse fit.** Homography from the QR corners, refined on printed blocks across the page (robust fit).
 6. **Local fit.** 12 mm blocks, half over each other, normalised correlation, then one smooth sheet through the offsets that agree. A block far off the sheet stops counting, so that a shifted line is not followed and hidden. There is no "moved" kind: what the sheet does not explain shows as a difference.
 7. **Ink maps.** Divide the scan by its local paper brightness, which removes shadow. Threshold the reference as a printer would. This matters: without it, clean pages scored as high as a 3 changed to 8 [sim].
@@ -87,7 +87,16 @@ HEIC is refused with a clear message.
 
 Colour only helps; black pen is separated by size and shape. If in doubt, choose Different, except on a page that is Unclear as a whole. Boxes of one kind that touch or overlap are one box.
 
-10. **Across pages:** order does not matter. List missing, repeated and foreign pages. The QR box is masked, since its payload was compared.
+10. **Across pages:** order does not matter. List missing, repeated and foreign pages. The QR modules are left out only if the same payload was read from the scan at that place; the quiet zone is compared as blank paper.
+
+**What "nothing found" may mean.** Only that every part of the sheet was looked at, or that the parts that were not are named:
+- The outer 4 mm is not compared, and print is compared only from 5 mm in. Every report names this.
+- A part of the sheet outside the picture, wider than 2 mm beyond that edge, is Unclear, also where the original is blank.
+- Where the original is one even tone (paper or a filled area), at least 0.5 mm from any edge of it, the scan must be that tone too: light ink on paper and lighter print on dark areas are Added.
+- Print is Covered only where added pen or stamp ink lies within 1 mm of the pixels that differ.
+- A page under 75 % of matching tiles whose failing tiles are nevertheless dark and sharp, while a fifth or more still match, has the status "does not match" (exit 1), not a poor scan.
+
+**Hostile input.** Before `hayro` reads a PDF, every object in it is checked: page tree size, declared picture sizes, decoded stream sizes. A scan PDF may hold pictures and invisible text only. The dpi floors apply to the resolution of the placed picture. The QR search counts finder squares first and has a fixed budget.
 
 **Measured** [sim]: one contract page set, 11 edits, simulated print, scan and phone. Unit: mm² of differing ink.
 
