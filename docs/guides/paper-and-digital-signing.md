@@ -99,17 +99,22 @@ The code helps to find sheets that were mixed up or lost by mistake. It does not
 | unclear, not checked | Too faint, too blurred or too bent to compare. **This is not "unchanged"** |
 | missing, twice, another document | A page was not scanned, was scanned more than once, or its code names another document or version |
 | does not match the original | The print can be read but is not where the PDF has it, such as after a removed line. The whole page is marked unclear. **Check the whole page** |
-| more than pictures (`not-pictures`) | A page of a scan PDF holds text, a drawing, a note or a layer besides its pictures. It was not compared. Look at it, or save the scan as PNG or JPEG |
+| more than pictures (`not-pictures`) | A page of a scan PDF is not one picture alone (see below). It was not compared. Look at it, or save the scan as PNG or JPEG |
 | page code not valid, or two that differ (`bad-code`) | The page was not compared. A person must look |
 | the outer 5 mm: not checked | Said for every compared page |
 | identity not checked | The scan and the original do not both have a readable page code. The report says only how the page compares, not that it is a print of this document |
 
 The exit code is 0 when all pages were compared and nothing was found, 1 when print differs or does not match, or a page is of another document, 3 when a person must look, and 2 when it could not run. A signed paper gives 3, because of the signature. `--json` prints the report for programs.
 
-An encrypted PDF, or one with a filter such as JBIG2 or LZW, is not read. For a scan, save it as PNG or JPEG. For the original, use a copy without a password, or the sealed file.
+A scan PDF is read only in a small, strict form: each page holds one picture, upright or turned by quarters, and at most invisible text from text recognition. A second picture, visible text, a drawing, a note, a layer, a form or a script makes it `not-pictures`. Many scanning apps write more than this. PNG or JPEG is the surest format.
+
+**The answer covers only the pictures shown in the report.** Another program may show a crafted PDF differently. Keep and use those pictures (`-o` saves them), not the scan PDF.
+
+An encrypted PDF, or one with a filter such as JBIG2, LZW or JPEG 2000, is not read. For a scan, save it as PNG or JPEG. For the original, use a copy without a password, or the sealed file.
 
 What the check **cannot see**:
 
+- What a PDF reader may show of a scan PDF beyond the pictures in the report.
 - The outer 5 mm of the sheet. Writing there can go unnoticed.
 - Very light ink or light correction on an even area, and faint marks close to print (within about 0.5 mm).
 - Text moved to another line may not be marked at all.

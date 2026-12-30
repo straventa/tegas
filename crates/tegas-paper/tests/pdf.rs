@@ -257,29 +257,36 @@ fn a_fax_scan_is_read() {
 /// Each of these leaves something that another reader could show.
 #[test]
 fn a_page_that_is_not_one_picture_is_not_compared() {
-    let not = |scan: Scan, what: &str| assert_eq!(status(&scan.pdf()), Status::NotPictures, "{what}");
+    let not =
+        |scan: Scan, what: &str| assert_eq!(status(&scan.pdf()), Status::NotPictures, "{what}");
     let text = "BT /F 12 Tf 100 500 Td (90.000.000) Tj ET";
     // S1: an operator with more operands than hayro keeps, and one with too few.
     let many = format!("1 2 3 4 5 6 7 8 9 10 11 n {text}");
     not(Scan::after(&many), "surplus operands");
-    not(Scan::after(&format!("1 m {text}")), "a path with one number");
+    not(
+        Scan::after(&format!("1 m {text}")),
+        "a path with one number",
+    );
     not(Scan::after(&format!("1 Tc 2 {text}")), "a number left over");
-    not(Scan::after("BT 3 Tr /F 9 Tf (x) Tj ET 5"), "bytes left over");
+    not(
+        Scan::after("BT 3 Tr /F 9 Tf (x) Tj ET 5"),
+        "bytes left over",
+    );
     not(Scan::after("q"), "q without Q");
     not(Scan::after("Q"), "Q without q");
     not(Scan::after("% a comment"), "a comment");
-    not(Scan::after("q BT 3 Tr ET Q BT /F 9 Tf (x) Tj ET"), "Tr ends with Q");
-    not(Scan::after(&format!("/Gone gs BT 3 Tr ET")), "see-through");
+    not(
+        Scan::after("q BT 3 Tr ET Q BT /F 9 Tf (x) Tj ET"),
+        "Tr ends with Q",
+    );
+    not(Scan::after("/Gone gs BT 3 Tr ET"), "see-through");
     not(Scan::after("/Pattern cs"), "a pattern");
     not(
         Scan::after("BI /W 1 /H 1 /BPC 8 /CS /G ID x EI"),
         "an inline picture",
     );
     not(Scan::drawing("q 595 0 0 842 0 0 cm Q"), "no picture");
-    not(
-        Scan::drawing("q -595 0 0 842 595 0 cm /P Do Q"),
-        "mirrored",
-    );
+    not(Scan::drawing("q -595 0 0 842 595 0 cm /P Do Q"), "mirrored");
     not(Scan::drawing("q 595 90 0 842 0 0 cm /P Do Q"), "slanted");
 
     // S2: what does not resolve.
@@ -300,10 +307,7 @@ fn a_page_that_is_not_one_picture_is_not_compared() {
         },
         "content after a missing part",
     );
-    not(
-        Scan::after("/Fm Do"),
-        "a drawing that is not there",
-    );
+    not(Scan::after("/Fm Do"), "a drawing that is not there");
 
     // S7 and S9: a second picture, whatever it is.
     let second = gen::stream(
@@ -507,7 +511,8 @@ fn what_hayro_would_read_and_the_bounds_would_not_is_refused() {
     real.extend(b"7.0 0 obj 100000 endobj\n");
     refused(&real);
     // (2): a stream inside an object stream.
-    let inner = b"<< /Subtype /Image /Width 100000 /Height 100000 /Length 0 >>\nstream\n\nendstream";
+    let inner =
+        b"<< /Subtype /Image /Width 100000 /Height 100000 /Length 0 >>\nstream\n\nendstream";
     let mut body = b"9 0 ".to_vec();
     body.extend(inner);
     let packed = Scan {
@@ -518,6 +523,15 @@ fn what_hayro_would_read_and_the_bounds_would_not_is_refused() {
         ..Scan::default()
     };
     refused(&packed.pdf());
+    // An object stream under a filter for pictures would not be read here.
+    let hidden = Scan {
+        more: vec![gen::stream(
+            "/Type /ObjStm /N 1 /First 4 /Width 1 /Height 1 /Filter /DCTDecode",
+            &sample().jpeg,
+        )],
+        ..Scan::default()
+    };
+    refused(&hidden.pdf());
     // (3): a stored block with a wrong length check, then a bomb: only a
     // lenient decoder goes on.
     let mut broken = vec![0x78, 0x9c, 0x00, 0x01, 0x00, 0x00, 0x00, b'x'];
@@ -595,7 +609,11 @@ fn an_original_with_a_picture_that_cannot_be_decoded_is_an_error() {
     // A blank scan, so that no page code names another page count first.
     let mut blank = Vec::new();
     image::codecs::jpeg::JpegEncoder::new(&mut blank)
-        .encode_image(&image::RgbImage::from_pixel(1240, 1754, image::Rgb([255; 3])))
+        .encode_image(&image::RgbImage::from_pixel(
+            1240,
+            1754,
+            image::Rgb([255; 3]),
+        ))
         .expect("in memory");
     assert_eq!(
         compare(&scan.pdf(), &blank).map(|_| ()),

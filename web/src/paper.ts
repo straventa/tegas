@@ -346,6 +346,7 @@ function results(s: Shown): HTMLElement[] {
       h("h2", { id: "result", tabindex: "-1" }, t(key)),
       ...reasons.map((r) => h("p", {}, r)),
       h("p", {}, t("paperNote")),
+      h("p", {}, t("paperKeep")),
     ),
   );
   return [

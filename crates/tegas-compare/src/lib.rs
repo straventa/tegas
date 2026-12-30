@@ -13,7 +13,7 @@ use tegas_paper::{
 use tegas_seal::Container;
 
 /// The sentence that ends every report.
-pub const NOTE: &str = "This compares pictures. It does not say that the paper or the signatures are genuine. A person decides.";
+pub const NOTE: &str = "The answer covers only the pictures in this report, as another program may show a PDF differently: keep and use those pictures, not the scan PDF. This compares pictures. It does not say that the paper or the signatures are genuine. A person decides.";
 
 /// What the paper is compared with.
 pub struct Original {

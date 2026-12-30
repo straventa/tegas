@@ -110,10 +110,7 @@ fn headers(data: &[u8]) -> Option<Vec<(Id, usize)>> {
         }
         let (object, _) = number(data, start)?;
         let (generation, _) = number(data, second)?;
-        out.push((
-            (object, generation),
-            skip(data, keyword + 3, &mut budget)?,
-        ));
+        out.push(((object, generation), skip(data, keyword + 3, &mut budget)?));
     }
     Some(out)
 }
@@ -552,11 +549,7 @@ impl Check {
 
     /// Every dictionary of decode parameters of a stream: of one filter, or of
     /// each filter of an array.
-    fn params<'a>(
-        &self,
-        objects: &Objects<'a>,
-        dict: &Dict<'a>,
-    ) -> Result<Vec<Dict<'a>>, Error> {
+    fn params<'a>(&self, objects: &Objects<'a>, dict: &Dict<'a>) -> Result<Vec<Dict<'a>>, Error> {
         fn add<'a>(
             check: &Check,
             objects: &Objects<'a>,
@@ -621,7 +614,8 @@ impl Check {
         let data = self.extent(objects, dict, data)?;
         let kind = name(dict, "Type", "Type");
         // hayro reads the objects of a stream whatever its type says.
-        let objects_in = kind == b"ObjStm" || (dict.contains_key("N") && dict.contains_key("First"));
+        let objects_in =
+            kind == b"ObjStm" || (dict.contains_key("N") && dict.contains_key("First"));
         let subtype = name(dict, "Subtype", "Subtype");
         let picture_like =
             subtype == b"Image" || (dict.contains_key("Width") || dict.contains_key("W"));
@@ -631,7 +625,10 @@ impl Check {
         // drawn.
         let operators = !objects_in
             && !picture_like
-            && !matches!(subtype.as_slice(), b"Type1C" | b"CIDFontType0C" | b"OpenType")
+            && !matches!(
+                subtype.as_slice(),
+                b"Type1C" | b"CIDFontType0C" | b"OpenType"
+            )
             && !subtype.contains(&b'/')
             && !matches!(kind.as_slice(), b"XRef" | b"EmbeddedFile" | b"Metadata")
             && !dict.contains_key("Length1")
@@ -716,12 +713,12 @@ impl Check {
                     held = Some(out);
                     inflated = true;
                 }
-                b"DCTDecode" | b"DCT" if last && picture_like => {
+                b"DCTDecode" | b"DCT" if last && picture_like && !objects_in => {
                     let (w, h) = jpeg_size(input).ok_or(Error::Unreadable(self.name))?;
                     self.picture(w, h)?;
                     return Ok(None);
                 }
-                b"CCITTFaxDecode" | b"CCF" if last && picture_like => {
+                b"CCITTFaxDecode" | b"CCF" if last && picture_like && !objects_in => {
                     // Without a number of rows, hayro decodes to the end of
                     // the data.
                     if fax_rows == 0 {

@@ -125,9 +125,9 @@ lay over it. So the counts are not the same pages.
 ## Not covered
 
 - Edits that move text to another line, other than removed lines.
-- A scan inside a PDF is drawn at 3508 pixels on its longer side, so its dpi is
-  read as about 300 whatever its pictures hold. The 150 dpi floor applies to PNG
-  and JPEG; for a PDF only the blur test guards it.
+- A scan PDF must be one picture on each page. Its dpi is that of the placed
+  picture, so the dpi floors apply to it as to PNG and JPEG. The tables above
+  were not measured with scan PDFs.
 - Text moved from its neighbours shows as Different; it has no kind of its own.
 - The fuzz target `scan` was built, not run, and `cargo deny` was not run. The crate builds for
   wasm32, but was not run there.

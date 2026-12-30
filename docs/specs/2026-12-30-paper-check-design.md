@@ -44,10 +44,10 @@ The retries are: the bottom right corner (60, 45 and 75 mm square), enlarged 1 t
 |---|---|
 | 0 | every page compared, no difference found |
 | 1 | print differs or does not match, or the page names another document |
-| 3 | a person must look: added ink, covered text, unclear area, missing page, a page code that is false or not the only one, a scan PDF page that is not only pictures |
+| 3 | a person must look: added ink, covered text, unclear area, missing page, a page code that is false or not the only one, a scan PDF page that is not one picture alone |
 | 2 | could not run |
 
-A normal signed paper gives 3. Fixed closing sentence: "This compares pictures. It does not say that the paper or the signatures are genuine. A person decides."
+A normal signed paper gives 3. Fixed closing sentence: "This compares pictures. It does not say that the paper or the signatures are genuine. A person decides." Before it stands: the answer covers only the pictures in the report; keep and use those, not the scan PDF.
 
 **Web:** a third page, `paper.html`, using the same Rust code. The signing page draws with pdf.js [repo], but the comparison must not, or web and command could disagree.
 
@@ -94,9 +94,9 @@ Colour only helps; black pen is separated by size and shape. If in doubt, choose
 - A part of the sheet outside the picture, wider than 2 mm beyond that edge, is Unclear, also where the original is blank.
 - Where the original is one even tone (paper or a filled area), at least 0.5 mm from any edge of it, the scan must be that tone too: light ink on paper and lighter print on dark areas are Added.
 - Print is Covered only where added pen or stamp ink lies within 1 mm of the pixels that differ.
-- A page under 75 % of matching tiles whose failing tiles are nevertheless dark and sharp, while a fifth or more still match, has the status "does not match" (exit 1), not a poor scan.
+- A page under 75 % of matching tiles has the status "does not match" (exit 1) only when all of these hold: it was scanned at about 250 dpi or more (248 as measured); it can be cut across so that each part holds at least 10 % of the tiles, at least 98 % of the tiles above the cut fit and at most 40 % of those under it; and at least 60 % of the failing tiles are dark and sharp. Every other such page, such as a 200 dpi scan with a removed line, or a line removed near the top, stays Unclear as a whole (exit 3).
 
-**Hostile input.** Before `hayro` reads a PDF, every object in it is checked: page tree size, declared picture sizes, decoded stream sizes. A scan PDF may hold pictures and invisible text only. The dpi floors apply to the resolution of the placed picture. The QR search counts finder squares first and has a fixed budget.
+**Hostile input.** Before `hayro` reads a PDF, every object in it is checked: page tree size, declared picture sizes, decoded stream sizes, nesting, inline pictures. What could be read two ways is refused, and so is JPEG 2000. A scan PDF is a small strict format, read by our own reader: each page is one picture (JPEG, Flate or fax), upright or turned by quarters, with at most invisible text; the catalog has no form, layers or script. The rest of the page counts as outside the picture. A report covers only its own pictures, because another reader may show a crafted file differently. The dpi floors apply to the resolution of the placed picture. The QR search counts finder squares first and has a fixed budget.
 
 **Measured** [sim]: one contract page set, 11 edits, simulated print, scan and phone. Unit: mm² of differing ink.
 

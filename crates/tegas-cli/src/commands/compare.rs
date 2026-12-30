@@ -3,17 +3,23 @@
 //! nothing else.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 
 use tegas_compare::{kind_name, Original, Refused, Verdict, NOTE};
 use tegas_core::json::Json;
 use tegas_paper::{
-    compare, Error, Limits, Options, ScanPage, Status, ENCRYPTED_PDF, UNREAD_FILTER,
+    compare, scan_pages, Error, Limits, Options, ScanPage, Status, ENCRYPTED_PDF, UNREAD_FILTER,
 };
 use tegas_seal::{Container, VerifyOptions, MAX_FINAL, MAX_SEALED};
 
 use crate::context::{self, Format, Global, Outcome};
 use crate::engine::Engine;
 use crate::state::{self, now};
+
+/// The time that comparing may take for each page of a scan file, so that a
+/// crafted file cannot hold the command for ever.
+const PER_PAGE: Duration = Duration::from_secs(60);
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -180,12 +186,26 @@ fn scan(args: &Args, original: &Original) -> Result<Vec<Scanned>, String> {
     let limits = Limits::default();
     let read = |path: &Path, page: Option<u32>| {
         let bytes = context::read_limited(path, limits.max_bytes)?;
-        compare(&original.pdf, &bytes, &Options { limits, page })
-            .map(|r| r.pages)
-            .map_err(|e| {
-                let why = tegas_compare::scan_words(&e);
-                format!("{}: {why}", context::safe_path(path))
+        let shown = context::safe_path(path);
+        let why = |e: Error| format!("{shown}: {}", tegas_compare::scan_words(&e));
+        let pages = scan_pages(&bytes, &limits).map_err(why)?;
+        let (send, done) = mpsc::channel();
+        let pdf = original.pdf.clone();
+        // It is left running when the time is up: the command ends then.
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(move || {
+                let _ = send.send(compare(&pdf, &bytes, &Options { limits, page }));
             })
+            .map_err(|e| format!("cannot start the comparison: {e}"))?;
+        let time = PER_PAGE * u32::try_from(pages.max(1)).unwrap_or(1);
+        match done.recv_timeout(time) {
+            Ok(report) => report.map(|r| r.pages).map_err(why),
+            Err(RecvTimeoutError::Timeout) => {
+                Err(format!("{shown}: took too long. Nothing was compared"))
+            }
+            Err(RecvTimeoutError::Disconnected) => Err(format!("{shown}: cannot be read")),
+        }
     };
     let mut files = Vec::new();
     for path in &args.scans {
@@ -270,7 +290,7 @@ impl Summary<'_> {
             });
             out += &match (p.status, page) {
                 (Status::NotPictures, _) => format!(
-                    "{from}: a PDF page that holds more than pictures, not compared. Look at it, or save the scan as PNG or JPEG\n"
+                    "{from}: a PDF page that holds more than pictures, or more than one picture, not compared. Look at it, or save the scan as PNG or JPEG\n"
                 ),
                 (Status::BadCode, _) => format!(
                     "{from}: a page code that is not valid, or two that differ, not compared. Look at this page\n"
@@ -340,6 +360,8 @@ impl Summary<'_> {
                 "\nMarked pictures and report.json are in {}\n",
                 context::safe_path(folder)
             );
+        } else {
+            out += "\nTo save the pictures that this answer covers, give --output DIR.\n";
         }
         out + "\n" + NOTE + "\n"
     }
