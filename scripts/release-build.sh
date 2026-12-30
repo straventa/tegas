@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the `tegas` program for one system and writes it, with its SHA-256 sum,
-# to dist/. It also writes to bytes/NAME/ the sums of the sample PDFs that the
-# program makes, to compare the systems.
+# to dist/. It also writes to bytes/NAME/ the sample PDFs that the program makes,
+# and their sums, to compare the systems. Each is made two times, and a program
+# that makes two different ones stops the release.
 # Usage: scripts/release-build.sh NAME (such as linux-x86_64)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -30,22 +31,29 @@ mkdir -p dist "bytes/$1"
 cp "${CARGO_TARGET_DIR:-target}/$target/release/tegas$exe" "dist/$name$exe"
 "dist/$name$exe" --version
 python3 - "dist/$name$exe" "bytes/$1" <<'PY'
-import hashlib, json, pathlib, subprocess, sys, tempfile
+import hashlib, json, pathlib, subprocess, sys
 
 program, out = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2])
 samples = pathlib.Path("conformance/samples")
 listed = json.loads((samples / "samples.json").read_bytes())
-lines = []
-with tempfile.TemporaryDirectory() as folder:
-    for sample in listed:
-        if sample.get("attachments"):
-            continue
-        pdf = pathlib.Path(folder) / sample["file"].replace(".tegas", ".pdf")
+lines, unsteady = [], []
+for sample in listed:
+    if sample.get("attachments"):
+        continue
+    first = out / sample["file"].replace(".tegas", ".pdf")
+    second = first.with_suffix(".second.pdf")
+    for pdf in first, second:
         subprocess.run([program, "export", "pdf", samples / sample["file"], "-o", pdf], check=True)
-        lines.append(f"{hashlib.sha256(pdf.read_bytes()).hexdigest()}  {pdf.name}\n")
+    if first.read_bytes() == second.read_bytes():
+        second.unlink()
+    else:
+        unsteady.append(first.name)
+    lines.append(f"{hashlib.sha256(first.read_bytes()).hexdigest()}  {first.name}\n")
 if not lines:
     sys.exit("no sample was exported")
 (out / "SHA256SUMS").write_bytes("".join(lines).encode())
+if unsteady:
+    sys.exit(f"these PDFs came out different the second time: {unsteady}")
 digest = hashlib.sha256(program.read_bytes()).hexdigest()
 program.with_name(program.name.removesuffix(".exe") + ".sha256").write_bytes(f"{digest}  {program.name}\n".encode())
 PY
