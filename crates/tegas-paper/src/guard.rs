@@ -21,6 +21,11 @@ const SIDE: u64 = 30_000;
 
 type Id = (i32, i32);
 
+/// What an [`Error::Unreadable`] names for an encrypted PDF.
+pub const ENCRYPTED_PDF: &str = "an encrypted PDF";
+/// The same for a filter that is not read.
+pub const UNREAD_FILTER: &str = "a PDF with a filter that is not read, such as JBIG2 or LZW";
+
 /// The bytes after an object number that could be its definition.
 #[derive(Default)]
 struct Objects<'a> {
@@ -270,7 +275,11 @@ impl Check {
                 .number(dict, keys, absent)
                 .map_err(|()| Error::Unreadable(self.name))
         };
-        let width = number(["Width", "W"], 0)?;
+        // The `W` of a cross-reference stream is the widths of its fields, not
+        // the width of a picture.
+        let fields = kind == b"XRef" && dict.get::<Array<'_>>("W").is_some();
+        let short = if fields { "Width" } else { "W" };
+        let width = number(["Width", short], 0)?;
         let height = number(["Height", "H"], 0)?;
         if name(dict, "Subtype", "Subtype") == b"Image" {
             self.picture(width, height)?;
@@ -355,11 +364,7 @@ impl Check {
                 b"CCITTFaxDecode" | b"CCF" if last => {
                     self.picture(fax_columns, rows.max(height))?;
                 }
-                _ => {
-                    return Err(Error::Unreadable(
-                        "a PDF with a filter that is not read, such as JBIG2 or LZW",
-                    ))
-                }
+                _ => return Err(Error::Unreadable(UNREAD_FILTER)),
             }
         }
         // An object stream that is not inflated is stored as it is.
@@ -443,7 +448,7 @@ pub fn check(data: &[u8], limits: &Limits, label: &'static str) -> Result<(), Er
         .windows(9)
         .any(|w| w.starts_with(b"/Encrypt") && !w[8].is_ascii_alphabetic());
     if encrypted {
-        return Err(Error::Unreadable("an encrypted PDF"));
+        return Err(Error::Unreadable(ENCRYPTED_PDF));
     }
     let found = headers(data).ok_or(check.unreadable())?;
     let mut objects = Objects::default();

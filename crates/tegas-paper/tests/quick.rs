@@ -579,3 +579,17 @@ fn print_moved_up_by_a_line_does_not_match() {
     assert_eq!(page.regions.len(), 1, "{:?}", page.regions);
     assert_eq!(page.regions[0].kind, Kind::Unclear);
 }
+
+/// Its `/W` is an array, which is not the width of a picture. Many scanners and
+/// PDF writers make such files.
+#[test]
+fn a_cross_reference_stream_is_read() {
+    let check = |dict: &str| {
+        let pdf =
+            format!("%PDF-1.7\n1 0 obj<<{dict}/Length 1>>stream\nx\nendstream endobj\n%%EOF\n");
+        tegas_paper::check_pdf(pdf.as_bytes(), &Default::default(), "the scan")
+    };
+    assert_eq!(check("/Type/XRef/W[1 4 2]"), Ok(()));
+    // A width given short is still held to the bounds.
+    assert!(check("/Type/XRef/W 90000/H 90000/Subtype/Image").is_err());
+}

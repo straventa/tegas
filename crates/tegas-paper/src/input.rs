@@ -24,6 +24,15 @@ fn pixels(w: usize, h: usize, limits: &Limits, name: &'static str) -> Result<usi
     }
 }
 
+/// The bounds on a PDF that comes from anyone. Call it before any other reader
+/// of PDFs gets the bytes; `name` is what an error calls the file.
+pub fn check_pdf(data: &[u8], limits: &Limits, name: &'static str) -> Result<(), Error> {
+    if data.len() > limits.max_bytes {
+        return Err(Error::TooLarge(name));
+    }
+    catch_unwind(|| guard::check(data, limits, name)).unwrap_or(Err(Error::Unreadable(name)))
+}
+
 pub struct Pdf {
     pdf: hayro::hayro_syntax::Pdf,
     name: &'static str,
@@ -31,11 +40,7 @@ pub struct Pdf {
 
 impl Pdf {
     pub fn open(data: &[u8], limits: &Limits, name: &'static str) -> Result<Pdf, Error> {
-        if data.len() > limits.max_bytes {
-            return Err(Error::TooLarge(name));
-        }
-        catch_unwind(|| guard::check(data, limits, name))
-            .unwrap_or(Err(Error::Unreadable(name)))?;
+        check_pdf(data, limits, name)?;
         let pdf = catch_unwind(|| hayro::hayro_syntax::Pdf::new(data.to_vec()).ok())
             .ok()
             .flatten()

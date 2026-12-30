@@ -24,7 +24,9 @@ mod regions;
 
 use std::fmt;
 
+pub use crate::guard::{ENCRYPTED_PDF, UNREAD_FILTER};
 use crate::image::Gray;
+pub use crate::input::check_pdf;
 pub use crate::page::Code;
 
 /// Pixels of one millimetre in the frame in which pages are compared (300 dpi).
@@ -176,6 +178,28 @@ struct Original {
     code: Option<([(f64, f64); 4], String)>,
 }
 
+/// A page of the original PDF, drawn, with its code.
+fn draw_original(pdf: &input::Pdf, index: usize, limits: &Limits) -> Result<Original, Error> {
+    let gray = pdf.draw(index, limits)?.gray();
+    // Only a code that can be read as one, and the only one.
+    let mut found = page::find_all(&gray);
+    found.retain(|(_, t)| Code::parse(t).is_some());
+    let code = found.pop().filter(|_| found.is_empty());
+    Ok(Original { gray, code })
+}
+
+/// The page code of each page of an original PDF, read from the page as it is
+/// printed; `None` for a page without exactly one valid code.
+pub fn original_codes(pdf: &[u8], limits: &Limits) -> Result<Vec<Option<Code>>, Error> {
+    let pdf = input::Pdf::open(pdf, limits, "the original PDF")?;
+    (0..pdf.pages())
+        .map(|i| {
+            let page = draw_original(&pdf, i, limits)?;
+            Ok(page.code.and_then(|(_, t)| Code::parse(&t)))
+        })
+        .collect()
+}
+
 /// Compares each page of `scan` (PDF, PNG or JPEG) with its page of the
 /// `reference` PDF.
 pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Report, Error> {
@@ -234,12 +258,8 @@ pub fn compare(reference: &[u8], scan: &[u8], options: &Options) -> Result<Repor
             continue;
         }
         if drawn.as_ref().is_none_or(|d| d.0 != number) {
-            let gray = original.draw(number as usize - 1, limits)?.gray();
-            // Only a code that can be read as one, and the only one.
-            let mut found = page::find_all(&gray);
-            found.retain(|(_, t)| Code::parse(t).is_some());
-            let code = found.pop().filter(|_| found.is_empty());
-            drawn = Some((number, Original { gray, code }));
+            let page = draw_original(&original, number as usize - 1, limits)?;
+            drawn = Some((number, page));
         }
         let original = &drawn.as_ref().expect("drawn above").1;
         let printed = original.code.as_ref().and_then(|(_, t)| Code::parse(t));
