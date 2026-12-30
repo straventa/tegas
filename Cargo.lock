@@ -3580,6 +3580,7 @@ dependencies = [
  "image",
  "lopdf",
  "png",
+ "qrcodegen",
  "rqrr",
  "tegas-core",
  "tegas-render",
