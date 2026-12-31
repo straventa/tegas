@@ -1,0 +1,43 @@
+---
+format: 1
+profile: invoice@1.0
+title: Tagihan katering pelatihan
+lang: id
+number: TGH/2027/04/0386
+date: 2027-04-13
+seller: CV Dapur Rekaan
+seller-address: Jalan Rekaan 5, Surakarta
+seller-country: ID
+buyer: Yayasan Belajar Khayal
+buyer-address: Jalan Khayal 30, Surakarta
+buyer-country: ID
+reference: SPK/2027/03/019
+payment-due: 2027-05-13
+payment-method: transfer
+bank-account: Bank Rekaan, 222-333-444
+total: IDR 14985000
+---
+
+## Rincian {#items}
+
+| Jenis {enum:line-kind #kind} | ID {id optional #id} | Uraian {text #item}        | Kuantitas {count optional #qty} | Harga satuan {money optional #unit-price} | Nilai {money sum #amount} |
+|------------------------------|----------------------|----------------------------|---------------------------------|-------------------------------------------|---------------------------|
+| item                         | M1                   | Nasi kotak ayam bakar      | 120                             | IDR 42000                                 | IDR 5040000               |
+| item                         | M2                   | Nasi kotak ikan asam manis | 95                              | IDR 46000                                 | IDR 4370000               |
+| item                         | M3                   | Kue basah, tiga macam      | 215                             | IDR 14000                                 | IDR 3010000               |
+| item                         | M4                   | Air mineral, satu dus      | 18                              | IDR 60000                                 | IDR 1080000               |
+| [Subtotal]{subtotal}         |                      |                            |                                 |                                           | IDR 13500000              |
+| tax                          |                      | PPN 11%                    |                                 |                                           | IDR 1485000               |
+| [Jumlah]{total}              |                      |                            |                                 |                                           | IDR 14985000              |
+
+## Pembayaran {#payment}
+
+Mohon bayar paling lambat tiga puluh hari setelah tanggal tagihan. Sertakan nomor tagihan pada berita transfer. Ini tagihan komersial, bukan Faktur Pajak.
+
+Makanan dikirim pukul 11.30 setiap hari pelatihan. Perubahan jumlah porsi diberitahukan paling lambat dua hari sebelumnya.
+
+## Penandatangan {#signers}
+
+| Nama {text #name} | Organisasi {text #organisation} | Surel {email #email} | Peran {enum:signer-role #role} |
+|-------------------|---------------------------------|----------------------|--------------------------------|
+| Ratih Rekaan      | CV Dapur Rekaan                 | ratih@dapur.example  | issued-by                      |

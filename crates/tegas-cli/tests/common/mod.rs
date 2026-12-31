@@ -362,6 +362,34 @@ pub fn command(home: &Path) -> Command {
     command
 }
 
+/// A home with the trusted list: the company file of client.example, fetched
+/// over HTTPS, and the registration of the author's company.
+pub fn home(dir: &Path, provider: &Provider) -> PathBuf {
+    let home = dir.join("home");
+    let run = |args: &[&str], net: Vec<String>| {
+        let out = command(&home).args(args).args(net).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}\n{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    };
+    run(&["trust", "add", "client.example"], provider.net());
+    let register = [
+        "trust",
+        "register",
+        "--issuer",
+        &provider.issuer,
+        "--client-id",
+        APP,
+        "--domain",
+        "vendor.example",
+    ];
+    run(&register, Vec::new());
+    home
+}
+
 /// An empty folder for one test.
 pub fn folder(name: &str) -> PathBuf {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);

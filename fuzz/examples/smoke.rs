@@ -7,7 +7,7 @@ use std::time::Instant;
 
 type Body = fn(&[u8]);
 
-const TARGETS: [(&str, Body); 7] = [
+const TARGETS: [(&str, Body); 8] = [
     ("text", tegas_fuzz::text),
     ("sealed", tegas_fuzz::sealed),
     ("sealed_entries", tegas_fuzz::sealed_entries),
@@ -15,6 +15,7 @@ const TARGETS: [(&str, Body); 7] = [
     ("office", tegas_fuzz::office),
     ("office_entries", tegas_fuzz::office_entries),
     ("lists", tegas_fuzz::lists),
+    ("scan", tegas_fuzz::scan),
 ];
 
 /// xorshift64: the same run every time.

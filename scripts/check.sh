@@ -9,7 +9,7 @@ python3 -I scripts/check-guides.py target/debug/tegas
 python3 -I -m unittest discover -s scripts/tests
 python3 conformance/lint.py
 python3 conformance/seal/lint.py
-wasm=(-p tegas-core -p tegas-theme -p tegas-render -p tegas-seal)
+wasm=(-p tegas-core -p tegas-theme -p tegas-render -p tegas-seal -p tegas-paper -p tegas-compare)
 [ -d crates/tegas-wasm ] && wasm+=(-p tegas-wasm)
 cargo build --locked --target wasm32-unknown-unknown "${wasm[@]}"
 scripts/web.sh

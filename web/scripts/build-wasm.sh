@@ -1,6 +1,7 @@
 #!/bin/sh
-# Builds the two WebAssembly modules into src/wasm: `core` for every page, and
-# `engine` (core plus the PDF engine), which a page loads only when needed.
+# Builds the three WebAssembly modules into src/wasm: `core` for every page,
+# `engine` (core plus the PDF engine), which a page loads only when needed, and
+# `paper` for the comparison of paper, which is built for speed.
 # `build-wasm.sh node DIR` builds only `core`, for Node, into DIR: the VS Code
 # extension.
 set -eu
@@ -37,4 +38,8 @@ build
 emit core
 build --features engine
 emit engine
+# Comparing pictures is slow without optimising and SIMD (Safari 16.4).
+export CARGO_PROFILE_RELEASE_OPT_LEVEL=3 RUSTFLAGS="$RUSTFLAGS -C target-feature=+simd128"
+build --features paper
+emit paper
 node "$web/scripts/gzip-wasm.mjs"

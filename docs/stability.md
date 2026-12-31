@@ -11,16 +11,21 @@ Tegas is early work. Signatures are previews: do not use them for real sign-offs
 
 The [format](../spec/SPEC.md) and [sealed files](../spec/SEAL.md) are drafts. Nothing in the format is frozen until spec version 1.0 is declared.
 
+`tegas compare`, which checks a scan of a printed paper against its PDF, is a preview. Its report, its JSON and what it marks may change in any version. Its numbers are from [simulated paper](../bench/paper-compare.md) only. It does not check the outer 5 mm of a sheet, and finding nothing does not show that a paper or a signature is genuine ([what it cannot see](guides/paper-and-digital-signing.md#6-check-a-paper-that-comes-back)).
+
 ## What a new engine version means for sealed files
 
 The engine makes the PDF. A sealed file names the engine that made its PDF. `verify` makes the PDF again and compares every byte, but only with that engine or one that makes the same bytes.
 
-| Engine of the sealed file | What this version of Tegas (engine 0.3.0) does |
+| Engine of the sealed file | What this version of Tegas (engine 0.4.0) does |
 |---|---|
-| 0.3.0 | checks the PDF |
-| 0.2.0 | checks the PDF, as 0.3.0 makes the same bytes |
+| 0.4.0 | checks the PDF |
+| 0.3.0 | checks the PDF, as 0.4.0 makes the same bytes |
+| 0.2.0 | checks the PDF, as 0.4.0 makes the same bytes |
 | 0.1.1 | does not check the PDF (S3007). Build the git tag `engine-0.1.1` |
-| newer than 0.3.0 | does not check the PDF (S3007) and asks for an update |
+| newer than 0.4.0 | does not check the PDF (S3007) and asks for an update |
+
+A file that uses `page-code: yes` is new in engine 0.4.0. An older program reports it as failed (S3001, the key is not known) as well as newer (S3007). Use 0.4.0 or later for such a file.
 
 "Not checked" is not a pass. `finalize` needs the PDF check, so finish a file of an engine that is not the same with its own engine. A later version may make other bytes. Keep the program that you signed with.
 

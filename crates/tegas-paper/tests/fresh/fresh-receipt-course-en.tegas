@@ -1,0 +1,34 @@
+---
+format: 1
+profile: payment-receipt@1.0
+title: Receipt for course fees
+lang: en
+number: RCPT-2027-1146
+date: 2027-06-21
+received-from: Pretend Bakery School
+received-by: Imaginary Learning Centre
+payment-method: transfer
+total: USD 3968
+---
+
+## Payments {#payments}
+
+| Reference {#reference} | Description {#description}       | Amount {money sum #amount} |
+|------------------------|----------------------------------|----------------------------|
+| ILC-2027-0713          | Food safety course, six places   | USD 1482                   |
+| ILC-2027-0758          | Costing workshop, four places    | USD 1096                   |
+| ILC-2027-0802          | Bread course, second instalment  | USD 865                    |
+| ILC-2027-0839          | Printed workbooks                | USD 215                    |
+| ILC-2027-0861          | Room and kitchen use             | USD 310                    |
+| [Total]{total}         |                                  | USD 3968                   |
+
+The money arrived in full on 19 June 2027. Nothing further is owed for these five items.
+
+Places that are not used may be moved to another date once. Tell the office at least one week ahead.
+
+## Signatures {#signers}
+
+| Name {text #name} | Organisation {text #organisation} | Email {email #email}   | Role {enum:signer-role #role} |
+|-------------------|-----------------------------------|------------------------|-------------------------------|
+| Larasati Imagined | Imaginary Learning Centre         | laras@learning.example | received-by                   |
+| Bimo Pretend      | Pretend Bakery School             | bimo@bakery.example    | paid-by                       |

@@ -44,15 +44,7 @@ pub fn from_b64url(s: &str) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(s).ok()
 }
 
-/// `frame(label, a, b, ...)` of SEAL section 4.4.
-pub fn frame(label: &str, parts: &[&[u8]]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for part in std::iter::once(&label.as_bytes()).chain(parts) {
-        out.extend_from_slice(&(part.len() as u64).to_be_bytes());
-        out.extend_from_slice(part);
-    }
-    out
-}
+pub use tegas_core::page_code::frame;
 
 /// Safe text of at most `max` characters. `lines` allows line feeds inside.
 pub fn is_safe_text(s: &str, max: usize, lines: bool) -> bool {

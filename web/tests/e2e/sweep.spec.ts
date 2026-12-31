@@ -28,7 +28,7 @@ const OWN_PROFILE = [
   "rules/T2002-bad-word-hidden", "rules/T2002-bad-word-misleading", "rules/T2002-bad-word-missing",
   "rules/T2002-bad-words-format", "rules/T2005-bad-handwritten",
   // `contents` is checked only with a known profile: it may be a field of its own.
-  "types/contents-bad-high", "types/contents-bad-low", "types/contents-bad-word",
+  "types/contents-bad-high", "types/contents-bad-low", "types/contents-bad-word", "types/page-code-bad-word",
 ];
 
 for (const kind of ["rules", "types", "hard", "targets"]) {

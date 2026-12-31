@@ -251,7 +251,7 @@ The program that signs does this, in this order:
 
 Sealing is the same, with the role `author`, as the first signature in the file. `seal` makes the PDF itself from the source, two times, and refuses if the two differ (S3009). It never takes a PDF from outside.
 
-The PDF depends only on the source, the profile, the theme and the attachments, never on the time. If the engine needs a date, for the sealed PDF or the signature page, it is 1980-01-01T00:00:00Z. If it needs a name for the document, that is the SHA-256 of the source, in hex.
+The PDF depends only on the source, the profile, the theme and the attachments, never on the time. If the engine needs a date, for the sealed PDF or the signature page, it is 1980-01-01T00:00:00Z. If it needs a name for the document, that is the SHA-256 of the source, in hex. A document with `page-code: yes` also prints a hash of these same inputs on each page (SPEC 4), so the PDF still depends on nothing else.
 
 A document can be sealed only if it is in its standard form: no error, and no warning from T1002 to T1201 (S3001).
 
@@ -518,9 +518,9 @@ The first row that fits gives the state.
    A profile that cannot be read is one that breaks a rule of SPEC section 14, such as a member that is missing, wrong or unknown (14.1). It is `wrong` (S3002), unless it is `unknown`. A theme that breaks SPEC section 15 is `wrong`, unless it is `unknown`. For an `unknown` profile the rules are "not checked" if the program cannot read it.
 4. The PDF. If the engine version is the program's own, or one whose PDFs the program makes byte for byte the same, make the PDF again and compare all bytes (S3006). If they differ, make it a second time before saying so, because a fault of the computer can spoil one PDF. If the engine fails, it is S3009 and the answer is "not checked", because nothing was compared. If step 2 or 3 found that the document, the profile or the theme cannot be used, the PDF is "not checked" (S3007). A higher version is "not checked" (S3007), and the program asks for an update. Any other lower version that was released is "not checked", and the program names the git tag to build it from (S3007). A lower version that never was released is S3008. A program without an engine says "not checked".
 
-   The released engine versions are: `0.1.1`, `0.2.0`, `0.3.0`.
+   The released engine versions are: `0.1.1`, `0.2.0`, `0.3.0`, `0.4.0`.
 
-   Engine `0.3.0` makes the same bytes as `0.2.0` for every document that `0.2.0` could print. So a PDF and a final PDF of `0.2.0` are checked by `0.3.0` as its own.
+   Engine `0.4.0` makes the same bytes as `0.2.0` and `0.3.0` for every document that they could print. So a PDF and a final PDF of `0.2.0` or `0.3.0` are checked by `0.4.0` as its own.
 
    Each earlier engine version has a git tag `engine-VERSION`. The present one gets its tag when the next one is added.
 5. Every signature (sections 4, 6, 9), then the count of the confirmed ones (section 10). A time stamp of an unconfirmed signature is not judged further than section 4.5. A missing signer is S4011, a missing author S4010, a rejection S4012, both decisions S4013.

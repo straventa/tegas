@@ -1,0 +1,33 @@
+---
+format: 1
+profile: handover@1.0
+title: Berita Acara Serah Terima perabot kantor
+lang: id
+number: BAST/2027/10/088
+date: 2027-10-19
+place: Sidoarjo
+from: CV Mebel Umpama
+to: Yayasan Angan Sentosa
+reference: PO/2027/08/142
+---
+
+## Barang dan pekerjaan {#items}
+
+| ID {id #id} | Barang {#item} | Dipesan {count #ordered} | Diserahkan {count #delivered} | Satuan {#unit} | Kondisi {enum:condition #condition} | Catatan {#note}           |
+|-------------|----------------|--------------------------|-------------------------------|----------------|-------------------------------------|---------------------------|
+| B1          | Meja kerja     | 18                       | 18                            | unit           | good                                |                           |
+| B2          | Kursi putar    | 36                       | 34                            | buah           | incomplete                          | Dua menyusul minggu depan |
+| B3          | Lemari arsip   | 6                        | 6                             | unit           | good                                |                           |
+| B4          | Papan tulis    | 4                        | 4                             | buah           | damaged                             | Satu sudut retak          |
+| B5          | Rak sepatu     | 3                        | 3                             | unit           | good                                |                           |
+
+## Pernyataan {#statement}
+
+Penerima telah memeriksa barang di atas dan menerimanya dengan catatan yang tertulis. Kekurangan dikirim paling lambat 7 hari sejak tanggal berita acara ini.
+
+## Penandatangan {#signers}
+
+| Nama {text #name} | Organisasi {text #organisation} | Surel {email #email} | Peran {enum:signer-role #role} |
+|-------------------|---------------------------------|----------------------|--------------------------------|
+| Gilang Umpama     | CV Mebel Umpama                 | gilang@mebel.example | handed-over-by                 |
+| Arum Angan        | Yayasan Angan Sentosa           | arum@sentosa.example | received-by                    |

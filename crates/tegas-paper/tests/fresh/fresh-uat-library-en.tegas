@@ -1,0 +1,48 @@
+---
+format: 1
+profile: uat@1.0
+title: Lending desk UAT, first round
+lang: en
+client: Fictional Town Library
+project: New lending desk
+version: 3.7.2
+date: 2027-08-16
+---
+
+## Summary
+
+The desk staff ran nine tests over two mornings. Seven passed, one failed and one was blocked.
+
+## Results
+
+### Loans and returns
+
+| ID {id} | Scenario                  | Expected                  | Actual                    | Result {enum:result} | Evidence {evidence list optional} |
+|---------|---------------------------|---------------------------|---------------------------|----------------------|-----------------------------------|
+| LB-01   | Lend a book to a member   | Due date is 21 days ahead | Due date is 21 days ahead | pass                 | loan.png                          |
+| LB-02   | Return a book late        | Fine of 2 per day         | Fine of 2 per day         | pass                 | lb-02.png                         |
+| LB-03   | Lend a reserved book      | A warning is shown        | No warning is shown       | fail                 | reserved.png                      |
+| LB-04   | Renew a loan twice        | Second renewal refused    | Second renewal refused    | pass                 | lb-04.png                         |
+
+### Members and reports
+
+| ID {id} | Scenario                  | Expected                  | Actual                    | Result {enum:result} | Evidence {evidence list optional} |
+|---------|---------------------------|---------------------------|---------------------------|----------------------|-----------------------------------|
+| LB-05   | Add a member under 13     | A guardian is asked for   | A guardian is asked for   | pass                 | lb-05.png                         |
+| LB-06   | Search by part of a name  | Matching members listed   | Matching members listed   | pass                 | lb-06.png                         |
+| LB-07   | Print the overdue list    | One line for each loan    | One line for each loan    | pass                 | lb-07.png                         |
+| LB-08   | Export the month report   | Totals match the desk     | Totals match the desk     | pass                 | report.png                        |
+| LB-09   | Pay a fine by card        | Receipt is printed        | Card reader not yet here  | blocked              | lb-09.png                         |
+
+## Defects
+
+| ID {id} | Test {ref} | Description                         | Severity {enum:severity} | Status {enum:defect-status} |
+|---------|------------|-------------------------------------|--------------------------|-----------------------------|
+| D-41    | LB-03      | Reserved books can be lent silently | critical                 | open                        |
+| D-42    | LB-09      | No card reader at the desk          | medium                   | deferred                    |
+
+## Signers
+
+| Name {text}    | Organisation {text}    | Email {email}            |
+|----------------|------------------------|--------------------------|
+| Arum Fictional | Fictional Town Library | arum@library.example     |

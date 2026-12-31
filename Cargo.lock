@@ -1179,6 +1179,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "g2gen"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c5c1b042097b9fc05991db35ac14ce81de96911ac373fbfc800a3d87dcac148"
+dependencies = [
+ "g2poly",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "g2p"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a2fb2916a5196656eaeda350632a13fb562ff01f0c2aecdcee1fe45eceede0e"
+dependencies = [
+ "g2gen",
+ "g2poly",
+]
+
+[[package]]
+name = "g2poly"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a961754eeacdb04c44ab933048356f612bdcd729c9a35c942208b796ee518b1c"
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2021,6 +2049,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lru"
+version = "0.18.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5"
+dependencies = [
+ "hashbrown",
+]
+
+[[package]]
 name = "md-5"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2654,6 +2691,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "quick-error"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2900,6 +2943,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "rqrr"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d084c50c5cfa397a081850da329566c8667b0b6c4e81da16abff1fef27de93b"
+dependencies = [
+ "g2p",
+ "lru",
 ]
 
 [[package]]
@@ -3449,7 +3502,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-api"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "lopdf",
@@ -3464,19 +3517,24 @@ dependencies = [
 
 [[package]]
 name = "tegas-cli"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "clap",
  "getrandom 0.4.4",
+ "hayro",
+ "image",
  "lopdf",
  "p256",
+ "qrcodegen",
  "rcgen",
  "rustls",
  "sha2",
+ "tegas-compare",
  "tegas-core",
  "tegas-data",
  "tegas-office",
+ "tegas-paper",
  "tegas-render",
  "tegas-seal",
  "tegas-stamp",
@@ -3485,8 +3543,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tegas-compare"
+version = "0.5.0"
+dependencies = [
+ "lopdf",
+ "tegas-core",
+ "tegas-paper",
+ "tegas-seal",
+]
+
+[[package]]
 name = "tegas-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "proptest",
  "sha2",
@@ -3495,7 +3563,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-data"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "proptest",
  "protox",
@@ -3506,7 +3574,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-office"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "miniz_oxide 0.9.1",
  "proptest",
@@ -3519,11 +3587,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "tegas-paper"
+version = "0.5.0"
+dependencies = [
+ "flate2",
+ "hayro",
+ "image",
+ "lopdf",
+ "png",
+ "qrcodegen",
+ "rqrr",
+ "tegas-core",
+ "tegas-render",
+ "tegas-theme",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "tegas-render"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "comemo",
  "lopdf",
+ "qrcodegen",
+ "rqrr",
  "sha2",
  "tegas-core",
  "tegas-theme",
@@ -3534,7 +3621,7 @@ dependencies = [
 
 [[package]]
 name = "tegas-seal"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "curve25519-dalek",
@@ -3554,11 +3641,11 @@ dependencies = [
 
 [[package]]
 name = "tegas-stamp"
-version = "0.4.1"
+version = "0.5.0"
 
 [[package]]
 name = "tegas-theme"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "sha2",
  "tegas-core",
@@ -3566,16 +3653,18 @@ dependencies = [
 
 [[package]]
 name = "tegas-wasm"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "ed25519-dalek",
  "js-sys",
  "lopdf",
  "p256",
  "sha2",
+ "tegas-compare",
  "tegas-core",
  "tegas-data",
  "tegas-office",
+ "tegas-paper",
  "tegas-render",
  "tegas-seal",
  "tegas-theme",

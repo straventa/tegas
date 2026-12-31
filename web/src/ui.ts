@@ -1,4 +1,4 @@
-/** The frame of both pages and small helpers. No HTML text is ever built from
+/** The frame of the pages and small helpers. No HTML text is ever built from
  * data: elements are made one by one, and text goes in as text. */
 import "@fontsource-variable/newsreader";
 import "@fontsource-variable/hanken-grotesk";
@@ -243,21 +243,24 @@ function logo(light: string, dark: string, alt: string, width: number, height: n
 }
 
 /** Draws the header and calls `draw` again when the language changes. */
-export function frame(page: "sign" | "editor", draw: (main: HTMLElement) => void): void {
+export function frame(page: "sign" | "editor" | "paper", draw: (main: HTMLElement) => void): void {
   const header = document.querySelector<HTMLElement>("header.top")!;
   const main = document.getElementById("main")!;
   applyTheme(stored("tegas.theme") ?? "");
-  // The line is English in both languages.
   const by = logo(byLight, byDark, "Straventa", 115, 24);
   // The app can be hosted alone, so the address of the project site is whole.
   const site = h("a", { class: "site" });
-  const notices = h("a", { href: "THIRD-PARTY-NOTICES.txt", lang: "en" }, "Third-party notices");
-  main.after(h("footer", {}, h("p", {}, site, " ", notices), h("a", { class: "by", href: "https://straventa.com", lang: "en" }, "An open source project by ", ...by)));
+  // The file itself is English.
+  const notices = h("a", { href: "THIRD-PARTY-NOTICES.txt", hreflang: "en" });
+  const made = h("span", {});
+  main.after(h("footer", {}, h("p", {}, site, " ", notices), h("a", { class: "by", href: "https://straventa.com" }, made, " ", ...by)));
 
   const paint = () => {
     document.documentElement.lang = lang;
     document.querySelector(".skip")!.textContent = t("skip");
     site.textContent = t("website");
+    notices.textContent = t("notices");
+    made.textContent = t("madeBy");
     site.href = `https://straventa.github.io/tegas/${lang === "id" ? "id/" : ""}`;
     const choose = (
       label: Key,
@@ -273,13 +276,13 @@ export function frame(page: "sign" | "editor", draw: (main: HTMLElement) => void
       select.addEventListener("change", () => changed(select.value));
       return select;
     };
-    const link = (name: "sign" | "editor", href: string, label: Key) =>
+    const link = (name: "sign" | "editor" | "paper", href: string, label: Key) =>
       h("a", { href, ...(page === name ? { "aria-current": "page" } : {}) }, t(label));
     // The header is made again, so the focus is given back.
     const focused = header.querySelector<HTMLElement>("select:focus")?.dataset.pref;
     header.replaceChildren(
       h("span", { class: "brand" }, ...logo(logoLight, logoDark, "Tegas", 96, 28)),
-      h("nav", {}, link("sign", "./", "navSign"), link("editor", "./editor.html", "navEdit")),
+      h("nav", {}, link("sign", "./", "navSign"), link("editor", "./editor.html", "navEdit"), link("paper", "./paper.html", "navPaper")),
       h(
         "div",
         { class: "prefs" },

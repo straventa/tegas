@@ -2,6 +2,13 @@
 // document is in `d` and is only ever placed as a value: there is no `eval` here.
 #let d = sys.inputs.doc
 
+// The QR code of a page code: 33 modules and a quiet zone of 4 on each side.
+#let dot = 0.5mm
+#let side = 41 * dot
+
+// A page code needs room in the bottom margin.
+#let th = if "code" in d { th + (margin: th.margin + (bottom: calc.max(th.margin.bottom, side + 11.5mm))) } else { th }
+
 // A line may break at this mark. It becomes an empty box, so that no character
 // is added to the text of the PDF.
 #let mark = "\u{fdd0}"
@@ -10,6 +17,65 @@
 // The layout choices in force: those of the theme, or the plain ones for the
 // signature page and for a title or front matter that is too long.
 #let lay = d.lay.choices
+
+// The title in the footer is one line. A long one is cut; page 1 shows all.
+#let footer-title() = layout(room => {
+  let fits(t) = measure(t).width <= room.width
+  if fits(d.short) { d.short } else {
+    let all = d.short.clusters()
+    let (low, high) = (0, all.len())
+    while low < high {
+      let middle = calc.quo(low + high + 1, 2)
+      if fits(all.slice(0, middle).join() + "…") { low = middle } else { high = middle - 1 }
+    }
+    all.slice(0, low).join() + "…"
+  }
+})
+
+// The QR code of one page, always black on white. All dark modules are one curve, so that no seam
+// shows between them.
+#let qr(runs) = box(width: side, height: side, fill: white, place(top + left, dx: 4 * dot, dy: 4 * dot, curve(
+  fill: black,
+  stroke: none,
+  ..runs.map(((x, y, w)) => {
+    let (left, right, top, bottom) = (x * dot, (x + w) * dot, y * dot, (y + 1) * dot)
+    (curve.move((left, top)), curve.line((right, top)), curve.line((right, bottom)), curve.line((left, bottom)), curve.close(mode: "straight"))
+  }).flatten(),
+)))
+
+// The footer of a page with a code: the title, then the page and the code, and
+// the QR code at the right. A centered footer has as much room left of the text.
+// Where the page and the code do not fit on one line, they take two, and the
+// code gets as small as its column needs.
+#let coded-footer() = layout(room => {
+  let number = counter(page).display("1/1", both: true)
+  let code-text(size) = box(text(font: d.mono, size: size, features: (calt: 0), d.code.text))
+  let one = box({
+    number
+    h(1.5em)
+    code-text(text.size)
+  })
+  let centered = lay.footer == "centered"
+  // On a narrow page the room left of a centered text goes to the text.
+  let spare = if centered and measure(one).width <= room.width - 2 * side - 8mm { side } else { 0mm }
+  let column = room.width - side - spare - if centered { 8mm } else { 4mm }
+  let numbers = if measure(one).width <= column { one } else {
+    let full = measure(code-text(text.size)).width
+    block(number)
+    block(above: 0.5em, code-text(text.size * calc.min(1.0, column / full)))
+  }
+  let words = {
+    block(footer-title())
+    block(above: 0.5em, numbers)
+  }
+  // The first pass has no QR codes yet.
+  let code = qr(d.code.pages.at(counter(page).get().first() - 1, default: ()))
+  if centered {
+    grid(columns: (spare, 1fr, side), column-gutter: 4mm, align: (left + bottom, center + bottom, right + bottom), [], words, code)
+  } else {
+    grid(columns: (1fr, side), column-gutter: 4mm, align: (left + bottom, right + bottom), words, code)
+  }
+})
 
 // Page furniture. It is behind the text, in the margins, and is an artifact.
 #let edge = if lay.edge == "top" {
@@ -40,31 +106,24 @@
   fill: th.background,
   background: edge,
   footer: context {
-    set text(size: th.footer, fill: th.muted)
+    // With a page code the footer has room for three lines of 14 pt.
+    set text(size: if "code" in d { calc.min(th.footer, 14pt) } else { th.footer }, fill: th.muted)
     if lay.footer == "ruled" { line(length: 100%, stroke: 0.75pt + th.accent); v(-0.6em) }
-    grid(
-      columns: if lay.footer == "centered" { (1fr,) } else { (1fr, auto) },
-      align: if lay.footer == "centered" { center } else { auto },
-      row-gutter: 0.3em,
-      column-gutter: 1em,
-      // One line. A long title is cut here; page 1 shows all of it.
-      layout(room => {
-        let fits(t) = measure(t).width <= room.width
-        if fits(d.short) { d.short } else {
-          let all = d.short.clusters()
-          let (low, high) = (0, all.len())
-          while low < high {
-            let middle = calc.quo(low + high + 1, 2)
-            if fits(all.slice(0, middle).join() + "…") { low = middle } else { high = middle - 1 }
-          }
-          all.slice(0, low).join() + "…"
-        }
-      }),
-      // The signature page is added to another file, so it has no number.
-      if d.kind == "document" { counter(page).display("1 / 1", both: true) },
-    )
+    if "code" in d { coded-footer() } else {
+      grid(
+        columns: if lay.footer == "centered" { (1fr,) } else { (1fr, auto) },
+        align: if lay.footer == "centered" { center } else { auto },
+        row-gutter: 0.3em,
+        column-gutter: 1em,
+        footer-title(),
+        // The signature page is added to another file, so it has no number.
+        if d.kind == "document" { counter(page).display("1 / 1", both: true) },
+      )
+    }
   },
 )
+// The code starts close under the text, so that a printer can reach it.
+#set page(footer-descent: 2mm) if "code" in d
 #set par(leading: th.leading, spacing: th.leading + 0.6em, justify: false)
 #show link: set text(fill: th.accent)
 #show link: underline

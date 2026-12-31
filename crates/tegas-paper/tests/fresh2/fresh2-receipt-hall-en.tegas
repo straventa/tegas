@@ -1,0 +1,32 @@
+---
+format: 1
+profile: payment-receipt@1.0
+title: Receipt for hall hire
+lang: en
+number: RCPT-2027-2207
+date: 2027-10-05
+received-from: Make-believe Choir
+received-by: Fictional Community Hall
+payment-method: transfer
+total: USD 2174
+---
+
+## Payments {#payments}
+
+| Reference {#reference} | Description {#description}   | Amount {money sum #amount} |
+|------------------------|------------------------------|----------------------------|
+| FCH-2027-0311          | Main hall, four evenings     | USD 960                    |
+| FCH-2027-0348          | Rehearsal room, six evenings | USD 540                    |
+| FCH-2027-0372          | Piano tuning                 | USD 185                    |
+| FCH-2027-0390          | Chairs and staging           | USD 264                    |
+| FCH-2027-0415          | Cleaning after the concert   | USD 225                    |
+| [Total]{total}         |                              | USD 2174                   |
+
+The hall keeps no deposit from this payment. A second receipt follows for the winter term.
+
+## Signatures {#signers}
+
+| Name {text #name} | Organisation {text #organisation} | Email {email #email} | Role {enum:signer-role #role} |
+|-------------------|-----------------------------------|----------------------|-------------------------------|
+| Anjani Pretend    | Fictional Community Hall          | anjani@hall.example  | received-by                   |
+| Rangga Imagined   | Make-believe Choir                | rangga@choir.example | paid-by                       |

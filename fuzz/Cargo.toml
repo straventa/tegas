@@ -16,6 +16,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 tegas-core = { path = "../crates/tegas-core" }
 tegas-office = { path = "../crates/tegas-office" }
+tegas-paper = { path = "../crates/tegas-paper" }
 tegas-seal = { path = "../crates/tegas-seal" }
 
 [[bin]]
@@ -63,6 +64,13 @@ bench = false
 [[bin]]
 name = "lists"
 path = "fuzz_targets/lists.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scan"
+path = "fuzz_targets/scan.rs"
 test = false
 doc = false
 bench = false
